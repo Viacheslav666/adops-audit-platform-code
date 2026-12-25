@@ -248,7 +248,7 @@ class GscReadRepository {
                 AND NOT has_table_privilege(current_user,'s3_gsc_fixture_worker_binding','INSERT,UPDATE,DELETE,TRUNCATE')
                 AND NOT has_table_privilege(current_user,'s3_gsc_fixture_inspection_quota_slot','UPDATE,DELETE,TRUNCATE')
                 AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('s3_gsc_fixture_worker_binding','s3_gsc_grant_secret','s3_gsc_fixture_inspection_quota_slot','s3_gsc_read_plan','s3_gsc_read_job','s3_gsc_read_intent','s3_gsc_read_dispatch','s3_gsc_read_completion','s3_gsc_read_result','s3_gsc_read_event') AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity OR pg_get_userbyid(c.relowner)<>'adops_owner'))
-                AND (SELECT array_agg(CAST(version AS int) ORDER BY CAST(version AS int)) FROM flyway_schema_history WHERE success AND version IS NOT NULL)=ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49]
+                AND (SELECT array_agg(CAST(version AS int) ORDER BY CAST(version AS int)) FROM flyway_schema_history WHERE success AND version IS NOT NULL)=ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50]
                 """,Boolean.class)))throw problem(503,"READ_DESCRIPTOR_STALE");
         }
         private WorkerBinding binding(Claim c){FrozenPlan f=c.plan();return new WorkerBinding(c.workspaceId(),c.projectId(),f.readBindingRevision(),f.grant().descriptorSha256(),f.grant().propertySha256(),f.clientIdSha256());}

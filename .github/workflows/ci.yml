@@ -23,6 +23,13 @@ jobs:
         run: python -m unittest discover -s scripts -p "test_normalize_saved_serp_advanced.py"
       - name: Validate offline masked saved Lighthouse delivery adapter (fixture only)
         run: python -m unittest discover -s scripts -p "test_normalize_saved_lighthouse_delivery.py"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Verify pinned DevTools synthetic HAR writer fixture (no browser or network)
+        run: node --experimental-vm-modules scripts/check_pinned_devtools_har_writer.mjs
+      - name: Validate offline masked saved HAR image response adapter (fixture only)
+        run: python -m unittest discover -s scripts -p "test_normalize_saved_har_image_response.py"
 
   backend:
     runs-on: ubuntu-latest
@@ -320,6 +327,10 @@ jobs:
         env:
           ADOPS_LIGHTHOUSE_DELIVERY_IMPORT_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s3p_lighthouse_delivery.py
+      - name: S3q masked owner HAR image response import through local API (synthetic fixture only)
+        env:
+          ADOPS_HAR_IMAGE_RESPONSE_IMPORT_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s3q_har_image_response.py
       - name: S6f local stored GEO sample browser fixture (no provider traffic)
         env:
           ADOPS_GEO_SAMPLE_UI_MOCK: fixture

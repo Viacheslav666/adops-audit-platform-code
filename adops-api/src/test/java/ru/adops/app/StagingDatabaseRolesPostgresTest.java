@@ -137,6 +137,8 @@ class StagingDatabaseRolesPostgresTest {
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         seedV15BeforeV049(ownerSource);
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("49").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("50").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
@@ -396,7 +398,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(48,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(49,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -1787,6 +1789,166 @@ class StagingDatabaseRolesPostgresTest {
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6r_lighthouse_delivery_source_data(uuid,uuid,uuid,text,uuid,timestamptz,int,boolean) FROM adops_gsc_fixture_worker");}
         owner.execute("GRANT EXECUTE ON FUNCTION s6r_expected(s6_stored_plan) TO PUBLIC");
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6r_expected(s6_stored_plan) FROM PUBLIC");}
+        guard.verify();
+    }
+
+
+    private static final String HAR_PREVIEW_SQL="INSERT INTO s3_har_image_response_preview(workspace_id,project_id,id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,created_by,receipt,expires_at,preview_hash,already_held_native_report,authorized_project_scope,no_personal_secrets_or_restricted_data,acknowledge_unverified_and_no_coverage) VALUES(?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?::jsonb,clock_timestamp(),?,true,true,true,true) RETURNING preview_hash";
+    private static final String HAR_CONFIRM_SQL="INSERT INTO s3_har_image_response_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,preview_hash,created_by,confirm_import,idem_key,request_sha256) VALUES(?,?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?,true,?,?) RETURNING request_sha256";
+    private static final String HAR_FILE_PROJECTION="(r-ARRAY['receiptId','workspaceId','projectId','configVersionId','catalogVersionId','source','sourceVersion','normalizerRevision','bindingRevision','sourceTrust','authorizesMetricPass','populationCoverageKnown','parsedAt','fileSha256','fileBytes','bindingSha256','declarationSha256','normalizedSha256'])||jsonb_build_object('schema','har-image-response-owner-file-v1')";
+    private static String harCanonical(com.fasterxml.jackson.databind.JsonNode r){
+        return runtime.queryForObject("SELECT s3q_har_image_response_canonical("+HAR_FILE_PROJECTION+",'file') FROM (SELECT ?::jsonb AS r) x",String.class,r.toString());
+    }
+    private static com.fasterxml.jackson.databind.node.ObjectNode harRehash(com.fasterxml.jackson.databind.node.ObjectNode r,boolean file){
+        if(file){
+            String canonical=harCanonical(r);r.put("fileBytes",canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+            r.put("fileSha256",runtime.queryForObject("SELECT encode(sha256(convert_to(?,'UTF8')),'hex')",String.class,canonical));
+        }
+        r.put("bindingSha256",runtime.queryForObject("SELECT s3q_har_image_response_binding_digest(?::jsonb)",String.class,r.toString()));
+        r.put("declarationSha256",runtime.queryForObject("SELECT s3q_har_image_response_declaration_digest(?::jsonb,true,true,true,true)",String.class,r.toString()));
+        r.put("normalizedSha256",runtime.queryForObject("SELECT s3q_har_image_response_normalized_digest(?::jsonb)",String.class,r.toString()));return r;
+    }
+    private static String harPreview(UUID project,UUID config,String actor,com.fasterxml.jackson.databind.JsonNode r){
+        return in(ws1,()->runtime.queryForObject(HAR_PREVIEW_SQL,String.class,ws1,project,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),actor,r.toString(),HASH));
+    }
+    private static String harConfirm(UUID project,UUID config,UUID imported,String actor,com.fasterxml.jackson.databind.JsonNode r,String previewHash,String key){
+        return in(ws1,()->runtime.queryForObject(HAR_CONFIRM_SQL,String.class,ws1,project,imported,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),previewHash,actor,key,HASH));
+    }
+    @Test void v050HarImageIndependentTypedProofAndImmutableScope()throws Exception{
+        var mapper=new ObjectMapper().findAndRegisterModules();UUID project=UUID.randomUUID(),config=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V050 pinned synthetic writer masked HAR image responses')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/fixture\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        String viewer=principal(ISSUER,"v050-viewer-"+UUID.randomUUID());provision(ws1,viewer,"VIEWER","");
+        var parsed=runtime.queryForObject("SELECT clock_timestamp()-interval '60 seconds'",java.time.OffsetDateTime.class).toInstant();
+        byte[] raw=ru.adops.app.connector.har.HarImageResponseReportParserTest.fixtureBytes();
+        var receipt=ru.adops.app.connector.har.HarImageResponseReportParser.parse(new ru.adops.app.connector.har.HarImageResponseReportParser.Binding(ws1,project,config,"2026-12-23-v1","https://example.com"),UUID.randomUUID(),parsed,raw);
+        com.fasterxml.jackson.databind.node.ObjectNode r=mapper.valueToTree(receipt);
+        assertEquals(new String(raw,java.nio.charset.StandardCharsets.US_ASCII),harCanonical(r));
+        assertEquals(30,r.size());assertEquals(12,r.at("/counts/nativeEntriesCount").asInt());assertEquals(2,r.path("rows").size());assertEquals(1,r.path("documentOrdinal").asInt());assertEquals(404,r.at("/rows/0/reportedStatus").asInt());assertEquals(410,r.at("/rows/1/reportedStatus").asInt());assertEquals(2,r.at("/rows/0/ordinal").asInt());assertEquals(3,r.at("/rows/1/ordinal").asInt());
+        assertTrue(java.time.Instant.parse(r.path("pageStartedAt").asText()).isAfter(java.time.Instant.parse(r.path("documentStartedAt").asText())));
+        // The exact pinned synthetic writer fixture is held historical data, not a current capture.
+        assertThrows(DataAccessException.class,()->harPreview(project,config,viewer,r));
+        String hash=harPreview(project,config,principal,r);UUID preview=receipt.receiptId();
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3q_har_image_response_preview_proof(p) FROM s3_har_image_response_preview p WHERE id=?",Boolean.class,preview)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_har_image_response_preview WHERE id=?",Integer.class,preview)));
+        UUID imported=UUID.randomUUID();String key=UUID.randomUUID().toString();
+        assertEquals("P0505",state(assertThrows(DataAccessException.class,()->harConfirm(project,config,imported,principal,r,HASH,key))));
+        assertThrows(DataAccessException.class,()->harConfirm(project,config,imported,viewer,r,hash,key));
+        String request=harConfirm(project,config,imported,principal,r,hash,key);assertNotNull(request);
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3q_har_image_response_import_proof(p,i) FROM s3_har_image_response_import i JOIN s3_har_image_response_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_har_image_response_import WHERE id=?",Integer.class,imported)));
+        assertEquals("P0510",state(assertThrows(DataAccessException.class,()->harConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0507",state(assertThrows(DataAccessException.class,()->harConfirm(project,config,UUID.randomUUID(),principal,r,hash,UUID.randomUUID().toString()))));
+        // Independent dedup by declared native SHA or the same canonical masked file.
+        var sameNative=r.deepCopy();sameNative.put("receiptId",UUID.randomUUID().toString()).put("pageUrlSha256","a".repeat(64));harRehash(sameNative,true);assertNotEquals(r.path("fileSha256"),sameNative.path("fileSha256"));
+        String sameNativeHash=harPreview(project,config,principal,sameNative);
+        assertEquals("P0508",state(assertThrows(DataAccessException.class,()->harConfirm(project,config,UUID.randomUUID(),principal,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+        var sameFile=r.deepCopy();sameFile.put("receiptId",UUID.randomUUID().toString());harRehash(sameFile,true);assertEquals(r.path("fileSha256"),sameFile.path("fileSha256"));
+        String sameFileHash=harPreview(project,config,principal,sameFile);
+        assertEquals("P0508",state(assertThrows(DataAccessException.class,()->harConfirm(project,config,UUID.randomUUID(),principal,sameFile,sameFileHash,UUID.randomUUID().toString()))));
+        // Rehash malformed typed values to distinguish independent DB validation from simple digest equality.
+        for(String bad:List.of("COUNT","DOC_ORDINAL","ROW_ORDINAL","ANCHOR_COLLISION","DUPLICATE_ORDINAL","UNSORTED","STATUS","FLOAT","LIMIT","ROW_PRECISION","PAGE_PRECISION","DOC_PRECISION","PAGE_WINDOW","ROW_BEFORE","ROW_AFTER","EMPTY_SHA","NATIVE_EMPTY_SHA","WRONG_FILE_SHA","WRONG_FILE_BYTES","CREATOR","HAR_VERSION","EXTRA_ROOT")){
+            var forged=r.deepCopy();forged.put("receiptId",UUID.randomUUID().toString());
+            var counts=(com.fasterxml.jackson.databind.node.ObjectNode)forged.path("counts");var row=(com.fasterxml.jackson.databind.node.ObjectNode)forged.at("/rows/0");var second=(com.fasterxml.jackson.databind.node.ObjectNode)forged.at("/rows/1");
+            switch(bad){
+                case "COUNT" -> counts.put("retainedCount",3);
+                case "DOC_ORDINAL" -> forged.put("documentOrdinal",13);
+                case "ROW_ORDINAL" -> second.put("ordinal",13);
+                case "ANCHOR_COLLISION" -> row.put("ordinal",1);
+                case "DUPLICATE_ORDINAL" -> second.put("ordinal",2);
+                case "UNSORTED" -> row.put("ordinal",4);
+                case "STATUS" -> row.put("reportedStatus",405);
+                case "FLOAT" -> row.put("reportedStatus",404.5);
+                case "LIMIT" -> counts.put("nativeEntriesCount",13).put("omittedLimitCount",1);
+                case "ROW_PRECISION" -> row.put("startedAt","2026-01-01T00:00:00.010001Z");
+                case "PAGE_PRECISION" -> forged.put("pageStartedAt","2026-01-01T00:00:00.001001Z");
+                case "DOC_PRECISION" -> forged.put("documentStartedAt","2026-01-01T00:00:00.000001Z");
+                case "PAGE_WINDOW" -> forged.put("pageStartedAt","2026-01-01T01:00:00.001000Z");
+                case "ROW_BEFORE" -> row.put("startedAt","2025-12-31T23:59:59.999000Z");
+                case "ROW_AFTER" -> row.put("startedAt","2026-01-01T01:00:00.001000Z");
+                case "EMPTY_SHA" -> row.put("resourceUrlSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+                case "NATIVE_EMPTY_SHA" -> forged.put("nativeFileSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+                case "WRONG_FILE_SHA" -> forged.put("fileSha256","a".repeat(64));
+                case "WRONG_FILE_BYTES" -> forged.put("fileBytes",r.path("fileBytes").asInt()+1);
+                case "CREATOR" -> forged.put("creatorProduct","unsupported");
+                case "HAR_VERSION" -> forged.put("nativeHarVersion","1.3");
+                case "EXTRA_ROOT" -> forged.put("rawField","synthetic denied shape");
+                default -> throw new AssertionError(bad);
+            }
+            harRehash(forged,!Set.of("WRONG_FILE_SHA","WRONG_FILE_BYTES","EXTRA_ROOT").contains(bad));
+            assertEquals("XX000",state(assertThrows(DataAccessException.class,()->harPreview(project,config,principal,forged))),bad);
+        }
+        // Syntactically valid future capture dates are rejected by actual authoritative DB time.
+        for(String field:List.of("pageStartedAt","documentStartedAt","row")){
+            var future=r.deepCopy();future.put("receiptId",UUID.randomUUID().toString());
+            if(field.equals("row"))((com.fasterxml.jackson.databind.node.ObjectNode)future.at("/rows/1")).put("startedAt","2099-12-31T23:59:59.999000Z");else future.put(field,"2099-12-31T23:59:59.999000Z");
+            harRehash(future,true);assertEquals("P0512",state(assertThrows(DataAccessException.class,()->harPreview(project,config,principal,future))),field);
+        }
+        var origin=r.deepCopy();origin.put("receiptId",UUID.randomUUID().toString()).put("expectedOriginSha256","a".repeat(64));harRehash(origin,true);
+        assertEquals("P0504",state(assertThrows(DataAccessException.class,()->harPreview(project,config,principal,origin))));
+        var empty=r.deepCopy();empty.put("receiptId",UUID.randomUUID().toString());empty.putArray("rows");
+        empty.putObject("counts").put("nativeEntriesCount",1).put("retainedCount",0).put("omittedUnknownCount",0).put("omittedUnsupportedCount",0).put("omittedNoneligibleCount",0).put("omittedLimitCount",0);
+        harRehash(empty,true);harPreview(project,config,principal,empty);
+        // Generated masked test-only structure: anchor may be after the retained rows in actual array order.
+        var dense=r.deepCopy();dense.put("receiptId",UUID.randomUUID().toString()).put("documentOrdinal",102);
+        dense.putObject("counts").put("nativeEntriesCount",102).put("retainedCount",100).put("omittedUnknownCount",0).put("omittedUnsupportedCount",0).put("omittedNoneligibleCount",0).put("omittedLimitCount",1);
+        var rows=dense.putArray("rows");for(int oi=1;oi<=100;oi++)rows.addObject().put("ordinal",oi).put("resourceUrlSha256","b".repeat(64)).put("startedAt",r.path("documentStartedAt").asText()).put("reportedStatus",oi%2==0?404:410);
+        harRehash(dense,true);harPreview(project,config,principal,dense);
+        var trailing=dense.deepCopy();trailing.put("receiptId",UUID.randomUUID().toString());((com.fasterxml.jackson.databind.node.ObjectNode)trailing.at("/rows/99")).put("ordinal",101);harRehash(trailing,true);
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->harPreview(project,config,principal,trailing))));
+        // The actual DB creation time is independent from parsedAt, native observation can be later than parsedAt.
+        var later=r.deepCopy();later.put("receiptId",UUID.randomUUID().toString());var doc=parsed.plusSeconds(30).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        java.time.format.DateTimeFormatter millis=java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'000Z'").withZone(java.time.ZoneOffset.UTC);
+        later.put("documentStartedAt",millis.format(doc)).put("pageStartedAt",millis.format(doc.plusMillis(1)));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)later.at("/rows/0")).put("startedAt",millis.format(doc.plusMillis(10)));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)later.at("/rows/1")).put("startedAt",millis.format(doc.plusMillis(20)));
+        harRehash(later,true);harPreview(project,config,principal,later);
+        assertEquals(6,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_har_image_response_preview WHERE project_id=?",Integer.class,project)));
+        for(int i=0;i<4;i++){var extra=r.deepCopy();extra.put("receiptId",UUID.randomUUID().toString());harRehash(extra,true);harPreview(project,config,principal,extra);}
+        var capped=r.deepCopy();capped.put("receiptId",UUID.randomUUID().toString());harRehash(capped,true);
+        assertEquals("P0503",state(assertThrows(DataAccessException.class,()->harPreview(project,config,principal,capped))));
+        // Full proof rejects an import at the preview's exclusive expiry.
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("""
+            SELECT s3q_har_image_response_import_proof(p,jsonb_populate_record(i,jsonb_build_object('created_at',p.expires_at)))
+            FROM s3_har_image_response_import i JOIN s3_har_image_response_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?
+            """,Boolean.class,imported)))));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s3_har_image_response_preview SET receipt='{}' WHERE id=?",preview)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("DELETE FROM s3_har_image_response_import WHERE id=?",imported)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"M-X8\"]',?::jsonb,90,'[]',clock_timestamp(),?)",ws1,project,UUID.randomUUID(),config,principal,"[{\"source\":\"HAR_IMAGE_RESPONSE_OWNER\",\"importId\":\""+imported+"\"}]",HASH)));
+        UUID rotated=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws1,project,rotated);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",rotated,ws1,project);return true;});
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3q_har_image_response_import_proof(p,i) FROM s3_har_image_response_import i JOIN s3_har_image_response_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertEquals("P0510",state(assertThrows(DataAccessException.class,()->harConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0501",state(assertThrows(DataAccessException.class,()->harConfirm(project,config,UUID.randomUUID(),principal,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+    }
+    @Test void v050HarCanonicalIndependentDigestVectors()throws Exception{
+        var fixed=ru.adops.app.connector.har.HarImageResponseReportParserTest.fixedReceipt();var mapper=new ObjectMapper().findAndRegisterModules();com.fasterxml.jackson.databind.JsonNode r=mapper.valueToTree(fixed);String j=r.toString();
+        assertEquals(1057,fixed.fileBytes());assertEquals("10c374e42c92493bdf89f33f0be8003ee67aefbf6473c707cd1bfbd7ad219733",fixed.fileSha256());assertEquals(new String(ru.adops.app.connector.har.HarImageResponseReportParserTest.fixtureBytes(),java.nio.charset.StandardCharsets.US_ASCII),harCanonical(r));
+        assertEquals("cead6e1864854426f5e5c45a5843bfdc0db87ad66c03983d85989a6968dc0a25",runtime.queryForObject("SELECT s3q_har_image_response_binding_digest(?::jsonb)",String.class,j));
+        assertEquals("718dc017e2916058328313543bb0b58fcfcc3bf51a0108f7db1271da8f282003",runtime.queryForObject("SELECT s3q_har_image_response_declaration_digest(?::jsonb,true,true,true,true)",String.class,j));
+        assertEquals("313f6adeb83f52e56d88369ac15047e14851d52c0c0223b105e63790e561c115",runtime.queryForObject("SELECT s3q_har_image_response_normalized_digest(?::jsonb)",String.class,j));
+        String previewHash=runtime.queryForObject("""
+            SELECT s3q_har_image_response_preview_digest(jsonb_populate_record(NULL::s3_har_image_response_preview,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'config_version_id',?::text,'catalog_version','2026-12-23-v1','id',?::text,'created_by','owner-é',
+              'created_at','2026-01-02T00:00:00.123456Z','expires_at','2026-01-02T00:15:00.123456Z','receipt',?::jsonb)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.configVersionId().toString(),fixed.receiptId().toString(),j);
+        assertEquals("b754fe65a6a5715b9715d11d412a1d2fd746118a1120e420ccf6e292773d03ab",previewHash);
+        String confirm=runtime.queryForObject("""
+            SELECT s3q_har_image_response_request_digest(jsonb_populate_record(NULL::s3_har_image_response_import,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'created_by','owner-é','idem_key','fixture-key-12345678','preview_id',?::text,'preview_hash',?::text,'confirm_import',true)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.receiptId().toString(),previewHash);
+        assertEquals("00ffc592ba245328feea3dfcbfe95f4db94d33e598c968f03aa95fed6deb663f",confirm);
+    }
+    @Test void v050HarAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT EXECUTE ON FUNCTION s3q_har_image_response_token(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3q_har_image_response_token(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3q_har_image_response_normalized_digest(jsonb) TO PUBLIC");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3q_har_image_response_normalized_digest(jsonb) FROM PUBLIC");}
+        owner.execute("GRANT UPDATE(receipt) ON s3_har_image_response_preview TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(receipt) ON s3_har_image_response_preview FROM adops_runtime");}
+        owner.execute("GRANT SELECT(receipt) ON s3_har_image_response_preview TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3_har_image_response_preview FROM adops_gsc_fixture_worker");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s3q_har_image_response_import_proof(s3_har_image_response_preview,s3_har_image_response_import) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3q_har_image_response_import_proof(s3_har_image_response_preview,s3_har_image_response_import) TO adops_runtime");}
         guard.verify();
     }
 

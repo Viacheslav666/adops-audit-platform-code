@@ -1,0 +1,586 @@
+{
+  "log": {
+    "version": "1.2",
+    "creator": {
+      "name": "WebInspector",
+      "version": "537.36"
+    },
+    "pages": [
+      {
+        "startedDateTime": "2026-01-01T00:00:00.001Z",
+        "id": "page_1",
+        "title": "https://example.com/fixture",
+        "pageTimings": {
+          "onContentLoad": 400.00009536743164,
+          "onLoad": 500
+        }
+      }
+    ],
+    "entries": [
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "document",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "text/html"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.000Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-a.png",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.010Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-b.png",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 410,
+          "statusText": "Gone",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.020Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-c.png",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 0,
+          "statusText": "",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.030Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-d.png",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": 0,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.040Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "_fromCache": "memory",
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-e.png",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": true
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.050Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-f.png",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": "synthetic-failure",
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.060Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-g.png?synthetic=1",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.070Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-h.png",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 403,
+          "statusText": "",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.080Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-i.png",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 302,
+          "statusText": "",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "/fixture-j.png",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.090Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "xhr",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-x",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.100Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-k.png",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.110Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        }
+      }
+    ]
+  }
+}
