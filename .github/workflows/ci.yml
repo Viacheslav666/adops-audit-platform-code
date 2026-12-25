@@ -30,6 +30,10 @@ jobs:
         run: node --experimental-vm-modules scripts/check_pinned_devtools_har_writer.mjs
       - name: Validate offline masked saved HAR image response adapter (fixture only)
         run: python -m unittest discover -s scripts -p "test_normalize_saved_har_image_response.py"
+      - name: Verify pinned Canonry synthetic traffic-events producer (offline SQLite and shims)
+        run: node scripts/check_pinned_canonry_traffic_fixture.mjs
+      - name: Validate offline masked saved Canonry traffic-events adapter (fixture only)
+        run: python -m unittest discover -s scripts -p "test_normalize_saved_canonry_traffic_events.py"
 
   backend:
     runs-on: ubuntu-latest
@@ -339,6 +343,10 @@ jobs:
         env:
           ADOPS_HAR_IMAGE_RESPONSE_IMPORT_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s3q_har_image_response.py
+      - name: S3r masked owner Canonry traffic-events import through local API (synthetic fixture only)
+        env:
+          ADOPS_CANONRY_TRAFFIC_EVENTS_IMPORT_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s3r_canonry_traffic_events.py
       - name: S6s retained HAR image response observations through local API (synthetic fixture only)
         env:
           ADOPS_HAR_IMAGE_RESPONSE_STORED_EVAL_UI_SMOKE: fixture

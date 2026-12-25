@@ -142,7 +142,7 @@ class StagingDatabaseRolesPostgresTest {
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("50").load().migrate();
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         seedV16BeforeV051(ownerSource);
-        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("51").load().migrate();
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("52").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
@@ -441,7 +441,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(50,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(51,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -2122,6 +2122,193 @@ class StagingDatabaseRolesPostgresTest {
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3_har_image_response_preview FROM adops_gsc_fixture_worker");}
         owner.execute("REVOKE EXECUTE ON FUNCTION s3q_har_image_response_import_proof(s3_har_image_response_preview,s3_har_image_response_import) FROM adops_runtime");
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3q_har_image_response_import_proof(s3_har_image_response_preview,s3_har_image_response_import) TO adops_runtime");}
+        guard.verify();
+    }
+
+    private static final String TRAFFIC_PREVIEW_SQL="INSERT INTO s3_canonry_traffic_events_preview(workspace_id,project_id,id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,created_by,receipt,expires_at,preview_hash,already_held_native_report,authorized_project_scope,no_personal_secrets_or_restricted_data,acknowledge_unverified_and_no_coverage) VALUES(?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?::jsonb,clock_timestamp(),?,true,true,true,true) RETURNING preview_hash";
+    private static final String TRAFFIC_CONFIRM_SQL="INSERT INTO s3_canonry_traffic_events_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,preview_hash,created_by,confirm_import,idem_key,request_sha256) VALUES(?,?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?,true,?,?) RETURNING request_sha256";
+    private static final String TRAFFIC_FILE_PROJECTION="(r-ARRAY['receiptId','workspaceId','projectId','configVersionId','catalogVersionId','source','sourceVersion','normalizerRevision','bindingRevision','sourceTrust','authorizesMetricPass','populationCoverageKnown','parsedAt','fileSha256','fileBytes','bindingSha256','declarationSha256','normalizedSha256'])||jsonb_build_object('schema','canonry-traffic-events-owner-file-v1')";
+    private static String trafficCanonical(com.fasterxml.jackson.databind.JsonNode r){
+        return runtime.queryForObject("SELECT s3r_canonry_traffic_events_canonical("+TRAFFIC_FILE_PROJECTION+",'file') FROM (SELECT ?::jsonb AS r) x",String.class,r.toString());
+    }
+    private static com.fasterxml.jackson.databind.node.ObjectNode trafficRehash(com.fasterxml.jackson.databind.node.ObjectNode r,boolean file){
+        if(file){
+            String canonical=trafficCanonical(r);r.put("fileBytes",canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+            r.put("fileSha256",runtime.queryForObject("SELECT encode(sha256(convert_to(?,'UTF8')),'hex')",String.class,canonical));
+        }
+        r.put("bindingSha256",runtime.queryForObject("SELECT s3r_canonry_traffic_events_binding_digest(?::jsonb)",String.class,r.toString()));
+        r.put("declarationSha256",runtime.queryForObject("SELECT s3r_canonry_traffic_events_declaration_digest(?::jsonb,true,true,true,true)",String.class,r.toString()));
+        r.put("normalizedSha256",runtime.queryForObject("SELECT s3r_canonry_traffic_events_normalized_digest(?::jsonb)",String.class,r.toString()));return r;
+    }
+    private static String trafficPreview(UUID project,UUID config,String actor,com.fasterxml.jackson.databind.JsonNode r){
+        return in(ws1,()->runtime.queryForObject(TRAFFIC_PREVIEW_SQL,String.class,ws1,project,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),actor,r.toString(),HASH));
+    }
+    private static String trafficConfirm(UUID project,UUID config,UUID imported,String actor,com.fasterxml.jackson.databind.JsonNode r,String previewHash,String key){
+        return in(ws1,()->runtime.queryForObject(TRAFFIC_CONFIRM_SQL,String.class,ws1,project,imported,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),previewHash,actor,key,HASH));
+    }
+    @Test void v052TrafficIndependentTypedProofAndImmutableScope()throws Exception{
+        var mapper=new ObjectMapper().findAndRegisterModules();UUID project=UUID.randomUUID(),config=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V052 pinned synthetic route masked traffic observations')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com:443/fixture\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        String viewer=principal(ISSUER,"v052-viewer-"+UUID.randomUUID()),secondOwner=principal(ISSUER,"v052-owner-"+UUID.randomUUID());provision(ws1,viewer,"VIEWER","");provision(ws1,secondOwner,"OWNER","");
+        var parsed=runtime.queryForObject("SELECT clock_timestamp()-interval '7200 seconds'",java.time.OffsetDateTime.class).toInstant();
+        byte[] raw=ru.adops.app.connector.canonry.CanonryTrafficEventsReportParserTest.fixtureBytes();
+        var receipt=ru.adops.app.connector.canonry.CanonryTrafficEventsReportParser.parse(new ru.adops.app.connector.canonry.CanonryTrafficEventsReportParser.Binding(ws1,project,config,"2026-12-23-v1","https://example.com"),UUID.randomUUID(),parsed,raw);
+        com.fasterxml.jackson.databind.node.ObjectNode r=mapper.valueToTree(receipt);
+        assertEquals(new String(raw,java.nio.charset.StandardCharsets.US_ASCII),trafficCanonical(r));
+        assertEquals(28,r.size());assertEquals(3,r.at("/counts/nativeEventRowsCount").asInt());assertEquals(1,r.path("rows").size());assertEquals(1,r.at("/counts/omittedClaimedUnverifiedCount").asInt());assertEquals(1,r.at("/counts/omittedIncompleteManifestCount").asInt());
+        assertEquals(2,r.at("/rows/0/ordinal").asInt());assertEquals("openai-gptbot",r.at("/rows/0/botId").asText());assertEquals(5,r.at("/rows/0/hits").asInt());assertEquals(2,r.at("/rows/0/manifestUsages").size());
+        // Actual sealed upstream synthetic route export, not a current capture or independently verified bot.
+        assertThrows(DataAccessException.class,()->trafficPreview(project,config,viewer,r));
+        String hash=trafficPreview(project,config,principal,r);UUID preview=receipt.receiptId();
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3r_canonry_traffic_events_preview_proof(p) FROM s3_canonry_traffic_events_preview p WHERE id=?",Boolean.class,preview)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_traffic_events_preview WHERE id=?",Integer.class,preview)));
+        UUID imported=UUID.randomUUID();String key=UUID.randomUUID().toString();
+        assertEquals("P0525",state(assertThrows(DataAccessException.class,()->trafficConfirm(project,config,imported,principal,r,HASH,key))));
+        assertThrows(DataAccessException.class,()->trafficConfirm(project,config,imported,viewer,r,hash,key));
+        assertEquals("P0531",state(assertThrows(DataAccessException.class,()->trafficConfirm(project,config,imported,secondOwner,r,hash,key))));
+        String request=trafficConfirm(project,config,imported,principal,r,hash,key);assertNotNull(request);
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3r_canonry_traffic_events_import_proof(p,i) FROM s3_canonry_traffic_events_import i JOIN s3_canonry_traffic_events_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_traffic_events_import WHERE id=?",Integer.class,imported)));
+        assertEquals("P0530",state(assertThrows(DataAccessException.class,()->trafficConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0527",state(assertThrows(DataAccessException.class,()->trafficConfirm(project,config,UUID.randomUUID(),principal,r,hash,UUID.randomUUID().toString()))));
+        // Independent source-only dedup by declared native SHA or same canonical file across actors.
+        var sameNative=r.deepCopy();sameNative.put("receiptId",UUID.randomUUID().toString()).put("sourceIdSha256","a".repeat(64));trafficRehash(sameNative,true);assertNotEquals(r.path("fileSha256"),sameNative.path("fileSha256"));
+        String sameNativeHash=trafficPreview(project,config,secondOwner,sameNative);
+        assertEquals("P0528",state(assertThrows(DataAccessException.class,()->trafficConfirm(project,config,UUID.randomUUID(),secondOwner,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+        var sameFile=r.deepCopy();sameFile.put("receiptId",UUID.randomUUID().toString());trafficRehash(sameFile,true);assertEquals(r.path("fileSha256"),sameFile.path("fileSha256"));
+        String sameFileHash=trafficPreview(project,config,principal,sameFile);
+        assertEquals("P0528",state(assertThrows(DataAccessException.class,()->trafficConfirm(project,config,UUID.randomUUID(),principal,sameFile,sameFileHash,UUID.randomUUID().toString()))));
+        // Forge canonical masked files and all dependent digests: the DB must independently reject semantic contradictions.
+        for(String bad:List.of("COUNT","ROW_ORDINAL","DUPLICATE_ORDINAL","DUPLICATE_KEY","ASCENDING_HOUR","STATUS","FLOAT","LIMIT","ROW_PRECISION","WINDOW_PRECISION","WINDOW_TOO_LONG","START_AFTER_END","ROW_BEFORE","ROW_AT_END","ROW_YEAR","BOT","VERIFICATION","PATH_CLASS","HITS_ZERO","UNATTRIBUTED","MANIFEST_DUP","MANIFEST_SUM","MANIFEST_OVERFLOW","MANIFEST_EMPTY","MANIFEST_CAP","MANIFEST_EMPTY_SHA","PATH_EMPTY_SHA","NATIVE_EMPTY_SHA","SOURCE_EMPTY_SHA","NATIVE_RELEASE","WRONG_FILE_SHA","WRONG_FILE_BYTES","EXTRA_ROOT")){
+            var forged=r.deepCopy();forged.put("receiptId",UUID.randomUUID().toString());
+            var counts=(com.fasterxml.jackson.databind.node.ObjectNode)forged.path("counts");var row=(com.fasterxml.jackson.databind.node.ObjectNode)forged.at("/rows/0");var rows=(com.fasterxml.jackson.databind.node.ArrayNode)forged.path("rows");var manifests=(com.fasterxml.jackson.databind.node.ArrayNode)row.path("manifestUsages");
+            switch(bad){
+                case "COUNT" -> counts.put("retainedCount",2);
+                case "ROW_ORDINAL" -> row.put("ordinal",4);
+                case "DUPLICATE_ORDINAL","DUPLICATE_KEY","ASCENDING_HOUR" -> {
+                    var second=row.deepCopy();counts.put("nativeEventRowsCount",4).put("retainedCount",2);
+                    second.put("ordinal",bad.equals("DUPLICATE_ORDINAL")?2:3);
+                    if(bad.equals("DUPLICATE_ORDINAL"))second.put("status",503);
+                    if(bad.equals("ASCENDING_HOUR")){forged.put("windowEnd","2026-01-02T12:00:00.000000Z");second.put("tsHour","2026-01-02T11:00:00.000000Z");}
+                    rows.add(second);
+                }
+                case "STATUS" -> row.put("status",0);
+                case "FLOAT" -> row.put("hits",5.5);
+                case "LIMIT" -> counts.put("nativeEventRowsCount",4).put("omittedLimitCount",1);
+                case "ROW_PRECISION" -> row.put("tsHour","2026-01-02T10:00:00.000001Z");
+                case "WINDOW_PRECISION" -> forged.put("windowStart","2026-01-02T10:00:00.001000Z");
+                case "WINDOW_TOO_LONG" -> forged.put("windowStart","2025-12-26T10:00:00.000000Z");
+                case "START_AFTER_END" -> forged.put("windowStart","2026-01-02T12:00:00.000000Z");
+                case "ROW_BEFORE" -> row.put("tsHour","2026-01-02T09:00:00.000000Z");
+                case "ROW_AT_END" -> row.put("tsHour","2026-01-02T11:00:00.000000Z");
+                case "ROW_YEAR" -> row.put("tsHour","1969-12-31T23:00:00.000000Z");
+                case "BOT" -> row.put("botId","unknown-crawler");
+                case "VERIFICATION" -> row.put("verificationStatus","claimed_unverified");
+                case "PATH_CLASS" -> row.put("pathClass","unknown");
+                case "HITS_ZERO" -> row.put("hits",0);
+                case "UNATTRIBUTED" -> row.put("verificationUnattributedHits",1);
+                case "MANIFEST_DUP" -> ((com.fasterxml.jackson.databind.node.ObjectNode)manifests.get(1)).put("manifestSha256",manifests.get(0).path("manifestSha256").asText());
+                case "MANIFEST_SUM" -> ((com.fasterxml.jackson.databind.node.ObjectNode)manifests.get(1)).put("hits",4);
+                case "MANIFEST_OVERFLOW" -> {
+                    row.put("hits",705032704);manifests.removeAll();
+                    // 5,000,000,000 wraps to 705,032,704 as int. bigint/long must reject.
+                    for(int mi=1;mi<=5;mi++)manifests.addObject().put("manifestSha256",String.format("%064x",mi)).put("hits",1000000000);
+                }
+                case "MANIFEST_EMPTY" -> manifests.removeAll();
+                case "MANIFEST_CAP" -> {manifests.removeAll();row.put("hits",9);for(int mi=1;mi<=9;mi++)manifests.addObject().put("manifestSha256",String.format("%064x",mi)).put("hits",1);}
+                case "MANIFEST_EMPTY_SHA" -> ((com.fasterxml.jackson.databind.node.ObjectNode)manifests.get(0)).put("manifestSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+                case "PATH_EMPTY_SHA" -> row.put("pathSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+                case "NATIVE_EMPTY_SHA" -> forged.put("nativeFileSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+                case "SOURCE_EMPTY_SHA" -> forged.put("sourceIdSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+                case "NATIVE_RELEASE" -> forged.put("nativeRelease","v7.201.0");
+                case "WRONG_FILE_SHA" -> forged.put("fileSha256","a".repeat(64));
+                case "WRONG_FILE_BYTES" -> forged.put("fileBytes",r.path("fileBytes").asInt()+1);
+                case "EXTRA_ROOT" -> forged.put("rawField","synthetic denied shape");
+                default -> throw new AssertionError(bad);
+            }
+            trafficRehash(forged,!Set.of("WRONG_FILE_SHA","WRONG_FILE_BYTES","EXTRA_ROOT").contains(bad));
+            assertEquals("XX000",state(assertThrows(DataAccessException.class,()->trafficPreview(project,config,principal,forged))),bad);
+        }
+        // Syntactically valid future full hours are rejected by actual authoritative DB time.
+        for(String field:List.of("windowStart","windowEnd","row")){
+            var future=r.deepCopy();future.put("receiptId",UUID.randomUUID().toString());
+            if(field.equals("row"))((com.fasterxml.jackson.databind.node.ObjectNode)future.at("/rows/0")).put("tsHour","2099-12-31T23:00:00.000000Z");else future.put(field,"2099-12-31T23:00:00.000000Z");
+            trafficRehash(future,true);assertEquals("P0532",state(assertThrows(DataAccessException.class,()->trafficPreview(project,config,principal,future))),field);
+        }
+        var origin=r.deepCopy();origin.put("receiptId",UUID.randomUUID().toString()).put("expectedOriginSha256","a".repeat(64));trafficRehash(origin,true);
+        assertEquals("P0524",state(assertThrows(DataAccessException.class,()->trafficPreview(project,config,principal,origin))));
+        var empty=r.deepCopy();empty.put("receiptId",UUID.randomUUID().toString()).put("nativeFileBytes",1);empty.putArray("rows");
+        empty.putObject("counts").put("nativeEventRowsCount",0).put("retainedCount",0).put("omittedUnknownBotCount",0).put("omittedUnknownVerificationCount",0).put("omittedClaimedUnverifiedCount",0).put("omittedNoneligibleCount",0).put("omittedUnsupportedPathCount",0).put("omittedIncompleteManifestCount",0).put("omittedLimitCount",0);
+        trafficRehash(empty,true);assertEquals(774,empty.path("fileBytes").asInt());trafficPreview(project,config,principal,empty);
+        // Same hour+path may occur at different status; preserve separate native ordinals and exact tie order.
+        var tie=r.deepCopy();tie.put("receiptId",UUID.randomUUID().toString());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)tie.path("counts")).put("nativeEventRowsCount",4).put("retainedCount",2);
+        var tied=((com.fasterxml.jackson.databind.node.ObjectNode)tie.at("/rows/0")).deepCopy();tied.put("ordinal",3).put("status",503);
+        ((com.fasterxml.jackson.databind.node.ArrayNode)tie.path("rows")).add(tied);trafficRehash(tie,true);trafficPreview(project,config,principal,tie);
+        // Generated masked test-only dense 100×8 (not upstream captured output). Exact 604800-second UTC boundary.
+        var dense=r.deepCopy();dense.put("receiptId",UUID.randomUUID().toString()).put("windowStart","2025-12-26T11:00:00.000000Z");
+        dense.putObject("counts").put("nativeEventRowsCount",101).put("retainedCount",100).put("omittedUnknownBotCount",0).put("omittedUnknownVerificationCount",0).put("omittedClaimedUnverifiedCount",0).put("omittedNoneligibleCount",0).put("omittedUnsupportedPathCount",0).put("omittedIncompleteManifestCount",0).put("omittedLimitCount",1);
+        var rows=dense.putArray("rows");for(int oi=1;oi<=100;oi++){
+            var row=rows.addObject().put("ordinal",oi).put("tsHour","2026-01-02T10:00:00.000000Z").put("botId","openai-gptbot").put("verificationStatus","verified").put("pathSha256",String.format("%064x",oi)).put("pathClass","other").put("status",200).put("hits",1000000000).put("verificationUnattributedHits",0);
+            var usages=row.putArray("manifestUsages");for(int mi=1;mi<=8;mi++)usages.addObject().put("manifestSha256",String.format("%064x",mi)).put("hits",125000000);
+        }
+        trafficRehash(dense,true);trafficPreview(project,config,principal,dense);
+        var trailing=dense.deepCopy();trailing.put("receiptId",UUID.randomUUID().toString());((com.fasterxml.jackson.databind.node.ObjectNode)trailing.at("/rows/99")).put("ordinal",101);trafficRehash(trailing,true);
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->trafficPreview(project,config,principal,trailing))));
+        // The native full-hour window may end after parsedAt, while both precede actual preview creation.
+        var later=r.deepCopy();later.put("receiptId",UUID.randomUUID().toString());
+        var end=parsed.plusSeconds(5400).truncatedTo(java.time.temporal.ChronoUnit.HOURS);
+        java.time.format.DateTimeFormatter hour=java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH':00:00.000000Z'").withZone(java.time.ZoneOffset.UTC);
+        later.put("windowStart",hour.format(end.minusSeconds(3600))).put("windowEnd",hour.format(end));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)later.at("/rows/0")).put("tsHour",hour.format(end.minusSeconds(3600)));
+        assertTrue(end.isAfter(parsed));trafficRehash(later,true);trafficPreview(project,config,principal,later);
+        assertEquals(7,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_traffic_events_preview WHERE project_id=?",Integer.class,project)));
+        for(int i=0;i<3;i++){var extra=r.deepCopy();extra.put("receiptId",UUID.randomUUID().toString());trafficRehash(extra,true);trafficPreview(project,config,principal,extra);}
+        var capped=r.deepCopy();capped.put("receiptId",UUID.randomUUID().toString());trafficRehash(capped,true);
+        assertEquals("P0523",state(assertThrows(DataAccessException.class,()->trafficPreview(project,config,principal,capped))));
+        // Full proof rejects an import at the preview's exclusive expiry.
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("""
+            SELECT s3r_canonry_traffic_events_import_proof(p,jsonb_populate_record(i,jsonb_build_object('created_at',p.expires_at)))
+            FROM s3_canonry_traffic_events_import i JOIN s3_canonry_traffic_events_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?
+            """,Boolean.class,imported)))));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s3_canonry_traffic_events_preview SET receipt='{}' WHERE id=?",preview)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("DELETE FROM s3_canonry_traffic_events_import WHERE id=?",imported)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"M-06\"]',?::jsonb,90,'[]',clock_timestamp(),?)",ws1,project,UUID.randomUUID(),config,principal,"[{\"source\":\"CANONRY_TRAFFIC_EVENTS_OWNER\",\"importId\":\""+imported+"\"}]",HASH)));
+        UUID rotated=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws1,project,rotated);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",rotated,ws1,project);return true;});
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3r_canonry_traffic_events_import_proof(p,i) FROM s3_canonry_traffic_events_import i JOIN s3_canonry_traffic_events_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertEquals("P0530",state(assertThrows(DataAccessException.class,()->trafficConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0521",state(assertThrows(DataAccessException.class,()->trafficConfirm(project,config,UUID.randomUUID(),secondOwner,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+    }
+    @Test void v052TrafficCanonicalIndependentDigestVectors()throws Exception{
+        var fixed=ru.adops.app.connector.canonry.CanonryTrafficEventsReportParserTest.fixedReceipt();var mapper=new ObjectMapper().findAndRegisterModules();com.fasterxml.jackson.databind.JsonNode r=mapper.valueToTree(fixed);String j=r.toString();
+        assertEquals(1251,fixed.fileBytes());assertEquals("9cda0898d07febd5968062230b876d6d644441f70dcec7758d1727f9b6a406bf",fixed.fileSha256());assertEquals(new String(ru.adops.app.connector.canonry.CanonryTrafficEventsReportParserTest.fixtureBytes(),java.nio.charset.StandardCharsets.US_ASCII),trafficCanonical(r));
+        assertEquals("f60f7b736007c6dfd07baab7258d19c379b4523ce9ee4e3de06b15bf47abb0b6",runtime.queryForObject("SELECT s3r_canonry_traffic_events_binding_digest(?::jsonb)",String.class,j));
+        assertEquals("8ee557fec6a506fc371ee8cdc54aecd971745276e3f7ce8c6d4804bd9cbc9460",runtime.queryForObject("SELECT s3r_canonry_traffic_events_declaration_digest(?::jsonb,true,true,true,true)",String.class,j));
+        assertEquals("4893316e2a59b8b370cbe7c27c65e7a19c609004a137c761cc12bf22db57252c",runtime.queryForObject("SELECT s3r_canonry_traffic_events_normalized_digest(?::jsonb)",String.class,j));
+        String previewHash=runtime.queryForObject("""
+            SELECT s3r_canonry_traffic_events_preview_digest(jsonb_populate_record(NULL::s3_canonry_traffic_events_preview,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'config_version_id',?::text,'catalog_version','2026-12-23-v1','id',?::text,'created_by','owner-é',
+              'created_at','2026-01-03T00:00:00.123456Z','expires_at','2026-01-03T00:15:00.123456Z','receipt',?::jsonb)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.configVersionId().toString(),fixed.receiptId().toString(),j);
+        assertEquals("78ee0804b70f26ca803176ddca5bd346111767e347f4504b9270e31cb5016bf9",previewHash);
+        String confirm=runtime.queryForObject("""
+            SELECT s3r_canonry_traffic_events_request_digest(jsonb_populate_record(NULL::s3_canonry_traffic_events_import,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'created_by','owner-é','idem_key','fixture-key-12345678','preview_id',?::text,'preview_hash',?::text,'confirm_import',true)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.receiptId().toString(),previewHash);
+        assertEquals("b09c7a9c8902b2bc4588e46bd92a0a3fa01a8f1b7d443185a117d527766fd614",confirm);
+    }
+    @Test void v052TrafficAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT EXECUTE ON FUNCTION s3r_canonry_traffic_events_token(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3r_canonry_traffic_events_token(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3r_canonry_traffic_events_normalized_digest(jsonb) TO PUBLIC");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3r_canonry_traffic_events_normalized_digest(jsonb) FROM PUBLIC");}
+        owner.execute("GRANT UPDATE(receipt) ON s3_canonry_traffic_events_preview TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(receipt) ON s3_canonry_traffic_events_preview FROM adops_runtime");}
+        owner.execute("GRANT SELECT(receipt) ON s3_canonry_traffic_events_preview TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3_canonry_traffic_events_preview FROM adops_gsc_fixture_worker");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s3r_canonry_traffic_events_import_proof(s3_canonry_traffic_events_preview,s3_canonry_traffic_events_import) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3r_canonry_traffic_events_import_proof(s3_canonry_traffic_events_preview,s3_canonry_traffic_events_import) TO adops_runtime");}
         guard.verify();
     }
 
