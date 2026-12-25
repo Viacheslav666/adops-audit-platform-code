@@ -131,6 +131,8 @@ class StagingDatabaseRolesPostgresTest {
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         seedV14BeforeV047(ownerSource);
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("47").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("48").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
@@ -350,7 +352,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(46,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(47,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -1625,6 +1627,150 @@ class StagingDatabaseRolesPostgresTest {
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(serp_witness_groups) ON s6_stored_rule_result FROM adops_runtime");}
         guard.verify();
     }
+
+    private static final String DELIVERY_PREVIEW_SQL="INSERT INTO s3_lighthouse_delivery_preview(workspace_id,project_id,id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,created_by,receipt,expires_at,preview_hash,already_held_native_report,authorized_project_scope,no_personal_secrets_or_restricted_data,acknowledge_unverified_and_no_coverage) VALUES(?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?::jsonb,clock_timestamp(),?,true,true,true,true) RETURNING preview_hash";
+    private static final String DELIVERY_CONFIRM_SQL="INSERT INTO s3_lighthouse_delivery_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,preview_hash,created_by,confirm_import,idem_key,request_sha256) VALUES(?,?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?,true,?,?) RETURNING request_sha256";
+    private static final String DELIVERY_FILE_PROJECTION="(r-ARRAY['receiptId','workspaceId','projectId','configVersionId','catalogVersionId','source','sourceVersion','normalizerRevision','bindingRevision','sourceTrust','authorizesMetricPass','populationCoverageKnown','parsedAt','fileSha256','fileBytes','bindingSha256','declarationSha256','normalizedSha256'])||jsonb_build_object('schema','lighthouse-delivery-owner-file-v1')";
+    private static String deliveryCanonical(com.fasterxml.jackson.databind.JsonNode r){
+        return runtime.queryForObject("SELECT s3p_lighthouse_delivery_canonical("+DELIVERY_FILE_PROJECTION+",'file') FROM (SELECT ?::jsonb AS r) x",String.class,r.toString());
+    }
+    private static com.fasterxml.jackson.databind.node.ObjectNode deliveryRehash(com.fasterxml.jackson.databind.node.ObjectNode r,boolean file){
+        if(file){
+            String canonical=deliveryCanonical(r);
+            r.put("fileBytes",canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+            r.put("fileSha256",runtime.queryForObject("SELECT encode(sha256(convert_to(?,'UTF8')),'hex')",String.class,canonical));
+        }
+        r.put("bindingSha256",runtime.queryForObject("SELECT s3p_lighthouse_delivery_binding_digest(?::jsonb)",String.class,r.toString()));
+        r.put("declarationSha256",runtime.queryForObject("SELECT s3p_lighthouse_delivery_declaration_digest(?::jsonb,true,true,true,true)",String.class,r.toString()));
+        r.put("normalizedSha256",runtime.queryForObject("SELECT s3p_lighthouse_delivery_normalized_digest(?::jsonb)",String.class,r.toString()));return r;
+    }
+    private static String deliveryPreview(UUID project,UUID config,String actor,com.fasterxml.jackson.databind.JsonNode r){
+        return in(ws1,()->runtime.queryForObject(DELIVERY_PREVIEW_SQL,String.class,ws1,project,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),actor,r.toString(),HASH));
+    }
+    private static String deliveryConfirm(UUID project,UUID config,UUID imported,String actor,com.fasterxml.jackson.databind.JsonNode r,String previewHash,String key){
+        return in(ws1,()->runtime.queryForObject(DELIVERY_CONFIRM_SQL,String.class,ws1,project,imported,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),previewHash,actor,key,HASH));
+    }
+    @Test void v048DeliveryIndependentTypedProofAndImmutableScope()throws Exception{
+        var mapper=new ObjectMapper().findAndRegisterModules();UUID project=UUID.randomUUID(),config=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V048 synthetic masked Lighthouse delivery')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        String viewer=principal(ISSUER,"v048-viewer-"+UUID.randomUUID());provision(ws1,viewer,"VIEWER","");
+        var parsed=runtime.queryForObject("SELECT clock_timestamp()-interval '60 seconds'",java.time.OffsetDateTime.class).toInstant();
+        String observed=runtime.queryForObject("SELECT s3m_ai_referral_time(clock_timestamp()-interval '30 seconds')",String.class);
+        var file=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.readTree(ru.adops.app.connector.lighthouse.LighthouseDeliveryReportParserTest.fixtureBytes());file.put("observedAt",observed);
+        byte[] raw=mapper.writeValueAsBytes(file);
+        var receipt=ru.adops.app.connector.lighthouse.LighthouseDeliveryReportParser.parse(new ru.adops.app.connector.lighthouse.LighthouseDeliveryReportParser.Binding(ws1,project,config,"2026-12-23-v1","https://example.com"),UUID.randomUUID(),parsed,raw);
+        com.fasterxml.jackson.databind.node.ObjectNode r=mapper.valueToTree(receipt);
+        assertEquals(new String(raw,java.nio.charset.StandardCharsets.US_ASCII),deliveryCanonical(r));
+        assertEquals(28,r.size());assertEquals(2,r.path("audits").size());assertEquals(0,r.at("/audits/1/items/0/cacheLifetimeMs").asLong());assertEquals(315360000000L,r.at("/audits/1/items/1/cacheLifetimeMs").asLong());
+        // ObservedAt after parser timestamp allowed: each independently <= database creation.
+        assertThrows(DataAccessException.class,()->deliveryPreview(project,config,viewer,r));
+        String hash=deliveryPreview(project,config,principal,r);UUID preview=receipt.receiptId();
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3p_lighthouse_delivery_preview_proof(p) FROM s3_lighthouse_delivery_preview p WHERE id=?",Boolean.class,preview)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_lighthouse_delivery_preview WHERE id=?",Integer.class,preview)));
+        UUID imported=UUID.randomUUID();String key=UUID.randomUUID().toString();
+        assertEquals("P0485",state(assertThrows(DataAccessException.class,()->deliveryConfirm(project,config,imported,principal,r,HASH,key))));
+        assertThrows(DataAccessException.class,()->deliveryConfirm(project,config,imported,viewer,r,hash,key));
+        String request=deliveryConfirm(project,config,imported,principal,r,hash,key);assertNotNull(request);
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3p_lighthouse_delivery_import_proof(p,i) FROM s3_lighthouse_delivery_import i JOIN s3_lighthouse_delivery_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_lighthouse_delivery_import WHERE id=?",Integer.class,imported)));
+        assertEquals("P0490",state(assertThrows(DataAccessException.class,()->deliveryConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0487",state(assertThrows(DataAccessException.class,()->deliveryConfirm(project,config,UUID.randomUUID(),principal,r,hash,UUID.randomUUID().toString()))));
+        // Same native SHA, different structurally valid original masked bytes; and exact duplicate file with new receipt ID.
+        var sameNative=r.deepCopy();sameNative.put("receiptId",UUID.randomUUID().toString());((com.fasterxml.jackson.databind.node.ObjectNode)sameNative.path("configuredViewport")).put("width",413);deliveryRehash(sameNative,true);assertNotEquals(r.path("fileSha256"),sameNative.path("fileSha256"));
+        String sameNativeHash=deliveryPreview(project,config,principal,sameNative);
+        assertEquals("P0488",state(assertThrows(DataAccessException.class,()->deliveryConfirm(project,config,UUID.randomUUID(),principal,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+        var sameFile=r.deepCopy();sameFile.put("receiptId",UUID.randomUUID().toString());deliveryRehash(sameFile,true);assertEquals(r.path("fileSha256"),sameFile.path("fileSha256"));
+        String sameFileHash=deliveryPreview(project,config,principal,sameFile);
+        assertEquals("P0488",state(assertThrows(DataAccessException.class,()->deliveryConfirm(project,config,UUID.randomUUID(),principal,sameFile,sameFileHash,UUID.randomUUID().toString()))));
+        // Full rehash of forged values (including structural canonical masked SHA) must not bypass SQL type/count/order proof.
+        for(String bad:List.of("COUNT","ORDINAL","TTL","COMPRESSION_TTL","WASTED","UNAVAILABLE","LIMIT","FLOAT","EMPTY_SHA","NATIVE_EMPTY_SHA","WRONG_FILE_SHA","EXTRA_ROOT")){
+            var forged=r.deepCopy();forged.put("receiptId",UUID.randomUUID().toString());
+            var compression=(com.fasterxml.jackson.databind.node.ObjectNode)forged.at("/audits/0");
+            var item=(com.fasterxml.jackson.databind.node.ObjectNode)forged.at("/audits/0/items/0");
+            switch(bad){
+                case "COUNT" -> compression.put("retainedItemCount",3);
+                case "ORDINAL" -> ((com.fasterxml.jackson.databind.node.ObjectNode)forged.at("/audits/0/items/1")).put("ordinal",1);
+                case "TTL" -> ((com.fasterxml.jackson.databind.node.ObjectNode)forged.at("/audits/1/items/1")).put("cacheLifetimeMs",315360000001L);
+                case "COMPRESSION_TTL" -> item.put("cacheLifetimeMs",0);
+                case "WASTED" -> item.put("wastedBytes",1000000000);
+                case "UNAVAILABLE" -> compression.put("state","UNAVAILABLE");
+                case "LIMIT" -> compression.put("reportedItemCount",5).put("omittedLimitCount",1);
+                case "FLOAT" -> item.put("ordinal",1.5);
+                case "EMPTY_SHA" -> item.put("resourceUrlSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+                case "NATIVE_EMPTY_SHA" -> forged.put("nativeFileSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+                case "WRONG_FILE_SHA" -> forged.put("fileSha256","a".repeat(64));
+                case "EXTRA_ROOT" -> forged.put("rawField","synthetic denied shape");
+                default -> throw new AssertionError(bad);
+            }
+            deliveryRehash(forged,!Set.of("WRONG_FILE_SHA","EXTRA_ROOT").contains(bad));
+            assertEquals("XX000",state(assertThrows(DataAccessException.class,()->deliveryPreview(project,config,principal,forged))),bad);
+        }
+        var future=r.deepCopy();future.put("receiptId",UUID.randomUUID().toString()).put("observedAt","2099-12-31T23:59:59.999999Z");deliveryRehash(future,true);
+        assertEquals("P0492",state(assertThrows(DataAccessException.class,()->deliveryPreview(project,config,principal,future))));
+        var origin=r.deepCopy();origin.put("receiptId",UUID.randomUUID().toString()).put("expectedOriginSha256","a".repeat(64));deliveryRehash(origin,true);
+        assertEquals("P0484",state(assertThrows(DataAccessException.class,()->deliveryPreview(project,config,principal,origin))));
+        var empty=r.deepCopy();empty.put("receiptId",UUID.randomUUID().toString());
+        var ec=(com.fasterxml.jackson.databind.node.ObjectNode)empty.at("/audits/0");ec.put("reportedItemCount",0).put("retainedItemCount",0).put("omittedZeroCount",0).put("omittedUnsupportedCount",0).put("omittedLimitCount",0).putArray("items");
+        var un=(com.fasterxml.jackson.databind.node.ObjectNode)empty.at("/audits/1");un.put("state","UNAVAILABLE").putNull("reportedItemCount").putNull("retainedItemCount").putNull("omittedZeroCount").putNull("omittedUnsupportedCount").putNull("omittedLimitCount").putArray("items");
+        deliveryRehash(empty,true);deliveryPreview(project,config,principal,empty);
+        var dense=r.deepCopy();dense.put("receiptId",UUID.randomUUID().toString());
+        for(int ai=0;ai<2;ai++){
+            var a=(com.fasterxml.jackson.databind.node.ObjectNode)dense.path("audits").get(ai);
+            a.put("reportedItemCount",500).put("retainedItemCount",100).put("omittedZeroCount",100).put("omittedUnsupportedCount",100).put("omittedLimitCount",200);
+            var items=a.putArray("items");for(int oi=1;oi<=100;oi++){var v=items.addObject().put("ordinal",oi*3).put("resourceUrlSha256","a".repeat(64)).put("totalBytes",1000000000).put("wastedBytes",1);if(ai==0)v.putNull("cacheLifetimeMs");else v.put("cacheLifetimeMs",315360000000L);}
+        }
+        deliveryRehash(dense,true);deliveryPreview(project,config,principal,dense);
+        assertEquals(5,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_lighthouse_delivery_preview WHERE project_id=?",Integer.class,project)));
+        for(int i=0;i<5;i++){var extra=r.deepCopy();extra.put("receiptId",UUID.randomUUID().toString());deliveryRehash(extra,true);deliveryPreview(project,config,principal,extra);}
+        var capped=r.deepCopy();capped.put("receiptId",UUID.randomUUID().toString());deliveryRehash(capped,true);
+        assertEquals("P0483",state(assertThrows(DataAccessException.class,()->deliveryPreview(project,config,principal,capped))));
+        // The exact historical import proof independently rejects a forged import time at the exclusive expiry boundary.
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("""
+            SELECT s3p_lighthouse_delivery_import_proof(p,jsonb_populate_record(i,jsonb_build_object('created_at',p.expires_at)))
+            FROM s3_lighthouse_delivery_import i JOIN s3_lighthouse_delivery_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?
+            """,Boolean.class,imported)))));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s3_lighthouse_delivery_preview SET receipt='{}' WHERE id=?",preview)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("DELETE FROM s3_lighthouse_delivery_import WHERE id=?",imported)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"S-12\"]',?::jsonb,90,'[]',clock_timestamp(),?)",ws1,project,UUID.randomUUID(),config,principal,"[{\"source\":\"LIGHTHOUSE_DELIVERY_OWNER\",\"importId\":\""+imported+"\"}]",HASH)));
+        UUID rotated=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws1,project,rotated);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",rotated,ws1,project);return true;});
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3p_lighthouse_delivery_import_proof(p,i) FROM s3_lighthouse_delivery_import i JOIN s3_lighthouse_delivery_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertEquals("P0490",state(assertThrows(DataAccessException.class,()->deliveryConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0481",state(assertThrows(DataAccessException.class,()->deliveryConfirm(project,config,UUID.randomUUID(),principal,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+    }
+    @Test void v048DeliveryCanonicalIndependentDigestVectors()throws Exception{
+        var fixed=ru.adops.app.connector.lighthouse.LighthouseDeliveryReportParserTest.fixedReceipt();
+        var mapper=new ObjectMapper().findAndRegisterModules();com.fasterxml.jackson.databind.JsonNode r=mapper.valueToTree(fixed);String j=r.toString();
+        assertEquals(1546,fixed.fileBytes());assertEquals("34b5c316f9bd86642c0317e31654dd8e1b9164761096f9c38900fa9aa2b1372f",fixed.fileSha256());assertEquals(new String(ru.adops.app.connector.lighthouse.LighthouseDeliveryReportParserTest.fixtureBytes(),java.nio.charset.StandardCharsets.US_ASCII),deliveryCanonical(r));
+        assertEquals("b9e5de79bc7fbde0dd732406aed55188973f1b555ccf8f0160ca09e0604c7739",runtime.queryForObject("SELECT s3p_lighthouse_delivery_binding_digest(?::jsonb)",String.class,j));
+        assertEquals("096eba9948bff40076938693f866aaf138558427944163dc8d4b88297cbe36e2",runtime.queryForObject("SELECT s3p_lighthouse_delivery_declaration_digest(?::jsonb,true,true,true,true)",String.class,j));
+        assertEquals("c6d1763ba52bb4693b477f2af233a28f9420fe80c53566d3b1c39eda7fd6de85",runtime.queryForObject("SELECT s3p_lighthouse_delivery_normalized_digest(?::jsonb)",String.class,j));
+        String previewHash=runtime.queryForObject("""
+            SELECT s3p_lighthouse_delivery_preview_digest(jsonb_populate_record(NULL::s3_lighthouse_delivery_preview,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'config_version_id',?::text,'catalog_version','2026-12-23-v1','id',?::text,'created_by','owner-é',
+              'created_at','2026-01-02T00:00:00.000000Z','expires_at','2026-01-02T00:15:00.000000Z','receipt',?::jsonb)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.configVersionId().toString(),fixed.receiptId().toString(),j);
+        assertEquals("5e0f9ade8b34a22415978c8cf7017c70f54d95647a1d10f8900ec46612adaec5",previewHash);
+        String confirm=runtime.queryForObject("""
+            SELECT s3p_lighthouse_delivery_request_digest(jsonb_populate_record(NULL::s3_lighthouse_delivery_import,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'created_by','owner-é','idem_key','fixture-key-12345678','preview_id',?::text,'preview_hash',?::text,'confirm_import',true)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.receiptId().toString(),previewHash);
+        assertEquals("ceb0c14ffe6dfa5fb3a3158969343c69ff60bc289908ceda41444781c8dcf4cc",confirm);
+    }
+    @Test void v048DeliveryAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT EXECUTE ON FUNCTION s3p_lighthouse_delivery_token(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3p_lighthouse_delivery_token(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3p_lighthouse_delivery_normalized_digest(jsonb) TO PUBLIC");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3p_lighthouse_delivery_normalized_digest(jsonb) FROM PUBLIC");}
+        owner.execute("GRANT UPDATE(receipt) ON s3_lighthouse_delivery_preview TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(receipt) ON s3_lighthouse_delivery_preview FROM adops_runtime");}
+        owner.execute("GRANT SELECT(receipt) ON s3_lighthouse_delivery_preview TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3_lighthouse_delivery_preview FROM adops_gsc_fixture_worker");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s3p_lighthouse_delivery_import_proof(s3_lighthouse_delivery_preview,s3_lighthouse_delivery_import) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3p_lighthouse_delivery_import_proof(s3_lighthouse_delivery_preview,s3_lighthouse_delivery_import) TO adops_runtime");}
+        guard.verify();
+    }
+
     private static final String SERP_PREVIEW_SQL="INSERT INTO s3o_serp_advanced_preview(workspace_id,project_id,id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,created_by,receipt,expires_at,preview_hash,already_held_native_report,authorized_project_scope,no_personal_secrets_or_restricted_data,acknowledge_unverified_and_no_coverage) VALUES(?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?::jsonb,clock_timestamp(),?,true,true,true,true) RETURNING preview_hash";
     private static final String SERP_CONFIRM_SQL="INSERT INTO s3o_serp_advanced_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,preview_hash,created_by,confirm_import,idem_key,request_sha256) VALUES(?,?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?,true,?,?) RETURNING request_sha256";
     // Deliberately synthetic direct DB proof fixture; file bytes/preimages are not proven by SQL.
