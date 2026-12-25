@@ -212,7 +212,7 @@ BEGIN
  END LOOP;
  -- All omitted positive candidates follow the last retained original entry.
  -- A trailing document anchor uses another nonpositive ordinal.
- IF limit_n>0 AND previous_ordinal>native_n-limit_n-CASE WHEN doc_ordinal>previous_ordinal THEN 1 ELSE 0 END THEN RAISE EXCEPTION 'S3q first-100 ordinal feasibility';END IF;
+ IF limit_n>0 AND previous_ordinal>native_n-limit_n-(CASE WHEN doc_ordinal>previous_ordinal THEN 1 ELSE 0 END) THEN RAISE EXCEPTION 'S3q first-100 ordinal feasibility';END IF;
  f:=(r-ARRAY['receiptId','workspaceId','projectId','configVersionId','catalogVersionId','source','sourceVersion','normalizerRevision','bindingRevision','sourceTrust','authorizesMetricPass','populationCoverageKnown','parsedAt','fileSha256','fileBytes','bindingSha256','declarationSha256','normalizedSha256'])||jsonb_build_object('schema','har-image-response-owner-file-v1');
  WITH RECURSIVE tree(value,depth) AS (
   SELECT f,1 UNION ALL SELECT x.value,t.depth+1 FROM tree t CROSS JOIN LATERAL (
