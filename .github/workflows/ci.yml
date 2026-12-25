@@ -1,0 +1,265 @@
+name: AdOps foundation and smoke
+on:
+  push:
+    branches: [main, 'ci/**']
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: python catalog/generate_ci_fixture.py --check
+      - run: python catalog/import_catalog.py --check
+      - run: python -m unittest discover -s catalog -p "test_*.py"
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: docker info
+      - run: ./mvnw -B -ntp verify
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Exact GSC callback middleware with ephemeral loopback API
+        run: node --test gscCallbackProxy.node-check.mjs
+      - run: npm run build
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Generated stack is disposable. These constants are synthetic test credentials,
+      # not GitHub secrets, customer accounts or production configuration.
+      COMPOSE_PROJECT_NAME: adops-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      POSTGRES_DB: adops_ci
+      POSTGRES_USER: adops_ci
+      POSTGRES_PASSWORD: fixture-db-password-only
+      ADOPS_DEV_USERNAME: fixture-owner
+      ADOPS_DEV_PASSWORD: fixture-ui-password-only
+      ADOPS_WEB_PORT: '13000'
+      S1_SMOKE_ENABLE: fixture
+      S1_SMOKE_USERNAME: fixture-owner
+      S1_SMOKE_PASSWORD: fixture-ui-password-only
+      ADOPS_SMOKE: fixture
+      ADOPS_SMOKE_WEB_URL: http://127.0.0.1:13000
+      ADOPS_SMOKE_SCREENSHOT: smoke-artifacts/s1a-terminal-390.png
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Check Docker and Compose
+        run: |
+          docker info
+          docker compose version
+          docker compose config --quiet
+      - name: Install pinned browser test runtime
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Start isolated dev fixture stack
+        run: docker compose up --build -d
+      - name: Wait for web proxy and protected API
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            if [ "$(curl --noproxy '*' --max-time 3 -sS -o /dev/null -w '%{http_code}' "$ADOPS_SMOKE_WEB_URL/")" = 200 ] &&
+              [ "$(curl --noproxy '*' --max-time 3 -sS -o /dev/null -w '%{http_code}' "$ADOPS_SMOKE_WEB_URL/login")" = 200 ] &&
+              [ "$(curl --noproxy '*' --max-time 3 -sS -o /dev/null -w '%{http_code}' "$ADOPS_SMOKE_WEB_URL/api/v1/me")" = 401 ] &&
+              docker compose exec -T web wget -T 3 -qO- http://api:8080/actuator/health/readiness 2>/dev/null |
+                python -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("status") == "UP" else 1)' 2>/dev/null; then
+              echo 'nginx and authenticated API startup readiness (including DB) ready'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Timed out waiting for nginx and API' >&2
+          exit 1
+      - name: S1a API integration smoke through nginx
+        run: python scripts/smoke_s1a.py --base "$ADOPS_SMOKE_WEB_URL"
+      - name: S1a browser smoke through nginx
+        run: python scripts/browser_smoke_s1a.py
+      - name: Current build evaluation paths (authenticated actual local API)
+        run: python scripts/browser_smoke_evaluation_paths.py
+      - name: S3j-A default-off GSC grant and exact callback through nginx (no OAuth navigation)
+        run: |
+          python scripts/browser_smoke_s3j_grant.py
+          web_log="$(docker compose logs --no-color web)"
+          if grep -Fq 'adops-gsc-callback-fixture-sentinel' <<<"$web_log"; then
+            echo "Callback probe unexpectedly present in web logs" >&2
+            exit 1
+          fi
+      - name: S3j-B GSC read fixture default-off API and synthetic UI contract (no provider traffic)
+        env:
+          ADOPS_GSC_READ_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s3j_read_fixture.py
+      - name: S1d disabled fixture gate browser smoke
+        run: python scripts/browser_smoke_s1d.py disabled
+      - name: Enable fixture mode for only the disposable OWNER workspace
+        env:
+          ADOPS_FIXTURE_ENABLED: 'true'
+          ADOPS_FIXTURE_WORKSPACE_IDS: d5c0b9d8-4a56-37cd-bc1b-6d0c1306575b
+        run: |
+          docker compose -f compose.yaml -f infra/compose.s1d-smoke.yaml config --quiet
+          docker compose -f compose.yaml -f infra/compose.s1d-smoke.yaml up -d --force-recreate --no-deps api web
+      - name: Wait for fixture-enabled web proxy and protected API
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            if [ "$(curl --noproxy '*' --max-time 3 -sS -o /dev/null -w '%{http_code}' "$ADOPS_SMOKE_WEB_URL/")" = 200 ] &&
+              [ "$(curl --noproxy '*' --max-time 3 -sS -o /dev/null -w '%{http_code}' "$ADOPS_SMOKE_WEB_URL/login")" = 200 ] &&
+              [ "$(curl --noproxy '*' --max-time 3 -sS -o /dev/null -w '%{http_code}' "$ADOPS_SMOKE_WEB_URL/api/v1/me")" = 401 ] &&
+              docker compose exec -T web wget -T 3 -qO- http://api:8080/actuator/health/readiness 2>/dev/null |
+                python -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("status") == "UP" else 1)' 2>/dev/null; then
+              echo 'nginx and authenticated API startup readiness (including DB) ready'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Timed out waiting for nginx and API' >&2
+          exit 1
+      - name: S1d enabled synthetic fixture browser smoke
+        env:
+          ADOPS_S1D_SMOKE_SCREENSHOT: smoke-artifacts/s1d-terminal-390.png
+        run: python scripts/browser_smoke_s1d.py enabled
+      - name: S2a disabled setup browser smoke
+        run: python scripts/browser_smoke_s2a.py disabled
+      - name: S2c disabled preparation browser smoke
+        run: python scripts/browser_smoke_s2c.py disabled
+      - name: Enable domain and scope setup for only the disposable OWNER workspace
+        env:
+          ADOPS_SCOPE_SETUP_ENABLED: 'true'
+          ADOPS_SCOPE_SETUP_WORKSPACE_IDS: d5c0b9d8-4a56-37cd-bc1b-6d0c1306575b
+        run: |
+          docker compose -f compose.yaml -f infra/compose.s2a-smoke.yaml config --quiet
+          docker compose -f compose.yaml -f infra/compose.s2a-smoke.yaml up -d --force-recreate --no-deps api web
+      - name: Wait for setup-enabled web proxy and protected API
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            if [ "$(curl --noproxy '*' --max-time 3 -sS -o /dev/null -w '%{http_code}' "$ADOPS_SMOKE_WEB_URL/")" = 200 ] &&
+              [ "$(curl --noproxy '*' --max-time 3 -sS -o /dev/null -w '%{http_code}' "$ADOPS_SMOKE_WEB_URL/login")" = 200 ] &&
+              [ "$(curl --noproxy '*' --max-time 3 -sS -o /dev/null -w '%{http_code}' "$ADOPS_SMOKE_WEB_URL/api/v1/me")" = 401 ] &&
+              docker compose exec -T web wget -T 3 -qO- http://api:8080/actuator/health/readiness 2>/dev/null |
+                python -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("status") == "UP" else 1)' 2>/dev/null; then
+              echo 'nginx and authenticated API startup readiness (including DB) ready'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Timed out waiting for nginx and API' >&2
+          exit 1
+      - name: S2a enabled ownership and scope browser smoke
+        env:
+          ADOPS_S2A_SMOKE_SCREENSHOT: smoke-artifacts/s2a-terminal-390.png
+        run: python scripts/browser_smoke_s2a.py enabled
+      - name: S2c enabled preparation browser smoke (no real verifier)
+        env:
+          ADOPS_S2C_SMOKE_SCREENSHOT: smoke-artifacts/s2c-terminal-390.png
+        run: python scripts/browser_smoke_s2c.py enabled
+      - name: S2f static v3 positive UI fixture (synthetic exact policy and facts)
+        env:
+          ADOPS_V3_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s2f_fixture.py
+      - name: S2g static v4 positive UI fixture (synthetic exact policy and facts)
+        env:
+          ADOPS_V4_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s2g_fixture.py
+      - name: S2h static v5 positive UI fixture (synthetic exact policy and facts)
+        env:
+          ADOPS_V5_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s2h_fixture.py
+      - name: S2i AI robots declaration positive UI fixture (no external traffic)
+        env:
+          ADOPS_LIVE_V6_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s2i_fixture.py
+      - name: S4a dashboard positive UI fixture (synthetic read-only responses)
+        env:
+          ADOPS_DASHBOARD_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s4a_fixture.py
+      - name: S4b three-source dashboard positive UI fixture (synthetic read-only responses)
+        env:
+          ADOPS_DASHBOARD_CANONRY_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s4b_fixture.py
+      - name: S4c five-source dashboard positive UI fixture (synthetic read-only responses)
+        env:
+          ADOPS_DASHBOARD_ALL_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s4c_fixture.py
+      - name: S6a stored-import orchestrator positive UI fixture (synthetic read-only responses)
+        env:
+          ADOPS_STORED_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s6a_fixture.py
+      - name: S3f GSC synthetic CSV upload through nginx and actual local API
+        run: python scripts/browser_smoke_s3f_upload.py
+      - name: S6b GSC manual evidence evaluation through nginx and actual local API
+        run: python scripts/browser_smoke_s6b_manual.py
+      - name: S3g GSC QUERY synthetic CSV upload through nginx and actual local API
+        run: python scripts/browser_smoke_s3g_query.py
+      - name: S3h GA4 synthetic CSV upload through nginx and actual local API
+        run: python scripts/browser_smoke_s3h_ga4.py
+      - name: S6c stored analytics synthetic receipts through nginx and actual local API
+        run: python scripts/browser_smoke_s6c_analytics.py
+      - name: S6d stored provider candidates with synthetic local receipts (no external provider)
+        run: python scripts/browser_smoke_s6d_candidates.py
+      - name: S3i Canonry stored graph positive UI fixture (synthetic read-only responses)
+        env:
+          ADOPS_GRAPH_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s3i_graph_fixture.py
+      - name: S6e stored graph evaluation positive UI fixture (synthetic read-only responses)
+        env:
+          ADOPS_GRAPH_EVAL_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s6e_graph_fixture.py
+      - name: S6h own stored graph witness browser fixture (synthetic read-only responses)
+        env:
+          ADOPS_SMOKE: fixture
+          ADOPS_OWN_GRAPH_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s6h_own_graph.py
+      - name: S3k joint owner GSC upload through local API (synthetic CSV only)
+        env:
+          ADOPS_GSC_JOINT_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s3k_joint.py
+      - name: S6i joint GSC stored witness local API browser smoke (synthetic CSV only)
+        env:
+          ADOPS_JOINT_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6i_joint.py
+      - name: S6f local stored GEO sample browser fixture (no provider traffic)
+        env:
+          ADOPS_GEO_SAMPLE_UI_MOCK: fixture
+        run: python scripts/browser_smoke_s6f_geo_sample.py
+      - name: S5a dev session logout and expiry browser smoke
+        run: python scripts/browser_smoke_s5a_session.py
+      - name: Remove isolated fixture stack and data
+        if: always()
+        run: docker compose down -v --remove-orphans

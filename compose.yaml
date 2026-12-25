@@ -1,0 +1,44 @@
+name: adops-audit-dev
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-adops}
+      POSTGRES_USER: ${POSTGRES_USER:-adops_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a local DB password in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [internal]
+  api:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.api
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-adops}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-adops_dev}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?set local DB password}
+      ADOPS_DEV_USERNAME: ${ADOPS_DEV_USERNAME:-developer}
+      ADOPS_DEV_PASSWORD: ${ADOPS_DEV_PASSWORD:?set a local UI password}
+      ADOPS_CATALOG_PATH: /app/catalog/rules.json
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [internal]
+  web:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.web
+    depends_on: [api]
+    ports:
+      - "127.0.0.1:${ADOPS_WEB_PORT:-3000}:80"
+    networks: [internal]
+networks:
+  internal:
+volumes:
+  pgdata:

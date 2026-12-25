@@ -1,0 +1,29 @@
+# Hosted CI only. No egress or real provider. API shares the mock issuer's isolated
+# private network namespace, so both fixed local-lab URLs are literal loopback.
+services:
+  mock-issuer:
+    image: python:3.12-alpine
+    command: ["python", "/fixture/staging_mock_issuer.py"]
+    volumes:
+      - ./scripts/staging_mock_issuer.py:/fixture/staging_mock_issuer.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18080/issuer/.well-known/openid-configuration', timeout=2).read()"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    cpus: 0.25
+    mem_limit: 64m
+    networks: [private]
+  api:
+    networks: !reset []
+    network_mode: "service:mock-issuer"
+    environment:
+      SPRING_PROFILES_ACTIVE: staging,oidc-local-lab
+      ADOPS_OIDC_ISSUER_URI: http://127.0.0.1:18080/issuer
+      ADOPS_PUBLIC_BASE_URL: http://127.0.0.1:8080
+      ADOPS_PLAN_WORKER_ENABLED: "false"
+    depends_on:
+      grants:
+        condition: service_completed_successfully
+      mock-issuer:
+        condition: service_healthy

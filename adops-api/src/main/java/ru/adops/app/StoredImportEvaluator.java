@@ -1,0 +1,679 @@
+package ru.adops.app;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.*;
+import java.util.function.Predicate;
+import static ru.adops.app.StoredImportRepository.*;
+
+/** Versioned, local-only evaluation of explicitly bound immutable provider receipts.
+ * No acquisition, no provider clients, no arbitrary request JSON. Does not authorize PASS. */
+final class StoredImportEvaluator {
+    static final String REVISION="stored-import-evaluator-v1",REVISION_V2="stored-import-evaluator-v2",REVISION_V3="stored-import-evaluator-v3",REVISION_V4="stored-import-evaluator-v4",REVISION_V5="stored-import-evaluator-v5",REVISION_V6="stored-import-evaluator-v6",REVISION_V7="stored-import-evaluator-v7";
+    static final Set<String> SUPPORTED=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2");
+    private static final Set<Integer> REDIRECTS=Set.of(301,302,307,308);
+    private static final Set<String> CRAWL=Set.of("CRAWLSEO","OPENSEO","CANONRY");
+    private static final Comparator<EvidenceRef> ORDER=Comparator.comparing(EvidenceRef::source)
+        .thenComparing(EvidenceRef::importId).thenComparing(EvidenceRef::kind)
+        .thenComparing(EvidenceRef::ordinal,Comparator.nullsFirst(Integer::compareTo));
+    private static final Map<String,List<String>> MISSING=Map.of(
+        "M-05",List.of("INTERNAL_LINK_REFERRERS","REDIRECT_TARGETS"),
+        "M-06",List.of("GSC","FULL_URL_INVENTORY"),
+        "M-33",List.of("DOM","H1_TEXT","SEARCH_INTENT"),
+        "M-34",List.of("GSC","RENDERED_TITLE","TITLE_TEXT"),
+        "M-35",List.of("GSC","RENDERED_DESCRIPTION","DESCRIPTION_TEXT"),
+        "M-41",List.of("IMAGE_APPLICABILITY","RENDERED_DOM"),
+        "M-77",List.of("FULL_CRAWL_INVENTORY","SOURCE_COVERAGE"),
+        "A-16",List.of("GSC","GA4","BASELINE"),
+        "N-47",List.of("PROMPT_PLAN","REPEATED_QUERY_RUNS"),
+        "M-V2",List.of("PROMPT_PLAN","REPEATED_MODEL_RUNS","RESPONSE_TEXT"));
+
+    record Page(EvidenceRef ref,String sha,boolean sameDomain,Integer status,
+                boolean loaded,boolean indexable,Long h1,Long missingAlt,Boolean missingTitle,
+                Boolean hasTitle,Boolean hasDescription){}
+    record Issue(EvidenceRef ref,String sha,boolean sameDomain,String type){}
+    record ManualRow(EvidenceRef ref,String sha,Long clicks,Long impressions,java.math.BigDecimal position){}
+    record Source(SourceSnapshot snapshot,JsonNode receipt,List<Page> pages,List<Issue> issues,List<ManualRow> manualRows){
+        String name(){return snapshot.source();}
+        boolean fresh(){return "FRESH".equals(snapshot.freshness());}
+        EvidenceRef metadata(){return new EvidenceRef(name(),snapshot.importId(),name().equals("ELMO")?"OBSERVATION":name().equals("GSC_PAGE_CSV")?"SUMMARY":"CRAWL",null);}
+    }
+
+    List<Outcome> evaluate(Plan plan,List<SourceData> receipts){
+        Objects.requireNonNull(plan);Objects.requireNonNull(receipts);
+        if(REVISION_V7.equals(plan.evaluatorRevision()))return evaluateV7(plan,receipts);
+        if(plan.jointPolicies()!=null||plan.sources().stream().anyMatch(x->GscJointStoredEvaluator.SOURCE.equals(x.source()))||receipts.stream().anyMatch(x->x.joint()!=null||GscJointStoredEvaluator.SOURCE.equals(x.source().source())))throw invalid();
+        if(REVISION_V6.equals(plan.evaluatorRevision()))return evaluateV6(plan,receipts);
+        if(REVISION_V5.equals(plan.evaluatorRevision()))return evaluateV5(plan,receipts);
+        if(REVISION_V4.equals(plan.evaluatorRevision()))return evaluateV4(plan,receipts);
+        if(REVISION_V3.equals(plan.evaluatorRevision()))return evaluateV3(plan,receipts);
+        boolean v2=REVISION_V2.equals(plan.evaluatorRevision());
+        if(!v2&&!REVISION.equals(plan.evaluatorRevision())||plan.sources().size()!=receipts.size()||receipts.size()>(v2?5:4))throw invalid();
+        Map<String,Source> sources=new TreeMap<>();
+        for(var d:receipts){
+            var ss=d.source();if(!plan.sources().contains(ss)||sources.containsKey(ss.source()))throw invalid();
+            sources.put(ss.source(),parse(plan,d));
+        }
+        var manual=sources.get("GSC_PAGE_CSV");if(v2!=(manual!=null))throw invalid();
+        List<Outcome> results=new ArrayList<>();
+        for(String rule:plan.ruleIds()){var original=rule(rule,sources,new HashSet<>(plan.importantUrlSha256()));results.add(v2?augment(rule,original,sources,manual):original);}
+        return List.copyOf(results);
+    }
+    private static final Set<String> NEW_SOURCES=Set.of("GSC_QUERY_CSV","GA4_LANDING_CURRENT_CSV","GA4_LANDING_BASELINE_CSV");
+    private record QueryRow(EvidenceRef ref,String sha,Long impressions,java.math.BigDecimal position,boolean candidate){}
+    private record LandingRow(EvidenceRef ref,String sha,Long sessions){}
+    private record Analytics(SourceSnapshot snapshot,List<QueryRow> queries,List<LandingRow> landings){
+        EvidenceRef metadata(){return new EvidenceRef(snapshot.source(),snapshot.importId(),"SUMMARY",null);}
+        boolean fresh(){return "FRESH".equals(snapshot.freshness());}
+    }
+    private List<Outcome> evaluateV3(Plan plan,List<SourceData> receipts){
+        if(plan.sources().size()!=receipts.size()||receipts.size()>8)throw invalid();
+        Map<String,Source> sources=new TreeMap<>();Map<String,Analytics> analytics=new TreeMap<>();Set<String> seen=new HashSet<>();Set<UUID> ga4Ids=new HashSet<>();
+        for(var d:receipts){
+            var ss=d.source();if(!plan.sources().contains(ss)||!seen.add(ss.source()))throw invalid();
+            if(NEW_SOURCES.contains(ss.source())){
+                if(ss.source().startsWith("GA4_")&&!ga4Ids.add(ss.importId()))throw invalid();
+                analytics.put(ss.source(),parseAnalytics(plan,d));
+            }else sources.put(ss.source(),parse(plan,d));
+        }
+        if(analytics.isEmpty())throw invalid();
+        var out=new ArrayList<Outcome>();var manual=sources.get("GSC_PAGE_CSV");
+        for(String id:plan.ruleIds()){
+            if(id.equals("N-07")){out.add(queryOutcome(analytics.get("GSC_QUERY_CSV")));continue;}
+            if(id.equals("N-11")){out.add(landingOutcome(analytics.get("GA4_LANDING_CURRENT_CSV"),analytics.get("GA4_LANDING_BASELINE_CSV")));continue;}
+            if(id.equals("M-X7")&&manual==null){var missing=new ArrayList<>(manualMissing(id));missing.add("FRESH_COMPATIBLE_IMPORT");
+                out.add(outcome(id,"COMPLETED","NO_DATA",List.of("SOURCE_MISSING_OR_STALE"),missing,List.of(),List.of()));continue;}
+            var base=rule(id,sources,new HashSet<>(plan.importantUrlSha256()));
+            if(manual!=null)base=augment(id,base,sources,manual);
+            if(id.equals("A-16")&&!base.verdict().equals("FAIL")){
+                var refs=new ArrayList<>(base.evidence());var reasons=new LinkedHashSet<String>();
+                if(!refs.isEmpty())reasons.addAll(base.reasonCodes());
+                for(var a:analytics.values()){
+                    refs.add(a.metadata());
+                    reasons.add(a.snapshot().source().equals("GA4_LANDING_BASELINE_CSV")?"OWNER_DECLARED_BASELINE_PERIOD":
+                        switch(a.snapshot().freshness()){case "FRESH"->"OWNER_DECLARED_REPORT_FRESH";case "STALE"->"OWNER_DECLARED_REPORT_STALE";default->"OWNER_DECLARED_REPORT_UNVERIFIED";});
+                }
+                var missing=new TreeSet<String>(List.of("GSC","GA4","BASELINE","VERIFIED_GSC","VERIFIED_GA4"));
+                base=outcome(id,"COMPLETED","PARTIAL",List.copyOf(reasons),List.copyOf(missing),refs,analytics.values().stream().map(Analytics::metadata).toList());
+            }
+            out.add(base);
+        }
+        return List.copyOf(out);
+    }
+    private static Analytics parseAnalytics(Plan plan,SourceData d){
+        var s=d.source();var r=d.receipt();var m=obj(r,"declared");boolean query=s.source().equals("GSC_QUERY_CSV");
+        requireVersion(s,"owner-upload-v1",query?"gsc-query-csv-v1":"ga4-landing-csv-v1");
+        if(!str(r,"projectId").equals(plan.projectId().toString())||!str(r,"configVersionId").equals(plan.configVersionId().toString())||
+            !str(r,"revision").equals(s.normalizerRevision())||!"OWNER_UPLOADED_UNVERIFIED".equals(str(r,"sourceTrust"))||!"OWNER_UPLOADED_UNVERIFIED".equals(s.sourceTrust())||
+            !sha(r,"normalizedSha256").equals(s.normalizedSha256())||!str(m,"startDate").equals(s.startDate().toString())||!str(m,"endDate").equals(s.endDate().toString())||
+            bool(r,"populationCoverageKnown")||bool(r,"authorizesMetricPass"))throw invalid();
+        List<QueryRow> queries=new ArrayList<>();List<LandingRow> landings=new ArrayList<>();Set<String> seen=new HashSet<>();
+        var a=arr(r,"rows");if(a.size()>1000||count(r,"returnedRows")!=a.size())throw invalid();
+        if(query){
+            if(!sha(m,"sitePropertySha256").equals(s.propertySha256())||!str(m,"propertyKind").equals(s.propertyKind())||
+                !str(m,"searchType").equals(s.searchType())||!str(m,"scope").equals(s.scope())||
+                !Objects.equals(boolOrNull(m,"ownerDeclaredFinal"),s.ownerDeclaredFinal())||!"America/Los_Angeles".equals(str(m,"timezone"))||
+                !Objects.equals(nullableText(m,"countryEquals"),s.country())||!Objects.equals(nullableText(m,"deviceEquals"),s.device()))throw invalid();
+            int n=0;for(var row:a){n++;String hash=sha(row,"querySha256");if(count(row,"ordinal")!=n||!seen.add(hash))throw invalid();
+                Long impressions=positiveLongOrNull(row,"impressions");var position=positiveDecimalOrNull(row,"position");boolean candidate=bool(row,"n07Candidate");
+                if(candidate!=("WEB".equals(s.searchType())&&impressions!=null&&position!=null&&position.compareTo(java.math.BigDecimal.valueOf(4))>=0&&position.compareTo(java.math.BigDecimal.valueOf(20))<=0))throw invalid();
+                queries.add(new QueryRow(ref(s,"QUERY",n),hash,impressions,position,candidate));}
+        }else{
+            if(!sha(m,"propertyIdSha256").equals(s.propertyIdSha256())||!sha(m,"originSha256").equals(s.originSha256())||
+                !str(m,"propertyTimezone").equals(s.propertyTimezone())||!str(m,"sessionSource").equals(s.sessionSource())||!str(m,"sessionMedium").equals(s.sessionMedium())||
+                !Objects.equals(bool(m,"confirmSingleWebHostname"),s.confirmSingleWebHostname())||!Objects.equals(bool(m,"confirmOnlyDeclaredFilters"),s.confirmOnlyDeclaredFilters())||
+                !str(m,"thresholding").equals(s.thresholding())||!str(m,"sampling").equals(s.sampling()))throw invalid();
+            int n=0;for(var row:a){n++;String kind=str(row,"landingKind");String hash=nullableText(row,"landingPathSha256");if(count(row,"ordinal")!=n||!Set.of("PATH","NOT_SET","OTHER").contains(kind)||("PATH".equals(kind)?hash==null||!hash.matches("[a-f0-9]{64}"):hash!=null)||!seen.add(kind+":"+hash))throw invalid();
+                Long sessions=positiveLongOrNull(row,"sessions"),engaged=positiveLongOrNull(row,"engagedSessions");
+                if(sessions!=null&&engaged!=null&&engaged>sessions)throw invalid();
+                if("PATH".equals(kind))landings.add(new LandingRow(ref(s,"LANDING",n),hash,sessions));}
+        }
+        return new Analytics(s,List.copyOf(queries),List.copyOf(landings));
+    }
+    private static String nullableText(JsonNode o,String key){var v=field(o,key);return v.isNull()?null:str(o,key);}
+    private static boolean full28(SourceSnapshot s){return s.startDate()!=null&&s.endDate()!=null&&java.time.temporal.ChronoUnit.DAYS.between(s.startDate(),s.endDate())==27;}
+    private static final List<String> QUERY_MISSING=List.of("VERIFIED_GSC","QUERY_PAGE_REPORT","PEER_CTR","CURRENT_RANK","COMPARABLE_PERIODS");
+    private static final List<String> LANDING_MISSING=List.of("VERIFIED_GA4","POPULATION_COVERAGE","SEO_ATTRIBUTION","GSC","EVENT_CALENDAR");
+    private static Outcome analyticsNoData(String id,List<String> missing){var m=new ArrayList<>(missing);m.add("FRESH_COMPATIBLE_IMPORT");return outcome(id,"COMPLETED","NO_DATA",List.of("SOURCE_MISSING_OR_STALE"),m,List.of(),List.of());}
+    private static Outcome queryOutcome(Analytics a){
+        if(a==null||!a.fresh()||!"WEB".equals(a.snapshot().searchType())||!"OVERALL".equals(a.snapshot().scope())||!full28(a.snapshot())||!Boolean.TRUE.equals(a.snapshot().ownerDeclaredFinal()))return analyticsNoData("N-07",QUERY_MISSING);
+        var refs=a.queries().stream().filter(q->q.candidate()&&q.impressions()!=null&&q.impressions()>=100).map(QueryRow::ref).toList();
+        return outcome("N-07","COMPLETED","PARTIAL",List.of(refs.isEmpty()?"OWNER_DECLARED_QUERY_SAMPLE_ONLY":"OWNER_DECLARED_QUERY_OPPORTUNITY"),QUERY_MISSING,
+            refs.isEmpty()?List.of(a.metadata()):refs,List.of());
+    }
+    private static boolean compatibleLanding(Analytics current,Analytics baseline){
+        if(current==null||baseline==null||!current.fresh()||!Set.of("FRESH","STALE").contains(baseline.snapshot().freshness()))return false;
+        var a=current.snapshot();var b=baseline.snapshot();
+        if(!full28(a)||!full28(b)||!b.endDate().plusDays(1).equals(a.startDate())||a.importId().equals(b.importId()))return false;
+        return Objects.equals(a.configVersionId(),b.configVersionId())&&Objects.equals(a.propertyIdSha256(),b.propertyIdSha256())&&
+            Objects.equals(a.originSha256(),b.originSha256())&&Objects.equals(a.expectedOrigin(),b.expectedOrigin())&&Objects.equals(a.propertyTimezone(),b.propertyTimezone())&&
+            "google".equals(a.sessionSource())&&"google".equals(b.sessionSource())&&"organic".equals(a.sessionMedium())&&"organic".equals(b.sessionMedium())&&
+            Boolean.TRUE.equals(a.confirmSingleWebHostname())&&Boolean.TRUE.equals(b.confirmSingleWebHostname())&&Boolean.TRUE.equals(a.confirmOnlyDeclaredFilters())&&Boolean.TRUE.equals(b.confirmOnlyDeclaredFilters())&&
+            "NOT_APPLIED".equals(a.thresholding())&&"NOT_APPLIED".equals(b.thresholding())&&"NOT_APPLIED".equals(a.sampling())&&"NOT_APPLIED".equals(b.sampling());
+    }
+    private record LandingPair(LandingRow current,LandingRow baseline){boolean lower(){return current.sessions()<baseline.sessions();}}
+    private static Outcome landingOutcome(Analytics current,Analytics baseline){
+        if(!compatibleLanding(current,baseline))return analyticsNoData("N-11",LANDING_MISSING);
+        var old=new HashMap<String,LandingRow>();for(var row:baseline.landings())if(row.sessions()!=null)old.put(row.sha(),row);
+        var pairs=new ArrayList<LandingPair>();for(var row:current.landings())if(row.sessions()!=null&&old.containsKey(row.sha()))pairs.add(new LandingPair(row,old.get(row.sha())));
+        if(pairs.isEmpty())return analyticsNoData("N-11",LANDING_MISSING);
+        pairs.sort(Comparator.comparing(LandingPair::lower).reversed().thenComparing(p->p.current().sha()));
+        var retained=pairs.stream().limit(50).flatMap(p->java.util.stream.Stream.of(p.current().ref(),p.baseline().ref())).sorted(ORDER).toList();
+        return new Outcome("N-11","COMPLETED","PARTIAL",false,List.of(pairs.getFirst().lower()?"OWNER_DECLARED_GA4_LOWER_RETAINED_SESSIONS":"OWNER_DECLARED_GA4_COMPARABLE_RETAINED_SESSIONS"),
+            LANDING_MISSING,retained,pairs.size()*2,pairs.size()*2-retained.size());
+    }
+    private static final Set<String> NEW_RULES=Set.of("M-12","M-16","M-X2","F-03","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09");
+    private static final Map<String,List<String>> PROVIDER_MISSING=Map.ofEntries(
+        Map.entry("M-12",List.of("PARAMETER_POLICY","USER_CANONICAL","GOOGLE_CANONICAL","URL_INSPECTION")),
+        Map.entry("M-16",List.of("CRUX_P75","DEVICE_CONTEXT","LIGHTHOUSE","VITALS_HISTORY")),
+        Map.entry("M-X2",List.of("GSC_INDEX_STATUS","URL_INSPECTION","APPROVED_SITEMAP")),
+        Map.entry("F-03",List.of("SCHEMA_VALIDATOR","LLMS_CONTENT","API_INVENTORY","VISIBLE_CONTENT","RELEASE_MATCH")),
+        Map.entry("M-V3",List.of("CITATION_TEXT","REPEATED_RUNS","MARKET_FILTERS","CITATION_CLASSIFICATION")),
+        Map.entry("M-V4",List.of("RESPONSE_TEXT","HUMAN_VERIFICATION","REPEATED_RUNS","MARKET_FILTERS")),
+        Map.entry("N-36",List.of("RESPONSE_TEXT","RECOMMENDATION_REVIEW","PROMPT_CLASSIFICATION","REPEATED_RUNS")),
+        Map.entry("N-40",List.of("RESPONSE_TEXT","FACT_VERIFICATION","HUMAN_VERIFICATION","REPEATED_RUNS")),
+        Map.entry("N-42",List.of("RESPONSE_TEXT","PROMPT_CLASSIFICATION","BRAND_DICTIONARY","REPEATED_RUNS")),
+        Map.entry("A-10",List.of("PROMPT_PLAN","EXPECTED_RUNS","LANGUAGE_CONTEXT","FAILURE_INVENTORY","REPEATED_RUNS")),
+        Map.entry("S-09",List.of("CONFIGURED_MODELS","PROVIDER_AVAILABILITY","MATCHED_PROMPT","REPEATED_RUNS")));
+    private List<Outcome> evaluateV4(Plan plan,List<SourceData> receipts){
+        if(plan.sources().size()!=receipts.size()||receipts.size()>8||plan.ruleIds().stream().noneMatch(NEW_RULES::contains))throw invalid();
+        // Preserve the established evaluator for each historical source set. Revision v4 remains the durable plan revision.
+        var names=new HashSet<String>();for(var d:receipts){if(!plan.sources().contains(d.source())||!names.add(d.source().source())||!plan.configVersionId().equals(d.source().configVersionId()))throw invalid();}
+        String legacy=names.stream().anyMatch(NEW_SOURCES::contains)?REVISION_V3:names.contains("GSC_PAGE_CSV")?REVISION_V2:REVISION;
+        var legacyRules=plan.ruleIds().stream().filter(id->!NEW_RULES.contains(id)).toList();
+        var legacyPlan=new Plan(plan.planId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),plan.planHash(),plan.createdAt(),plan.expiresAt(),
+            legacyRules,plan.sources(),plan.maxAgeDays(),plan.importantUrlSha256(),plan.supportedRuleIds(),plan.unsupportedRuleIds(),legacy);
+        var original=new HashMap<String,Outcome>();
+        evaluate(legacyPlan,receipts).forEach(o->original.put(o.ruleId(),o));
+        var sources=new TreeMap<String,Source>();
+        for(var d:receipts)if(Set.of("CANONRY","CRAWLSEO","OPENSEO","ELMO").contains(d.source().source())){
+            if(d.source().sourceTrust()!=null)throw invalid();var a=parse(plan,d);
+            if(a.fresh())sources.put(a.name(),a);
+        }
+        var result=new ArrayList<Outcome>();
+        for(String id:plan.ruleIds()){
+            if(NEW_RULES.contains(id)){result.add(providerCandidate(id,sources,new HashSet<>(plan.importantUrlSha256())));continue;}
+            var o=Objects.requireNonNull(original.get(id));
+            // In revision four all original thirteen are supported; no source is not an unsupported rule.
+            if(o.status().equals("SKIPPED")){
+                if(id.equals("N-07"))o=queryOutcome(null);
+                else if(id.equals("N-11"))o=landingOutcome(null,null);
+                else if(id.equals("M-X7")){var missing=new ArrayList<>(manualMissing(id));missing.add("FRESH_COMPATIBLE_IMPORT");
+                    o=outcome(id,"COMPLETED","NO_DATA",List.of("SOURCE_MISSING_OR_STALE"),missing,List.of(),List.of());}
+            }
+            result.add(o);
+        }
+        return List.copyOf(result);
+    }
+    private static final String GRAPH_SOURCE="CANONRY_GRAPH";
+    private static final com.fasterxml.jackson.databind.ObjectMapper GRAPH_JSON=new com.fasterxml.jackson.databind.ObjectMapper()
+        .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
+    /** Shared V6 per-plan legacy projection. Build capability remains the full family, never a promise for an unselected source. */
+    static String effectiveLegacyRevision(List<String> selected,List<SourceSnapshot> sources){
+        var old=selected.stream().filter(id->!CanonryWitnessEvaluator.SUPPORTED.contains(id)).toList();
+        var names=sources.stream().map(SourceSnapshot::source).collect(java.util.stream.Collectors.toSet());
+        return names.contains(GRAPH_SOURCE)||old.stream().anyMatch(CanonryGraphEvaluator.SUPPORTED::contains)?REVISION_V5:
+            old.stream().anyMatch(NEW_RULES::contains)?REVISION_V4:
+            names.stream().anyMatch(NEW_SOURCES::contains)?REVISION_V3:names.contains("GSC_PAGE_CSV")?REVISION_V2:REVISION;
+    }
+    static Set<String> legacySupported(String revision){return switch(revision){
+        case REVISION_V5->StoredImportRepository.SUPPORTED_V5;
+        case REVISION_V4->StoredImportRepository.SUPPORTED;
+        case REVISION_V3->StoredImportRepository.SUPPORTED_V3;
+        case REVISION_V2->StoredImportRepository.SUPPORTED_V2;
+        case REVISION->StoredImportRepository.SUPPORTED_V1;
+        default->throw invalid();};}
+    static Set<String> v6PlanSupported(List<String> selected,List<SourceSnapshot> sources){
+        var out=new HashSet<>(legacySupported(effectiveLegacyRevision(selected,sources)));out.addAll(CanonryWitnessEvaluator.SUPPORTED);return Set.copyOf(out);
+    }
+    /** V7 strips joint source/rules before the first legacy selection; V6 then derives its own residual V1–5. */
+    static String v7LegacyRevision(List<String> selected,List<SourceSnapshot> sources){
+        var old=selected.stream().filter(id->!GscJointStoredEvaluator.SUPPORTED.contains(id)).toList();
+        var legacy=sources.stream().filter(x->!GscJointStoredEvaluator.SOURCE.equals(x.source())).toList();
+        return old.stream().anyMatch(CanonryWitnessEvaluator.SUPPORTED::contains)?REVISION_V6:effectiveLegacyRevision(old,legacy);
+    }
+    static Set<String> v7PlanSupported(List<String> selected,List<SourceSnapshot> sources){
+        var old=selected.stream().filter(id->!GscJointStoredEvaluator.SUPPORTED.contains(id)).toList();
+        var legacy=sources.stream().filter(x->!GscJointStoredEvaluator.SOURCE.equals(x.source())).toList();
+        String revision=v7LegacyRevision(selected,sources);
+        var admitted=new HashSet<>(REVISION_V6.equals(revision)?v6PlanSupported(old,legacy):legacySupported(revision));
+        admitted.addAll(GscJointStoredEvaluator.SUPPORTED);return Set.copyOf(admitted);
+    }
+    private List<Outcome> evaluateV7(Plan plan,List<SourceData> receipts){
+        if(plan.sources().size()!=receipts.size()||receipts.size()>10||plan.jointPolicies()==null||
+            plan.ruleIds().stream().noneMatch(GscJointStoredEvaluator.SUPPORTED::contains))throw invalid();
+        var names=new HashSet<String>();var legacyData=new ArrayList<SourceData>();GscJointStoredEvaluator.Verified joint=null;
+        for(var d:receipts){
+            var ss=d.source();if(!plan.sources().contains(ss)||!names.add(ss.source())||!plan.configVersionId().equals(ss.configVersionId()))throw invalid();
+            if(GscJointStoredEvaluator.SOURCE.equals(ss.source())){
+                joint=d.joint();if(joint==null||d.receipt()!=null||d.workspaceId()==null||!jointSnapshot(joint.snapshot()).equals(ss))throw invalid();
+                var expected=new GscJointStoredEvaluator.Context(d.workspaceId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),ss.expectedDomain(),plan.createdAt(),plan.maxAgeDays(),ss.importId());
+                if(!expected.equals(joint.context()))throw invalid();
+            }else{
+                if(d.joint()!=null)throw invalid();legacyData.add(d);
+            }
+        }
+        var policies=new TreeMap<String,GscJointStoredEvaluator.Policy>();
+        for(var policy:GscJointStoredEvaluator.canonicalPolicies(plan.ruleIds(),plan.jointPolicies(),joint))policies.put(policy.ruleId(),policy);
+        var legacyRules=plan.ruleIds().stream().filter(id->!GscJointStoredEvaluator.SUPPORTED.contains(id)).toList();
+        var legacySources=plan.sources().stream().filter(x->!GscJointStoredEvaluator.SOURCE.equals(x.source())).toList();
+        String legacy=v7LegacyRevision(plan.ruleIds(),plan.sources());
+        Set<String> admitted=REVISION_V6.equals(legacy)?v6PlanSupported(legacyRules,legacySources):legacySupported(legacy);
+        var original=new HashMap<String,Outcome>();
+        if(!legacyRules.isEmpty()){
+            var oldPlan=new Plan(plan.planId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),plan.planHash(),plan.createdAt(),plan.expiresAt(),
+                legacyRules,legacySources,plan.maxAgeDays(),plan.importantUrlSha256(),legacyRules.stream().filter(admitted::contains).toList(),
+                legacyRules.stream().filter(id->!admitted.contains(id)).toList(),legacy,plan.graphPolicies(),plan.witnessPolicies());
+            evaluate(oldPlan,List.copyOf(legacyData)).forEach(o->original.put(o.ruleId(),o));
+        }
+        var result=new ArrayList<Outcome>();
+        for(String id:plan.ruleIds()){
+            if(!GscJointStoredEvaluator.SUPPORTED.contains(id)){result.add(Objects.requireNonNull(original.get(id)));continue;}
+            var outcome=GscJointStoredEvaluator.evaluate(id,policies.get(id),joint);
+            var refs=new ArrayList<EvidenceRef>();
+            for(var ref:outcome.evidence()){
+                if(joint==null)throw invalid();refs.add(new EvidenceRef(GscJointStoredEvaluator.SOURCE,joint.snapshot().importId(),ref.kind(),ref.ordinal()));
+            }
+            result.add(new Outcome(id,"COMPLETED",outcome.verdict(),false,outcome.reasonCodes(),outcome.missingSources(),refs,outcome.matchedEvidenceCount(),0,null,outcome.jointWitnessGroups()));
+        }
+        return List.copyOf(result);
+    }
+    private List<Outcome> evaluateV6(Plan plan,List<SourceData> receipts){
+        if(plan.sources().size()!=receipts.size()||receipts.size()>9||plan.ruleIds().stream().noneMatch(CanonryWitnessEvaluator.SUPPORTED::contains))throw invalid();
+        var names=new HashSet<String>();SourceData graph=null;
+        for(var d:receipts){
+            var ss=d.source();if(!plan.sources().contains(ss)||!names.add(ss.source())||!plan.configVersionId().equals(ss.configVersionId()))throw invalid();
+            if(GRAPH_SOURCE.equals(ss.source()))graph=d;
+        }
+        var policies=new TreeMap<String,CanonryWitnessEvaluator.Policy>();
+        for(var p:plan.witnessPolicies())if(p==null||!plan.ruleIds().contains(p.ruleId())||policies.put(p.ruleId(),p)!=null)throw invalid();
+        // Preserve the exact old evaluator for the old subset, including V5's special missing-source behavior
+        // only if that subset independently selected V5 (explicit graph source or old graph rule).
+        var legacyRules=plan.ruleIds().stream().filter(id->!CanonryWitnessEvaluator.SUPPORTED.contains(id)).toList();
+        var original=new HashMap<String,Outcome>();
+        if(!legacyRules.isEmpty()){
+
+            String revision=effectiveLegacyRevision(legacyRules,plan.sources());
+            Set<String> admitted=legacySupported(revision);
+            var legacyPlan=new Plan(plan.planId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),plan.planHash(),plan.createdAt(),plan.expiresAt(),
+                legacyRules,plan.sources(),plan.maxAgeDays(),plan.importantUrlSha256(),legacyRules.stream().filter(admitted::contains).toList(),
+                legacyRules.stream().filter(x->!admitted.contains(x)).toList(),revision,plan.graphPolicies());
+            evaluate(legacyPlan,receipts).forEach(o->original.put(o.ruleId(),o));
+        }
+        // Only the real immutable S3i source row supplied by the repository can become a positive witness.
+        // Null eligibility represents absent/stale/incompatible/unverified source, not a negative site fact.
+        ru.adops.app.connector.canonry.CanonryGraphConnector.Receipt receipt=null;CanonryGraphEvaluator.Selection selection=null;
+        if(graph!=null){
+            var ss=graph.source();
+            if(ss.sourceTrust()==null&&graph.workspaceId()!=null&&"FRESH".equals(ss.freshness())&&"SELECTED_RUN_CREATED_AT".equals(ss.ageBasis())&&ss.observationAt()!=null&&
+                "v7.200.0".equals(ss.sourceVersion())&&"canonry-stored-graph-v1".equals(ss.normalizerRevision())&&ss.bindingRevision()!=null&&ss.bindingRevision().matches("[0-9a-f]{64}")&&
+                ss.normalizedSha256()!=null&&ss.normalizedSha256().matches("[0-9a-f]{64}")){
+                try{
+                    var decoded=GRAPH_JSON.treeToValue(graph.receipt(),ru.adops.app.connector.canonry.CanonryGraphConnector.Receipt.class);
+                    if(decoded!=null&&Objects.equals(ss.observationAt(),decoded.observedAt())&&ss.importedAt()!=null&&decoded.fetchedAt()!=null&&
+                        !decoded.fetchedAt().isAfter(ss.importedAt())&&!ss.importedAt().isAfter(plan.createdAt())){
+                        selection=new CanonryGraphEvaluator.Selection(graph.workspaceId(),plan.projectId(),plan.configVersionId(),ss.importId(),ss.normalizedSha256(),plan.createdAt(),plan.maxAgeDays());receipt=decoded;
+                    }
+                }catch(com.fasterxml.jackson.core.JsonProcessingException|IllegalArgumentException incompatible){/* no observation */}
+            }
+        }
+        var result=new ArrayList<Outcome>();
+        for(String id:plan.ruleIds()){
+            if(!CanonryWitnessEvaluator.SUPPORTED.contains(id)){result.add(Objects.requireNonNull(original.get(id)));continue;}
+            var o=CanonryWitnessEvaluator.evaluate(id,policies.get(id),selection,receipt);var refs=new ArrayList<EvidenceRef>();
+            for(var ref:o.evidence()){
+                if(graph==null)throw invalid();refs.add(new EvidenceRef(GRAPH_SOURCE,graph.source().importId(),ref.kind(),ref.ordinal()));
+            }
+            result.add(new Outcome(id,"COMPLETED",o.verdict(),false,o.reasonCodes(),o.missingSources(),refs,o.matchedEvidenceCount(),0,o.witnessGroups()));
+        }
+        return List.copyOf(result);
+    }
+    private List<Outcome> evaluateV5(Plan plan,List<SourceData> receipts){
+        if(plan.sources().size()!=receipts.size()||receipts.size()>9||plan.graphPolicies()==null)throw invalid();
+        var names=new HashSet<String>();SourceData graph=null;var legacyData=new ArrayList<SourceData>();
+        for(var d:receipts){
+            var ss=d.source();if(!plan.sources().contains(ss)||!names.add(ss.source())||!plan.configVersionId().equals(ss.configVersionId()))throw invalid();
+            if(GRAPH_SOURCE.equals(ss.source()))graph=d;else legacyData.add(d);
+        }
+        if(graph==null&&plan.ruleIds().stream().noneMatch(CanonryGraphEvaluator.SUPPORTED::contains))throw invalid();
+        var policies=new TreeMap<String,CanonryGraphEvaluator.Policy>();
+        for(var p:plan.graphPolicies()){
+            if(p==null||!plan.ruleIds().contains(p.ruleId())||policies.put(p.ruleId(),p)!=null)throw invalid();
+        }
+        // Graph evidence is intentionally never fed into old rules. Reuse historical
+        // algorithm on exactly the old source-set, plus v4's known missing-source behavior.
+        var legacyRules=plan.ruleIds().stream().filter(id->!CanonryGraphEvaluator.SUPPORTED.contains(id)).toList();
+        var legacySources=plan.sources().stream().filter(x->!GRAPH_SOURCE.equals(x.source())).toList();
+        String legacy=legacyRules.stream().anyMatch(NEW_RULES::contains)?REVISION_V4:
+            legacySources.stream().anyMatch(x->NEW_SOURCES.contains(x.source()))?REVISION_V3:
+            legacySources.stream().anyMatch(x->"GSC_PAGE_CSV".equals(x.source()))?REVISION_V2:REVISION;
+        var legacyPlan=new Plan(plan.planId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),plan.planHash(),plan.createdAt(),plan.expiresAt(),
+            legacyRules,legacySources,plan.maxAgeDays(),plan.importantUrlSha256(),plan.supportedRuleIds(),plan.unsupportedRuleIds(),legacy);
+        var original=new HashMap<String,Outcome>();
+        evaluate(legacyPlan,List.copyOf(legacyData)).forEach(o->original.put(o.ruleId(),o));
+        ru.adops.app.connector.canonry.CanonryGraphConnector.Receipt receipt=null;CanonryGraphEvaluator.Selection selection=null;
+        if(graph!=null){
+            var ss=graph.source();
+            // The repository owns the durable source digest and current binding checks.
+            // No public receipt or raw provider response enters this pure evaluator.
+            if(ss.sourceTrust()!=null||graph.workspaceId()==null)throw invalid();
+            if("FRESH".equals(ss.freshness())&&"SELECTED_RUN_CREATED_AT".equals(ss.ageBasis())&&ss.observationAt()!=null&&
+                "v7.200.0".equals(ss.sourceVersion())&&"canonry-stored-graph-v1".equals(ss.normalizerRevision())){
+                try{receipt=GRAPH_JSON.treeToValue(graph.receipt(),ru.adops.app.connector.canonry.CanonryGraphConnector.Receipt.class);}
+                catch(com.fasterxml.jackson.core.JsonProcessingException e){throw invalid();}
+                if(receipt==null||!Objects.equals(ss.observationAt(),receipt.observedAt())||ss.importedAt()==null||
+                    receipt.fetchedAt()==null||receipt.fetchedAt().isAfter(ss.importedAt())||ss.importedAt().isAfter(plan.createdAt()))throw invalid();
+                selection=new CanonryGraphEvaluator.Selection(graph.workspaceId(),plan.projectId(),plan.configVersionId(),ss.importId(),ss.normalizedSha256(),plan.createdAt(),plan.maxAgeDays());
+            }
+        }
+        var result=new ArrayList<Outcome>();
+        for(String id:plan.ruleIds()){
+            if(CanonryGraphEvaluator.SUPPORTED.contains(id)){
+                var o=CanonryGraphEvaluator.evaluate(id,policies.get(id),selection,receipt);
+                var refs=new ArrayList<EvidenceRef>();for(var ref:o.evidence()){
+                    if(graph==null)throw invalid();refs.add(new EvidenceRef(GRAPH_SOURCE,graph.source().importId(),ref.kind(),ref.ordinal()));
+                }
+                result.add(new Outcome(id,"COMPLETED",o.verdict(),false,o.reasonCodes(),o.missingSources(),refs,o.matchedEvidenceCount(),0));continue;
+            }
+            var o=Objects.requireNonNull(original.get(id));
+            if(o.status().equals("SKIPPED")){
+                if(id.equals("N-07"))o=queryOutcome(null);
+                else if(id.equals("N-11"))o=landingOutcome(null,null);
+                else if(id.equals("M-X7")){var missing=new ArrayList<>(manualMissing(id));missing.add("FRESH_COMPATIBLE_IMPORT");
+                    o=outcome(id,"COMPLETED","NO_DATA",List.of("SOURCE_MISSING_OR_STALE"),missing,List.of(),List.of());}
+            }
+            result.add(o);
+        }
+        return List.copyOf(result);
+    }
+    private static void addCategory(Map<String,TreeSet<EvidenceRef>> categories,String reason,EvidenceRef ref){
+        categories.computeIfAbsent(reason,k->new TreeSet<>(ORDER)).add(ref);
+    }
+    private static boolean positiveIntegral(JsonNode n){return n.isIntegralNumber()&&n.canConvertToLong()&&n.longValue()>0;}
+    private static boolean actualText(JsonNode o){
+        return o.path("answerState").asText().equals("TEXT_RETAINED")&&positiveIntegral(o.path("answerChars"))&&o.path("answerSha256").isTextual()&&o.path("answerSha256").asText().matches("[a-f0-9]{64}");
+    }
+    private static boolean cited(JsonNode o){return o.path("citations").isArray()&&!o.path("citations").isEmpty();}
+    private static boolean assessed(JsonNode o){var a=o.path("brandAssessment");return actualText(o)&&o.path("judgeState").asText().equals("RETAINED_EXPERIMENTAL")&&
+        a.isObject()&&a.path("mentioned").isBoolean()&&a.path("mentioned").booleanValue()&&Set.of("POSITIVE","NEUTRAL","NEGATIVE","MIXED").contains(a.path("sentiment").asText());}
+    private static final Set<String> ELMO_PROVIDERS=Set.of("searchapi","olostep","brightdata","oxylabs","cloro","openai-api","anthropic-api","mistral-api","gemini-api","zai-api","dataforseo","openrouter");
+    private static Outcome providerCandidate(String id,Map<String,Source> sources,Set<String> important){
+        var categories=new TreeMap<String,TreeSet<EvidenceRef>>();
+        var crawl=sources.get("CRAWLSEO");var canonry=sources.get("CANONRY");var open=sources.get("OPENSEO");var elmo=sources.get("ELMO");
+        switch(id){
+            case "M-12"->{
+                if(canonry!=null){int ordinal=0;for(var p:arr(canonry.receipt(),"pages")){ordinal++;
+                    if(bool(p,"sameDomain")&&Objects.equals(intOrNull(p,"httpStatus"),200)&&Boolean.FALSE.equals(boolOrNull(p,"canonicalSameUrl")))
+                        addCategory(categories,"RETAINED_CANONICAL_DIFFERS",ref(canonry.snapshot(),"PAGE",ordinal));}}
+                if(crawl!=null)for(var i:crawl.issues())if(i.sameDomain()&&i.type().equals("MISSING_CANONICAL"))addCategory(categories,"PROVIDER_CANONICAL_MISSING",i.ref());
+            }
+            case "M-16"->{
+                if(crawl!=null)for(var i:crawl.issues())if(i.sameDomain()&&i.type().equals("SLOW_PAGE"))addCategory(categories,"PROVIDER_SLOW_PAGE_CANDIDATE",i.ref());
+                if(open!=null){int ordinal=0;for(var p:arr(open.receipt(),"pages")){ordinal++;
+                    if(bool(p,"sameDomain")&&Objects.equals(intOrNull(p,"statusCode"),200)&&"OK".equals(str(p,"fetchClass"))&&positiveIntegral(p.path("responseTimeMs")))
+                        addCategory(categories,"RETAINED_HTTP_RESPONSE_TIME",ref(open.snapshot(),"PAGE",ordinal));}}
+            }
+            case "M-X2"->{if(open!=null)for(var p:open.pages())if(p.sameDomain()&&p.loaded()&&!p.indexable()&&important.contains(p.sha()))
+                addCategory(categories,"IMPORTANT_URL_TECHNICAL_INDEXABILITY_CANDIDATE",p.ref());}
+            case "F-03"->{if(crawl!=null)for(var i:crawl.issues())if(i.sameDomain()){
+                if(i.type().equals("MISSING_SCHEMA"))addCategory(categories,"PROVIDER_SCHEMA_CANDIDATE",i.ref());
+                if(Set.of("LLMS_TXT_INVALID","LLMS_TXT_INCOMPLETE","LLMS_FULL_DUPLICATE").contains(i.type()))addCategory(categories,"PROVIDER_LLMS_CANDIDATE",i.ref());
+            }}
+            default->{
+                if(elmo!=null){var o=obj(elmo.receipt(),"observation");boolean text=actualText(o),sentiment=assessed(o);
+                    String reason=switch(id){
+                        case "M-V3"->text&&cited(o)?"RETAINED_CITATION_OBSERVATION":null;
+                        case "M-V4"->sentiment?"EXPERIMENTAL_SENTIMENT_OBSERVATION":null;
+                        case "N-36"->text?"RETAINED_MENTION_AND_CITATION_FLAGS":null;
+                        case "N-40"->sentiment&&Set.of("NEGATIVE","MIXED").contains(o.path("brandAssessment").path("sentiment").asText())?"EXPERIMENTAL_NEGATIVE_SENTIMENT_CANDIDATE":null;
+                        case "N-42"->text&&o.path("brandMentioned").isBoolean()&&!o.path("brandMentioned").booleanValue()?"PROVIDER_REPORTED_MENTION_ABSENT_CANDIDATE":null;
+                        case "A-10"->"RETAINED_SAMPLE_METADATA";
+                        case "S-09"->text&&cited(o)&&Set.of("claude","perplexity").contains(o.path("model").asText())&&ELMO_PROVIDERS.contains(o.path("provider").asText())?"RETAINED_MODEL_EXECUTION_OBSERVATION":null;
+                        default->throw invalid();
+                    };
+                    if(reason!=null)addCategory(categories,reason,elmo.metadata());
+                }
+            }
+        }
+        var missing=new TreeSet<>(PROVIDER_MISSING.get(id));
+        if(categories.isEmpty()){missing.add("FRESH_COMPATIBLE_IMPORT");return outcome(id,"COMPLETED","NO_DATA",List.of("SOURCE_MISSING_OR_STALE"),List.copyOf(missing),List.of(),List.of());}
+        var refs=new TreeSet<EvidenceRef>(ORDER);var witnesses=new ArrayList<EvidenceRef>();
+        for(var c:categories.values()){refs.addAll(c);witnesses.add(c.getFirst());}
+        return outcome(id,"COMPLETED","PARTIAL",List.copyOf(categories.keySet()),List.copyOf(missing),List.copyOf(refs),witnesses);
+    }
+    private static Source parse(Plan plan,SourceData d){
+        var s=d.source();var r=d.receipt();
+        if("GSC_PAGE_CSV".equals(s.source()))return parseManual(plan,d);
+        if(r==null||!r.isObject()||!str(r,"projectId").equals(plan.projectId().toString())||
+            !str(r,s.source().equals("CRAWLSEO")?"importId":"runId").equals(s.importId().toString())||
+            !str(r,"sourceVersion").equals(s.sourceVersion())||
+            !str(r,s.source().equals("CRAWLSEO")?"normalizerRevision":"revision").equals(s.normalizerRevision()))throw invalid();
+        List<Page> pages=new ArrayList<>();List<Issue> issues=new ArrayList<>();
+        switch(s.source()){
+            case "OPENSEO" -> {
+                requireVersion(s,"v0.1.37","openseo-stored-audit-v1");
+                if(!"COMPLETED".equals(str(obj(r,"metadata"),"status")))throw invalid();
+                int n=0;for(var p:arr(r,"pages")){n++;Integer status=intOrNull(p,"statusCode");
+                    pages.add(new Page(ref(s,"PAGE",n),sha(p,"urlSha256"),bool(p,"sameDomain"),status,
+                        "OK".equals(str(p,"fetchClass"))&&Objects.equals(status,200),bool(p,"indexable"),
+                        count(p,"h1Count"),count(p,"imagesMissingAlt"),bool(p,"missingTitle"),boolOrNull(p,"hasTitle"),boolOrNull(p,"hasMetaDescription")));}
+                n=0;for(var i:arr(r,"issues"))issues.add(new Issue(ref(s,"ISSUE",++n),sha(i,"urlSha256"),bool(i,"sameDomain"),str(i,"issueType")));
+            }
+            case "CRAWLSEO" -> {
+                requireVersion(s,"v0.4.0","crawlseo-issues-v1");int n=0;
+                for(var i:arr(r,"issues"))issues.add(new Issue(ref(s,"ISSUE",++n),sha(i,"urlSha256"),bool(i,"sameDomain"),str(i,"type")));
+            }
+            case "CANONRY" -> {
+                requireVersion(s,"v7.200.0","canonry-readiness-v1");int n=0;
+                for(var p:arr(r,"pages"))pages.add(new Page(ref(s,"PAGE",++n),sha(p,"urlSha256"),bool(p,"sameDomain"),intOrNull(p,"httpStatus"),false,false,null,null,null,null,null));
+            }
+            case "ELMO" -> {requireVersion(s,"v0.8.2","elmo-run-v2-relative-sha");obj(r,"observation");}
+            default -> throw invalid();
+        }
+        return new Source(s,r,List.copyOf(pages),List.copyOf(issues),List.of());
+    }
+    private static Source parseManual(Plan plan,SourceData d){
+        var s=d.source();var r=d.receipt();requireVersion(s,"owner-upload-v1","gsc-page-csv-v1");
+        // V018 receipt.importId is the server-created preview identity, not terminal import ID.
+        // V019 storage function verifies that exact immutable confirmed preview/receipt link and config.
+        var m=obj(r,"declared");
+        if(!str(r,"projectId").equals(plan.projectId().toString())||!str(r,"configVersionId").equals(plan.configVersionId().toString())||
+            !str(r,"revision").equals(s.normalizerRevision())||!"OWNER_UPLOADED_UNVERIFIED".equals(str(r,"sourceTrust"))||!"OWNER_UPLOADED_UNVERIFIED".equals(s.sourceTrust())||
+            !sha(r,"normalizedSha256").equals(s.normalizedSha256())||!sha(m,"sitePropertySha256").equals(s.propertySha256())||
+            !str(m,"searchType").equals(s.searchType())||!str(m,"scope").equals(s.scope())||
+            !str(m,"startDate").equals(s.startDate().toString())||!str(m,"endDate").equals(s.endDate().toString())||
+            !Objects.equals(boolOrNull(m,"ownerDeclaredFinal"),s.ownerDeclaredFinal())||!"America/Los_Angeles".equals(str(m,"timezone"))||
+            bool(r,"populationCoverageKnown")||bool(r,"authorizesMetricPass"))throw invalid();
+        List<ManualRow> rows=new ArrayList<>();int n=0;
+        var a=arr(r,"rows");if(a.size()>1000||count(r,"returnedRows")!=a.size())throw invalid();
+        for(var row:a){n++;if(count(row,"ordinal")!=n)throw invalid();rows.add(new ManualRow(ref(s,"PAGE",n),sha(row,"urlSha256"),positiveLongOrNull(row,"clicks"),positiveLongOrNull(row,"impressions"),positiveDecimalOrNull(row,"position")));}
+        return new Source(s,r,List.of(),List.of(),List.copyOf(rows));
+    }
+    private static Long positiveLongOrNull(JsonNode row,String field){var n=field(row,field);if(n.isNull())return null;if(!n.isIntegralNumber()||!n.canConvertToLong()||n.longValue()<=0)throw invalid();return n.longValue();}
+    private static java.math.BigDecimal positiveDecimalOrNull(JsonNode row,String field){var n=field(row,field);if(n.isNull())return null;if(!n.isNumber()||n.decimalValue().signum()<=0)throw invalid();return n.decimalValue();}
+    private static boolean freshManual(Source manual){return manual.fresh()&&"WEB".equals(manual.snapshot().searchType())&&"OVERALL".equals(manual.snapshot().scope());}
+    private static List<String> manualMissing(String id){
+        if(id.equals("M-X7"))return List.of("VERIFIED_GSC","QUERY_PAGE_REPORT","BING","COMPARABLE_PERIODS");
+        var missing=new ArrayList<>(MISSING.get(id));missing.add("VERIFIED_GSC");return List.copyOf(missing);
+    }
+    private static Outcome augment(String id,Outcome base,Map<String,Source> sources,Source manual){
+        // Independent, authenticated historical failures always dominate. Never attach a manual row to FAIL.
+        if(base.verdict().equals("FAIL"))return base;
+        if(id.equals("M-X7")){
+            if(!freshManual(manual)){var missing=new ArrayList<>(manualMissing(id));missing.add("FRESH_COMPATIBLE_IMPORT");
+                return outcome(id,"COMPLETED","NO_DATA",List.of("SOURCE_MISSING_OR_STALE"),missing,List.of(),List.of());}
+            var opportunities=manual.manualRows().stream().filter(r->r.impressions()!=null&&r.impressions()>=100&&r.position()!=null&&r.position().compareTo(java.math.BigDecimal.valueOf(4))>=0&&r.position().compareTo(java.math.BigDecimal.valueOf(20))<=0).map(ManualRow::ref).toList();
+            return outcome(id,"COMPLETED","PARTIAL",List.of(opportunities.isEmpty()?"OWNER_DECLARED_SAMPLE_ONLY":"OWNER_DECLARED_PAGE_OPPORTUNITY"),
+                manualMissing(id),opportunities.isEmpty()?List.of(manual.metadata()):opportunities,List.of());
+        }
+        if(id.equals("A-16")){
+            // Manual report age is declaration only; even stale is PARTIAL. Authentic failures handled above.
+            var reason=switch(manual.snapshot().freshness()){case "FRESH"->"OWNER_DECLARED_REPORT_FRESH";case "STALE"->"OWNER_DECLARED_REPORT_STALE";default->"OWNER_DECLARED_REPORT_UNVERIFIED";};
+            var refs=new ArrayList<EvidenceRef>();refs.add(manual.metadata());refs.addAll(base.evidence());
+            var reasons=new ArrayList<String>();reasons.add(reason);if(!base.evidence().isEmpty())reasons.addAll(base.reasonCodes());
+            return outcome(id,"COMPLETED","PARTIAL",reasons,manualMissing(id),refs,List.of(manual.metadata()));
+        }
+        if(!freshManual(manual))return base;
+        var fresh=sources.values().stream().filter(Source::fresh).toList();
+        if(id.equals("M-06")){
+            var clicked=manual.manualRows().stream().filter(r->r.clicks()!=null&&r.clicks()>0).toList();if(clicked.isEmpty())return base;
+            var candidates=clicked.stream().map(ManualRow::ref).toList();
+            Map<String,EvidenceRef> clickedByHash=new HashMap<>();clicked.forEach(r->clickedByHash.put(r.sha(),r.ref()));
+            // The optional HTTP-error link is exact SHA equality with an actual retained same-domain page, not generic broken-link summary.
+            var compatible=of(fresh,"OPENSEO","CANONRY");
+            var matched=compatible.stream().flatMap(src->src.pages().stream()).filter(Page::sameDomain)
+                .filter(p->httpError(p.status())&&clickedByHash.containsKey(p.sha())).toList();
+            var providerRefs=matched.stream().map(Page::ref).toList();
+            var reasons=new ArrayList<String>();reasons.add("OWNER_DECLARED_HISTORICAL_LANDING");
+            if(matched.isEmpty())return outcome(id,"COMPLETED","PARTIAL",reasons,manualMissing(id),candidates,List.of(candidates.getFirst()));
+            reasons.add("HTTP_ERROR_CANDIDATE");
+            // If capped, do not retain any provider page without its manual match.
+            var all=new TreeSet<>(ORDER);all.addAll(candidates);all.addAll(providerRefs);var retained=new LinkedHashSet<EvidenceRef>();
+            for(var page:matched){var next=new LinkedHashSet<>(retained);next.add(page.ref());next.add(clickedByHash.get(page.sha()));if(next.size()<=100)retained=next;else break;}
+            for(var ref:candidates){if(retained.size()==100)break;retained.add(ref);}
+            var refs=retained.stream().sorted(ORDER).toList();
+            return new Outcome(id,"COMPLETED","PARTIAL",false,reasons,manualMissing(id),refs,all.size(),all.size()-refs.size());
+        }
+        if(id.equals("M-34")||id.equals("M-35")){
+            boolean title=id.equals("M-34");var compatible=of(fresh,"CRAWLSEO","OPENSEO");
+            Map<String,List<EvidenceRef>> issueByHash=new HashMap<>();
+            for(var src:compatible)for(var issue:src.issues())if(issue.sameDomain()&&candidateIssue(issue,title))issueByHash.computeIfAbsent(issue.sha(),k->new ArrayList<>()).add(issue.ref());
+            var pairs=new ArrayList<List<EvidenceRef>>();
+            for(var row:manual.manualRows())if(row.impressions()!=null&&row.impressions()>0&&issueByHash.containsKey(row.sha()))
+                for(var issue:issueByHash.get(row.sha()))pairs.add(List.of(row.ref(),issue));
+            if(pairs.isEmpty())return base;
+            // Each retained manual PAGE must have its exact retained issue witness, even across cap 100.
+            var providerRefs=join(pages(compatible,p->p.loaded()&&p.indexable()&&(title?Boolean.TRUE.equals(p.missingTitle())||Boolean.FALSE.equals(p.hasTitle()):Boolean.FALSE.equals(p.hasDescription()))),
+                issues(compatible,i->candidateIssue(i,title)));
+            var all=new TreeSet<>(ORDER);all.addAll(providerRefs);pairs.forEach(all::addAll);
+            var retained=new LinkedHashSet<EvidenceRef>();
+            for(var pair:pairs){var next=new LinkedHashSet<>(retained);next.addAll(pair);if(next.size()<=100){retained=next;}else break;}
+            for(var ref:providerRefs.stream().sorted(ORDER).toList()){if(retained.size()==100)break;retained.add(ref);}
+            var refs=retained.stream().sorted(ORDER).toList();
+            return new Outcome(id,"COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_IMPRESSION_CANDIDATE",title?"TITLE_CANDIDATE":"DESCRIPTION_CANDIDATE"),manualMissing(id),refs,all.size(),all.size()-refs.size());
+        }
+        return base;
+    }
+    private static boolean candidateIssue(Issue i,boolean title){
+        if(i.ref().source().equals("CRAWLSEO"))return (title?Set.of("MISSING_TITLE","DUPLICATE_TITLE"):Set.of("MISSING_DESCRIPTION","DUPLICATE_DESCRIPTION")).contains(i.type());
+        return i.ref().source().equals("OPENSEO")&&(title?Set.of("missing-title","duplicate-title"):Set.of("missing-meta-description","duplicate-meta-description")).contains(i.type());
+    }
+    private static void requireVersion(SourceSnapshot s,String version,String revision){
+        if(!version.equals(s.sourceVersion())||!revision.equals(s.normalizerRevision()))throw invalid();
+    }
+    private static Outcome rule(String id,Map<String,Source> sources,Set<String> important){
+        if(!SUPPORTED.contains(id))return outcome(id,"SKIPPED","NO_DATA",List.of("RULE_UNSUPPORTED"),List.of(),List.of(),List.of());
+        var fresh=sources.values().stream().filter(Source::fresh).toList();
+        return switch(id){
+            case "M-05" -> {
+                var compatible=of(fresh,"OPENSEO","CRAWLSEO");
+                var fail=issues(compatible,i->i.ref().source().equals("OPENSEO")&&Set.of("redirect-chain","redirect-loop").contains(i.type()));
+                var partial=join(pages(compatible,p->p.ref().source().equals("OPENSEO")&&p.status()!=null&&REDIRECTS.contains(p.status())),
+                    issues(compatible,i->i.ref().source().equals("CRAWLSEO")&&i.type().equals("REDIRECT")));
+                yield decide(id,compatible,fail,"REDIRECT_CHAIN_OR_LOOP",partial,"REDIRECT_OBSERVED_NO_REFERRER",List.of());
+            }
+            case "M-06" -> {
+                var compatible=of(fresh,"OPENSEO","CANONRY","CRAWLSEO");
+                var fail=pages(compatible,p->httpError(p.status())&&important.contains(p.sha()));
+                var partial=join(pages(compatible,p->httpError(p.status())),
+                    issues(compatible,i->i.ref().source().equals("CRAWLSEO")?i.type().equals("BROKEN_LINK"):
+                        Set.of("broken-page","server-error","broken-internal-link").contains(i.type())));
+                yield decide(id,compatible,fail,"IMPORTANT_URL_HTTP_ERROR",partial,"HTTP_ERROR_CANDIDATE",List.of());
+            }
+            case "M-33" -> {
+                var compatible=of(fresh,"OPENSEO");var fail=new ArrayList<EvidenceRef>();var witness=new ArrayList<EvidenceRef>();
+                for(var src:compatible){
+                    Map<String,List<Issue>> byHash=new HashMap<>();
+                    for(var issue:src.issues())if(issue.sameDomain()&&issue.type().equals("missing-h1"))byHash.computeIfAbsent(issue.sha(),k->new ArrayList<>()).add(issue);
+                    for(var p:src.pages())if(p.sameDomain()&&p.loaded()&&Objects.equals(p.h1(),0L)&&byHash.containsKey(p.sha())){
+                        fail.add(p.ref());var matching=byHash.get(p.sha());matching.forEach(i->fail.add(i.ref()));
+                        // Retain at least one matching pair even when sorted evidence exceeds cap.
+                        if(witness.isEmpty()){witness.add(p.ref());witness.add(matching.getFirst().ref());}
+                    }
+                }
+                var partial=join(pages(compatible,p->p.loaded()&&Objects.equals(p.h1(),0L)),issues(compatible,i->i.type().equals("missing-h1")));
+                yield decide(id,compatible,fail,"MISSING_H1_ON_LOADED_PAGE",partial,"H1_CANDIDATE",witness);
+            }
+            case "M-34","M-35" -> {
+                var compatible=of(fresh,"OPENSEO","CRAWLSEO");boolean title=id.equals("M-34");
+                // Exact provider vocabulary, never cross-match unrecognized source tokens.
+                var candidates=join(pages(compatible,p->p.loaded()&&p.indexable()&&(title?
+                        Boolean.TRUE.equals(p.missingTitle())||Boolean.FALSE.equals(p.hasTitle()):Boolean.FALSE.equals(p.hasDescription()))),
+                    issues(compatible,i->i.ref().source().equals("CRAWLSEO")?(title?Set.of("MISSING_TITLE","DUPLICATE_TITLE"):Set.of("MISSING_DESCRIPTION","DUPLICATE_DESCRIPTION")).contains(i.type()):
+                        (title?Set.of("missing-title","duplicate-title"):Set.of("missing-meta-description","duplicate-meta-description")).contains(i.type())));
+                yield decide(id,compatible,List.of(),"",candidates,title?"TITLE_CANDIDATE":"DESCRIPTION_CANDIDATE",List.of());
+            }
+            case "M-41" -> {
+                var compatible=of(fresh,"OPENSEO","CRAWLSEO");
+                var refs=join(pages(compatible,p->p.loaded()&&p.missingAlt()!=null&&p.missingAlt()>0),
+                    issues(compatible,i->i.ref().source().equals("CRAWLSEO")?i.type().equals("MISSING_ALT"):i.type().equals("images-missing-alt")));
+                yield decide(id,compatible,List.of(),"",refs,"ALT_CANDIDATE",List.of());
+            }
+            case "M-77" -> {
+                var compatible=of(fresh,"CANONRY");var failure=compatible.stream().filter(s->
+                    bool(obj(s.receipt(),"crawl"),"hasCrawlData")&&(!bool(obj(s.receipt(),"crawl"),"complete")||"PARTIAL".equals(str(s.receipt(),"runStatus")))).map(Source::metadata).toList();
+                var observed=compatible.stream().filter(s->bool(obj(s.receipt(),"crawl"),"hasCrawlData")||bool(obj(s.receipt(),"score"),"hasData")).map(Source::metadata).toList();
+                yield decide(id,compatible,failure,"CANONRY_CRAWL_INCOMPLETE",observed,"CANONRY_RETAINED_SNAPSHOT",List.of());
+            }
+            case "A-16" -> {
+                var compatible=sources.values().stream().filter(s->CRAWL.contains(s.name())).toList();
+                var stale=compatible.stream().filter(s->"STALE".equals(s.snapshot().freshness())).map(Source::metadata).toList();
+                var limited=compatible.stream().filter(StoredImportEvaluator::coverageLimited).map(Source::metadata).toList();
+                if(!stale.isEmpty()||!limited.isEmpty()){
+                    var reasons=new ArrayList<String>();if(!stale.isEmpty())reasons.add("SOURCE_STALE");if(!limited.isEmpty())reasons.add("SOURCE_COVERAGE_LIMIT");
+                    yield outcome(id,"COMPLETED","FAIL",reasons,MISSING.get(id),join(stale,limited),List.of());
+                }
+                if(compatible.isEmpty())yield noData(id);
+                yield outcome(id,"COMPLETED","PARTIAL",List.of("SOURCE_COMPLETENESS_UNPROVEN"),MISSING.get(id),compatible.stream().map(Source::metadata).toList(),List.of());
+            }
+            case "N-47","M-V2" -> {
+                var compatible=of(fresh,"ELMO");
+                yield decide(id,compatible,List.of(),"",compatible.stream().map(Source::metadata).toList(),
+                    id.equals("N-47")?"QUERY_FANOUT_RETAINED":"SINGLE_MODEL_RUN_RETAINED",List.of());
+            }
+            default -> throw invalid();
+        };
+    }
+    private static boolean coverageLimited(Source s){
+        var r=s.receipt();
+        return switch(s.name()){
+            case "OPENSEO" -> !arr(r,"crawlStopTypes").isEmpty()||limited(r,"pagesCoverage")||limited(r,"issuesCoverage");
+            case "CRAWLSEO" -> Set.of("PARTIAL_LIMIT","PARTIAL_INCONSISTENT_COUNTS").contains(str(r,"coverage"));
+            case "CANONRY" -> bool(obj(r,"crawl"),"hasCrawlData")&&!bool(obj(r,"crawl"),"complete")||limited(r,"pageCoverage")||limited(r,"issueListCoverage");
+            default -> false;
+        };
+    }
+    private static boolean limited(JsonNode r,String field){return "PARTIAL_LIMIT".equals(str(obj(r,field),"state"));}
+    private static boolean httpError(Integer status){return status!=null&&(status==404||status==410||status==429||status>=500&&status<=599);}
+    private static Outcome decide(String id,List<Source> compatible,List<EvidenceRef> fail,String failReason,List<EvidenceRef> partial,String partialReason,List<EvidenceRef> witness){
+        if(!fail.isEmpty())return outcome(id,"COMPLETED","FAIL",List.of(failReason),MISSING.get(id),fail,witness);
+        if(!partial.isEmpty())return outcome(id,"COMPLETED","PARTIAL",List.of(partialReason),MISSING.get(id),partial,List.of());
+        if(!compatible.isEmpty())return outcome(id,"COMPLETED","PARTIAL",List.of("NO_KNOWN_FAILURE_IN_RETAINED_SAMPLE"),MISSING.get(id),compatible.stream().map(Source::metadata).toList(),List.of());
+        return noData(id);
+    }
+    private static Outcome noData(String id){
+        var missing=new ArrayList<>(MISSING.get(id));missing.add("FRESH_COMPATIBLE_IMPORT");
+        return outcome(id,"COMPLETED","NO_DATA",List.of("SOURCE_MISSING_OR_STALE"),missing,List.of(),List.of());
+    }
+    private static Outcome outcome(String rule,String status,String verdict,List<String> reason,List<String> missing,List<EvidenceRef> refs,List<EvidenceRef> witness){
+        var all=new TreeSet<>(ORDER);all.addAll(refs);var retained=new LinkedHashSet<EvidenceRef>();
+        for(var w:witness){if(!all.contains(w))throw invalid();retained.add(w);}
+        for(var e:all){if(retained.size()==100)break;retained.add(e);}
+        var sorted=retained.stream().sorted(ORDER).toList();
+        return new Outcome(rule,status,verdict,false,List.copyOf(reason),List.copyOf(missing),sorted,all.size(),all.size()-sorted.size());
+    }
+    private static List<Source> of(List<Source> source,String... names){Set<String> n=Set.of(names);return source.stream().filter(s->n.contains(s.name())).toList();}
+    private static List<EvidenceRef> pages(List<Source> source,Predicate<Page> test){return source.stream().flatMap(s->s.pages().stream()).filter(Page::sameDomain).filter(test).map(Page::ref).toList();}
+    private static List<EvidenceRef> issues(List<Source> source,Predicate<Issue> test){return source.stream().flatMap(s->s.issues().stream()).filter(Issue::sameDomain).filter(test).map(Issue::ref).toList();}
+    private static List<EvidenceRef> join(List<EvidenceRef> a,List<EvidenceRef> b){var result=new ArrayList<>(a);result.addAll(b);return result;}
+    private static EvidenceRef ref(SourceSnapshot s,String kind,int n){return new EvidenceRef(s.source(),s.importId(),kind,n);}
+    private static IllegalArgumentException invalid(){return new IllegalArgumentException("Invalid stored normalized source snapshot");}
+    private static JsonNode field(JsonNode r,String k){if(r==null||!r.isObject()||!r.has(k))throw invalid();return r.get(k);}
+    private static JsonNode obj(JsonNode r,String k){var n=field(r,k);if(!n.isObject())throw invalid();return n;}
+    private static JsonNode arr(JsonNode r,String k){var n=field(r,k);if(!n.isArray()||n.size()>10000)throw invalid();return n;}
+    private static String str(JsonNode r,String k){var n=field(r,k);if(!n.isTextual()||n.textValue().isBlank())throw invalid();return n.textValue();}
+    private static String sha(JsonNode r,String k){String s=str(r,k);if(!s.matches("[a-f0-9]{64}"))throw invalid();return s;}
+    private static Boolean boolOrNull(JsonNode r,String k){var n=field(r,k);if(n.isNull())return null;if(!n.isBoolean())throw invalid();return n.booleanValue();}
+    private static boolean bool(JsonNode r,String k){Boolean n=boolOrNull(r,k);if(n==null)throw invalid();return n;}
+    private static Integer intOrNull(JsonNode r,String k){var n=field(r,k);if(n.isNull())return null;if(!n.isIntegralNumber()||!n.canConvertToInt())throw invalid();return n.intValue();}
+    private static long count(JsonNode r,String k){var n=field(r,k);if(!n.isIntegralNumber()||!n.canConvertToLong()||n.longValue()<0)throw invalid();return n.longValue();}
+}

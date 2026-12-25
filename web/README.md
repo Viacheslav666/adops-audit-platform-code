@@ -1,0 +1,3 @@
+# S0: AdOps Web
+
+Node 22.12+; npm install; npm run typecheck; npm test; npm run build. Run `npm run dev` with backend listening on localhost:8080. Vite dev proxies `/api`, `/login` and `/logout`; production must serve static assets and backend on the same origin. Authentication is server-side; this UI never reads or stores session credentials. The app renders only actual catalog data returned by API, validates version 2026-12-23-v1 and 184 entries, no synthetic audit results, and no mutations. All fixture data are confined to tests. Production server auth should return 401/403 JSON for API endpoints, not an HTML login redirect.

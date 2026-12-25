@@ -1,0 +1,38 @@
+package ru.adops.app;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import java.nio.file.Path;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+class CatalogEvaluationPathsV2Test {
+    private static Set<String> fields(com.fasterxml.jackson.databind.JsonNode n){var result=new HashSet<String>();n.fieldNames().forEachRemaining(result::add);return result;}
+    @Test void exactHistoricV1AndSeparateV2UnionOnCurrent184Rules()throws Exception{
+        var json=new ObjectMapper();
+        var catalog=CatalogBootstrap.baseline(json,Path.of("..","catalog","rules.json").toAbsolutePath().normalize().toString()).snapshot();
+        var v1=CatalogController.evaluationPaths(catalog,LiveV5Policy.SUPPORTED,StoredImportRepository.SUPPORTED_V5.stream().sorted().toList());
+        var v2=CatalogController.evaluationPathsV2(catalog,LiveV6Policy.SUPPORTED,StoredImportRepository.SUPPORTED_V7.stream().sorted().toList());
+        assertEquals(184,v1.totalRules());assertEquals(62,v1.supportedEvaluationPathCount());assertFalse(v1.supportedEvaluationPaths().contains("M-V1"));
+        assertEquals(LiveV5Policy.REVISION,v1.liveHttp().revision());assertEquals(LiveV6Policy.REVISION,v2.liveHttp().revision());
+        var liveUnion=new TreeSet<>(v1.liveHttp().ruleIds());liveUnion.addAll(LiveV6Policy.NEW);assertEquals(List.copyOf(liveUnion),v2.liveHttp().ruleIds());assertEquals(StoredImportEvaluator.REVISION_V5,v1.storedImport().revision());assertEquals(StoredImportEvaluator.REVISION_V7,v2.storedImport().revision());var storedUnion=new TreeSet<>(v1.storedImport().ruleIds());storedUnion.addAll(CanonryWitnessEvaluator.SUPPORTED);storedUnion.addAll(GscJointStoredEvaluator.SUPPORTED);assertEquals(List.copyOf(storedUnion),v2.storedImport().ruleIds());assertFalse(v2.storedImport().ruleIds().contains("M-V1"));
+        assertFalse(v2.liveHttp().ruleIds().contains("M-V1"));assertEquals(v1.catalogVersionId(),v2.catalogVersionId());assertEquals(184,v2.totalRules());
+        var union=new TreeSet<>(v1.supportedEvaluationPaths());union.addAll(LiveV6Policy.NEW);union.addAll(CanonryWitnessEvaluator.SUPPORTED);union.addAll(GscJointStoredEvaluator.SUPPORTED);union.add("M-V1");assertEquals(List.copyOf(union),v2.supportedEvaluationPaths());assertEquals(70,v2.supportedEvaluationPathCount());
+        assertEquals("evaluation-paths-v2",v2.contractRevision());assertEquals("elmo-local-observed-sample-v1",v2.storedGeoSample().revision());
+        assertEquals(List.of("M-V1"),v2.storedGeoSample().ruleIds());assertTrue(v2.storedGeoSample().requiresStoredEvidence());assertFalse(v2.storedGeoSample().authorizesMetricPass());
+        assertFalse(v1.fullRuleCompletionAssumed());assertFalse(v2.fullRuleCompletionAssumed());
+        var legacy=json.valueToTree(v1);var newShape=json.valueToTree(v2);
+        var oldFields=Set.of("catalogVersionId","totalRules","supportedEvaluationPaths","supportedEvaluationPathCount","liveHttp","storedImport","fullRuleCompletionAssumed");
+        assertEquals(oldFields,fields(legacy));var newFields=new HashSet<>(oldFields);newFields.add("contractRevision");newFields.add("storedGeoSample");
+        assertEquals(newFields,fields(newShape));assertEquals(Set.of("revision","ruleIds","requiresStoredEvidence","authorizesMetricPass"),fields(newShape.path("storedGeoSample")));
+        assertThrows(IllegalStateException.class,()->CatalogController.evaluationPathsV2(catalog,List.of("not-a-catalog-rule"),List.of()));
+        var store=mock(CatalogStore.class);when(store.readCurrent()).thenReturn(catalog);
+        var mvc=MockMvcBuilders.standaloneSetup(new CatalogController(store,null,null)).build();
+        mvc.perform(get("/api/v1/catalog/versions/current/evaluation-paths")).andExpect(status().isOk()).andExpect(content().json(legacy.toString(),true));
+        mvc.perform(get("/api/v1/catalog/versions/current/evaluation-paths/v2")).andExpect(status().isOk()).andExpect(content().json(newShape.toString(),true));
+    }
+}

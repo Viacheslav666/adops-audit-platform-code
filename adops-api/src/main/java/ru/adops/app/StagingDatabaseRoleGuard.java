@@ -1,0 +1,158 @@
+package ru.adops.app;
+
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/** Mandatory runtime role assertion before startup runners authorize polling or catalog reads. */
+@Component
+@Profile("staging")
+final class StagingDatabaseRoleGuard {
+    private final JdbcTemplate db;private final boolean readFixture;
+    StagingDatabaseRoleGuard(JdbcTemplate db){this.db=db;this.readFixture=false;}
+    @org.springframework.beans.factory.annotation.Autowired StagingDatabaseRoleGuard(JdbcTemplate db,AdopsRuntimeMode mode){this.db=db;this.readFixture=mode.gscReadFixture();}
+    void verify(){
+        require("""
+            SELECT session_user='adops_runtime' AND current_user='adops_runtime' AND current_database()='adops_staging'
+               AND r.rolcanlogin AND NOT r.rolinherit AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication
+               AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid)
+            FROM pg_roles r WHERE r.rolname=current_user
+            """);
+        require("""
+            SELECT NOT has_database_privilege(current_user,current_database(),'CREATE,TEMP')
+              AND NOT has_schema_privilege(current_user,'public','CREATE')
+              AND (SELECT pg_get_userbyid(datdba)='adops_owner' FROM pg_database WHERE datname=current_database())
+              AND (SELECT pg_get_userbyid(nspowner)='adops_owner' FROM pg_namespace WHERE nspname='public')
+            """);
+        require("""
+            SELECT count(*)>0 AND bool_and(pg_get_userbyid(c.relowner)='adops_owner' AND c.relrowsecurity AND c.relforcerowsecurity)
+              FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname='public' AND c.relkind IN ('r','p') AND EXISTS(
+                 SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attname='workspace_id' AND a.attnum>0 AND NOT a.attisdropped)
+            """);
+        require("""
+            SELECT NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+               WHERE n.nspname='public' AND c.relkind IN ('r','p','S','v','m','f') AND pg_get_userbyid(c.relowner)<>'adops_owner')
+               AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                WHERE n.nspname='public' AND (pg_get_userbyid(p.proowner)<>'adops_owner' OR p.prosecdef AND has_function_privilege(current_user,p.oid,'EXECUTE')))
+            """);
+        require("""
+            SELECT has_table_privilege(current_user,'catalog_version','SELECT') AND has_table_privilege(current_user,'catalog_rule','SELECT')
+               AND has_table_privilege(current_user,'s1_member','SELECT') AND has_table_privilege(current_user,'flyway_schema_history','SELECT')
+               AND NOT has_table_privilege(current_user,'catalog_version','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+               AND NOT has_table_privilege(current_user,'catalog_rule','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+               AND NOT has_table_privilege(current_user,'s1_member','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+               AND NOT has_table_privilege(current_user,'s1_workspace','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+               AND NOT has_table_privilege(current_user,'flyway_schema_history','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            """);
+        require("""
+            SELECT NOT EXISTS(SELECT 1 FROM information_schema.column_privileges
+              WHERE grantee=current_user AND table_schema='public' AND table_name IN ('catalog_version','catalog_rule','s1_member','flyway_schema_history')
+                AND privilege_type IN ('INSERT','UPDATE','REFERENCES'))
+             AND NOT EXISTS(SELECT 1 FROM information_schema.column_privileges
+              WHERE grantee=current_user AND table_schema='public' AND table_name='s1_workspace'
+                AND privilege_type IN ('INSERT','UPDATE','REFERENCES') AND NOT(column_name='workspace_id' AND privilege_type='UPDATE'))
+             AND NOT EXISTS(SELECT 1 FROM information_schema.role_table_grants WHERE grantee=current_user AND is_grantable='YES')
+             AND EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+               JOIN pg_proc p ON p.oid=t.tgfoid WHERE n.nspname='public' AND c.relname='s1_workspace' AND t.tgname='s5_staging_workspace_lock_only'
+               AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal AND p.proname='s5_staging_workspace_lock_only' AND NOT p.prosecdef)
+            """);
+        require("""
+            SELECT bool_and(has_table_privilege(current_user,t,'SELECT') AND has_table_privilege(current_user,t,'INSERT')
+                  AND NOT has_table_privilege(current_user,t,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+              FROM unnest(ARRAY['s3_openseo_import','s3_openseo_event','s3_openseo_intent','s3_openseo_response','s3_openseo_result','s3_elmo_import','s3_elmo_event','s3_elmo_intent','s3_elmo_response','s3_elmo_result','s6_stored_plan','s6_stored_run','s6_stored_rule_result','s6_stored_evidence','s3_gsc_page_preview','s3_gsc_page_import','s3_gsc_query_preview','s3_gsc_query_import','s3_ga4_landing_preview','s3_ga4_landing_import','s2_live_v3_static_evidence','s2_live_v3_rule_evidence','s2_live_v4_content_evidence','s2_live_v4_rule_evidence','s2_live_v5_structure_evidence','s2_live_v5_rule_evidence','s3_canonry_graph_import','s3_canonry_graph_event','s3_canonry_graph_intent','s3_canonry_graph_response','s3_canonry_graph_result']) t
+            """);
+        require("""
+            SELECT has_column_privilege(current_user,'s3_openseo_import','status','UPDATE')
+              AND has_column_privilege(current_user,'s3_openseo_import','reason','UPDATE')
+              AND has_column_privilege(current_user,'s3_elmo_import','status','UPDATE')
+              AND has_column_privilege(current_user,'s3_elmo_import','reason','UPDATE')
+              AND has_column_privilege(current_user,'s3_canonry_graph_import','status','UPDATE')
+              AND has_column_privilege(current_user,'s3_canonry_graph_import','reason','UPDATE')
+              AND NOT EXISTS(SELECT 1 FROM information_schema.column_privileges WHERE grantee=current_user AND table_schema='public'
+                AND table_name IN ('s3_openseo_import','s3_openseo_event','s3_openseo_intent','s3_openseo_response','s3_openseo_result','s3_elmo_import','s3_elmo_event','s3_elmo_intent','s3_elmo_response','s3_elmo_result','s6_stored_plan','s6_stored_run','s6_stored_rule_result','s6_stored_evidence','s3_gsc_page_preview','s3_gsc_page_import','s3_gsc_query_preview','s3_gsc_query_import','s3_ga4_landing_preview','s3_ga4_landing_import','s2_live_v3_static_evidence','s2_live_v3_rule_evidence','s2_live_v4_content_evidence','s2_live_v4_rule_evidence','s2_live_v5_structure_evidence','s2_live_v5_rule_evidence','s3_canonry_graph_import','s3_canonry_graph_event','s3_canonry_graph_intent','s3_canonry_graph_response','s3_canonry_graph_result')
+                AND privilege_type IN ('UPDATE','REFERENCES') AND NOT(table_name IN ('s3_openseo_import','s3_elmo_import','s3_canonry_graph_import') AND privilege_type='UPDATE' AND column_name IN ('status','reason')))
+            """);
+        require("""
+            SELECT bool_and(has_table_privilege(current_user,t,'SELECT') AND has_table_privilege(current_user,t,'INSERT')
+                  AND NOT has_table_privilege(current_user,t,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+              FROM unnest(ARRAY['s3_gsc_grant_attempt','s3_gsc_grant','s3_gsc_grant_event']) t
+            """);
+        require("""
+            SELECT has_table_privilege(current_user,'s3_gsc_grant_nonce','INSERT')
+              AND NOT has_table_privilege(current_user,'s3_gsc_grant_nonce','SELECT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+              AND has_table_privilege(current_user,'s3_gsc_grant_secret','INSERT') AND has_table_privilege(current_user,'s3_gsc_grant_secret','DELETE')
+              AND NOT has_table_privilege(current_user,'s3_gsc_grant_secret','SELECT,UPDATE,TRUNCATE,REFERENCES,TRIGGER')
+              AND NOT has_column_privilege(current_user,'s3_gsc_grant_secret','ciphertext','SELECT')
+              AND has_column_privilege(current_user,'s3_gsc_grant_secret','workspace_id','SELECT') AND has_column_privilege(current_user,'s3_gsc_grant_secret','project_id','SELECT') AND has_column_privilege(current_user,'s3_gsc_grant_secret','key_id','SELECT')
+              AND has_column_privilege(current_user,'s3_gsc_grant_secret','nonce','SELECT')
+              AND has_column_privilege(current_user,'s3_gsc_grant_secret','grant_id','SELECT')
+              AND has_column_privilege(current_user,'s3_gsc_grant_attempt','status','UPDATE')
+              AND has_column_privilege(current_user,'s3_gsc_grant_attempt','reason','UPDATE')
+              AND has_column_privilege(current_user,'s3_gsc_grant','status','UPDATE')
+              AND NOT EXISTS(SELECT 1 FROM information_schema.column_privileges WHERE grantee=current_user AND table_schema='public'
+                 AND table_name IN ('s3_gsc_grant_attempt','s3_gsc_grant','s3_gsc_grant_event','s3_gsc_grant_secret','s3_gsc_grant_nonce')
+                 AND (privilege_type IN ('UPDATE','REFERENCES') AND NOT(privilege_type='UPDATE' AND (table_name='s3_gsc_grant_attempt' AND column_name IN ('status','reason') OR table_name='s3_gsc_grant' AND column_name='status'))
+                 OR privilege_type='SELECT' AND (table_name='s3_gsc_grant_nonce' OR table_name='s3_gsc_grant_secret' AND column_name NOT IN ('workspace_id','project_id','grant_id','key_id','nonce','secret_version','refresh_valid_until'))))
+            """);
+        require("""
+            SELECT EXISTS(SELECT 1 FROM pg_roles r WHERE rolname='adops_gsc_fixture_worker' AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolinherit AND NOT rolreplication
+                  AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid))
+             AND NOT pg_has_role(current_user,'adops_gsc_fixture_worker','MEMBER')
+             AND NOT has_table_privilege(current_user,'s3_gsc_fixture_worker_binding','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+             AND NOT has_any_column_privilege(current_user,'s3_gsc_fixture_worker_binding','SELECT,INSERT,UPDATE,REFERENCES')
+             AND NOT has_table_privilege(current_user,'s3_gsc_fixture_inspection_quota_slot','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+             AND NOT has_any_column_privilege(current_user,'s3_gsc_fixture_inspection_quota_slot','SELECT,INSERT,UPDATE,REFERENCES')
+             AND has_column_privilege(current_user,'s3_gsc_grant_secret','refresh_valid_until','SELECT')
+             AND has_column_privilege(current_user,'s3_gsc_grant_secret','secret_version','SELECT')
+             AND NOT has_any_column_privilege(current_user,'s3_gsc_grant_secret','UPDATE')
+            """);
+        if(!readFixture)require("SELECT NOT rolcanlogin FROM pg_roles WHERE rolname='adops_gsc_fixture_worker'");
+        require("""
+            SELECT bool_and(has_table_privilege(current_user,t,'SELECT') AND NOT has_table_privilege(current_user,t,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+             FROM unnest(ARRAY['s3_gsc_read_plan','s3_gsc_read_job','s3_gsc_read_event','s3_gsc_read_intent','s3_gsc_read_dispatch','s3_gsc_read_completion','s3_gsc_read_result']) t
+            """);
+        require("""
+            SELECT bool_and(NOT has_table_privilege(current_user,t,'INSERT') AND NOT has_any_column_privilege(current_user,t,'INSERT,UPDATE,REFERENCES'))
+             FROM unnest(ARRAY['s3_gsc_read_intent','s3_gsc_read_dispatch','s3_gsc_read_completion','s3_gsc_read_result']) t
+            """);
+        require("""
+            SELECT has_table_privilege(current_user,'s3_gsc_read_plan','INSERT') AND has_table_privilege(current_user,'s3_gsc_read_job','INSERT')
+            AND has_table_privilege(current_user,'s3_gsc_read_event','INSERT')
+            AND has_column_privilege(current_user,'s3_gsc_read_job','status','UPDATE') AND has_column_privilege(current_user,'s3_gsc_read_job','reason','UPDATE')
+            AND NOT EXISTS(SELECT 1 FROM information_schema.column_privileges WHERE grantee=current_user AND table_schema='public'
+              AND table_name IN ('s3_gsc_read_plan','s3_gsc_read_job','s3_gsc_read_event')
+              AND privilege_type IN ('UPDATE','REFERENCES') AND NOT(table_name='s3_gsc_read_job' AND privilege_type='UPDATE' AND column_name IN ('status','reason')))
+            """);
+        require("""
+            SELECT bool_and(has_table_privilege(current_user,t,'SELECT') AND has_table_privilege(current_user,t,'INSERT')
+              AND NOT has_table_privilege(current_user,t,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+              AND NOT has_any_column_privilege(current_user,t,'UPDATE,REFERENCES')
+              AND NOT has_table_privilege('adops_gsc_fixture_worker',t,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+              AND NOT has_any_column_privilege('adops_gsc_fixture_worker',t,'SELECT,INSERT,UPDATE,REFERENCES'))
+            FROM unnest(ARRAY['s6_geo_sample_plan','s6_geo_sample_selection','s6_geo_sample','s6_geo_sample_cell','s6_geo_sample_ref','s2_live_v6_ai_robots_evidence','s2_live_v6_rule_evidence','s6_stored_rule_result','s3_gsc_joint_preview','s3_gsc_joint_import','s6_stored_plan']) t
+            """);
+        require("""
+            SELECT NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+              WHERE n.nspname='public' AND (p.proname LIKE 's6_geo_%' OR p.proname LIKE 's2i_%' OR p.proname LIKE 's6h_%' OR p.proname LIKE 's3k_joint_%' OR p.proname LIKE 's6i_%')
+              AND has_function_privilege('adops_gsc_fixture_worker',p.oid,'EXECUTE'))
+            """);
+        require("""
+            SELECT (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                WHERE n.nspname='public' AND p.proname IN ('s3k_joint_country','s3k_joint_normalized_digest','s3k_joint_validate','s3k_joint_preview_guard','s3k_joint_import_guard')
+                  AND has_function_privilege(current_user,p.oid,'EXECUTE')
+                  AND NOT has_function_privilege(current_user,p.oid,'EXECUTE WITH GRANT OPTION'))=5
+              AND (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                WHERE n.nspname='public' AND p.proname IN ('s6i_new_rule','s6i_legacy_revision','s6i_declaration_digest','s6i_joint_source_data','s6i_policies','s6i_expected')
+                  AND has_function_privilege(current_user,p.oid,'EXECUTE')
+                  AND NOT has_function_privilege(current_user,p.oid,'EXECUTE WITH GRANT OPTION'))=6
+              AND NOT EXISTS(SELECT 1 FROM information_schema.column_privileges
+                WHERE grantee=current_user AND table_schema='public' AND table_name IN ('s3_gsc_joint_preview','s3_gsc_joint_import') AND is_grantable='YES')
+            """);
+        require("""
+            SELECT (SELECT array_agg(CAST(version AS int) ORDER BY CAST(version AS int)) FROM flyway_schema_history WHERE success AND version IS NOT NULL) = ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35]
+               AND NOT EXISTS(SELECT 1 FROM flyway_schema_history WHERE NOT success)
+            """);
+    }
+    private void require(String query){if(!Boolean.TRUE.equals(db.queryForObject(query,Boolean.class)))throw new IllegalStateException("Unsafe staging database role/schema");}
+}

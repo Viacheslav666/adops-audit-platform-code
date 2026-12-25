@@ -1,0 +1,12 @@
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /src
+COPY . .
+RUN mvn -B -ntp -pl adops-api -am package -DskipTests
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+COPY --from=build /src/adops-api/target/adops-api-0.1.0-SNAPSHOT.jar /app/app.jar
+COPY catalog/rules.json /app/catalog/rules.json
+RUN groupadd -r adops && useradd -r -g adops -d /app adops && chown -R adops:adops /app
+USER adops
+EXPOSE 8080
+ENTRYPOINT ["java","-jar","/app/app.jar"]

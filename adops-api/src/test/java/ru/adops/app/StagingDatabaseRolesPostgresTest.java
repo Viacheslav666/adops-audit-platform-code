@@ -1,0 +1,889 @@
+package ru.adops.app;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.*;
+import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.AbstractDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.PostgreSQLContainer;
+import ru.adops.app.connector.crawlseo.CrawlSeoConnector;
+import ru.adops.domain.scope.OwnershipVerificationPolicy.*;
+import javax.sql.DataSource;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.sql.*;
+import java.util.*;
+import java.util.function.Supplier;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/** Actual dedicated local PG roles, exact staging infra scripts, no external OIDC. */
+class StagingDatabaseRolesPostgresTest {
+    private static PostgreSQLContainer<?> pg;
+    private static JdbcTemplate admin,runtime,owner;private static PGSimpleDataSource migratorSource,runtimeSource;
+    private static TransactionTemplate tx;private static String stageUrl;private static Path scripts;
+    private static final String PASSWORD="fixture-only-test-password",HASH="a".repeat(64),ISSUER="https://issuer.example.com/",SUB="Case-Sensitive-Ё-user";
+    private static UUID ws1=UUID.randomUUID(),ws2=UUID.randomUUID(),oldWs=UUID.randomUUID(),oldProject=UUID.randomUUID();private static String principal,oldActor,oldKey;private static StoredImportRepository.Plan oldPlan;private static StoredImportRepository.Run oldRun;private static GscPageImportRepository.Preview oldPagePreview;private static GscPageImportRepository.Import oldPageImport;private static String oldPageKey;private static GscQueryImportRepository.Preview oldQueryPreview;private static GscQueryImportRepository.Import oldQueryImport;private static String oldQueryKey;private static StoredImportRepository.Plan oldV2Plan;private static StoredImportRepository.Run oldV2Run;private static String oldV2Key;private static StoredImportRepository.Plan oldV3Plan;private static StoredImportRepository.Run oldV3Run;private static String oldV3Key;
+    @BeforeAll static void start()throws Exception{
+        scripts=Path.of("..","infra","staging");if(!Files.isDirectory(scripts))scripts=Path.of("infra","staging");assertTrue(Files.isRegularFile(scripts.resolve("bootstrap-roles.sql")));
+        String url=System.getProperty("adops.s5a.fixture.pg.url"),user,password;
+        if(url==null){assumeTrue(DockerClientFactory.instance().isDockerAvailable(),"Docker unavailable");pg=new PostgreSQLContainer<>("postgres:17.7-alpine").withDatabaseName("postgres");pg.start();url=pg.getJdbcUrl();user=pg.getUsername();password=pg.getPassword();}
+        else{if(!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]{1,5}/postgres"))throw new IllegalArgumentException("Dedicated loopback fixture cluster required");user=System.getProperty("adops.s5a.fixture.pg.user","postgres");password=System.getProperty("adops.s5a.fixture.pg.password","");}
+        var cluster=source(url,user,password);admin=new JdbcTemplate(cluster);
+        assertEquals(0,admin.queryForObject("SELECT count(*)::int FROM pg_database WHERE datname NOT IN ('postgres','template0','template1')",Integer.class),"Only fresh disposable cluster permitted");
+        assertEquals(0,admin.queryForObject("SELECT count(*)::int FROM pg_roles WHERE rolname IN ('adops_owner','adops_migrator','adops_runtime','adops_gsc_fixture_worker')",Integer.class));
+        execute(cluster,read("bootstrap-roles.sql"));admin.execute("CREATE DATABASE adops_staging OWNER adops_owner");stageUrl=url.replaceFirst("/postgres(?=\\?|$)","/adops_staging");var stageAdmin=source(stageUrl,user,password);execute(stageAdmin,read("bootstrap-schema.sql"));
+        // Test-only SCRAM credentials for Testcontainers. Production bootstrap takes secret files.
+        admin.execute("ALTER ROLE adops_migrator PASSWORD 'fixture-only-test-password'");admin.execute("ALTER ROLE adops_runtime PASSWORD 'fixture-only-test-password'");
+        migratorSource=source(stageUrl,"adops_migrator",PASSWORD);runtimeSource=source(stageUrl,"adops_runtime",PASSWORD);
+        DataSource ownerSource=new AbstractDataSource(){public Connection getConnection()throws SQLException{return setOwner(migratorSource.getConnection());}public Connection getConnection(String u,String p)throws SQLException{return setOwner(migratorSource.getConnection(u,p));}};
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("15").load().migrate();owner=new JdbcTemplate(ownerSource);
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("16").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("17").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("18").load().migrate();
+        owner.update("INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('2026-12-23-v1',?,184)",HASH);
+        owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1','M-08',8,'AUTO','UNIMPLEMENTED','{\"id\":\"M-08\",\"mode\":\"AUTO\",\"readiness\":\"UNIMPLEMENTED\"}')");
+        for(String rule:List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46"))owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1',?,?,'AUTO','UNIMPLEMENTED',jsonb_build_object('id',?,'mode','AUTO','readiness','UNIMPLEMENTED'))",rule,100+List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46").indexOf(rule),rule);
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        seedV1BeforeV019(ownerSource);
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("19").load().migrate();
+        seedPageBeforeV020(ownerSource);
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("20").load().migrate();
+        seedQueryBeforeV021(ownerSource);
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("21").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("22").load().migrate();
+        var storedBeforeV023=new StoredImportRepository(owner,new ObjectMapper().findAndRegisterModules(),new DataSourceTransactionManager(ownerSource));
+        oldV2Plan=storedBeforeV023.createPlan(oldWs,oldProject,oldActor,oldPageImport.configVersionId(),"2026-12-23-v1",List.of("A-16"),List.of(new StoredImportRepository.SourceSelection("GSC_PAGE_CSV",oldPageImport.importId())),90,List.of());
+        oldV2Key=UUID.randomUUID().toString();
+        oldV2Run=storedBeforeV023.launch(oldWs,oldProject,oldActor,oldV2Plan.planId(),oldV2Plan.planHash(),oldV2Key,(p,d)->List.of(new StoredImportRepository.Outcome("A-16","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_REPORT_FRESH"),List.of(),List.of(new StoredImportRepository.EvidenceRef("GSC_PAGE_CSV",oldPageImport.importId(),"SUMMARY",null)),1,0)));
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("23").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("24").load().migrate();
+        var storedBeforeV025=new StoredImportRepository(owner,new ObjectMapper().findAndRegisterModules(),new DataSourceTransactionManager(ownerSource));
+        oldV3Plan=storedBeforeV025.createPlan(oldWs,oldProject,oldActor,oldQueryImport.configVersionId(),"2026-12-23-v1",List.of("A-16"),List.of(new StoredImportRepository.SourceSelection("GSC_QUERY_CSV",oldQueryImport.importId())),90,List.of());
+        oldV3Key=UUID.randomUUID().toString();
+        oldV3Run=storedBeforeV025.launch(oldWs,oldProject,oldActor,oldV3Plan.planId(),oldV3Plan.planHash(),oldV3Key,(p,d)->List.of(new StoredImportRepository.Outcome("A-16","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_REPORT_FRESH"),List.of(),List.of(new StoredImportRepository.EvidenceRef("GSC_QUERY_CSV",oldQueryImport.importId(),"SUMMARY",null)),1,0)));
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("25").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("26").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("27").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("28").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("29").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("30").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("31").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("32").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("33").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("34").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("35").load().migrate();
+        // Run exact grant script twice to confirm repeatable privilege reconciliation.
+        execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
+        principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
+    }
+    private static void seedV1BeforeV019(DataSource ownerSource)throws Exception{
+        oldActor=principal(ISSUER,"old-v1-owner");provision(oldWs,oldActor,"OWNER","Before V019");
+        UUID cfg=UUID.randomUUID();var manager=new DataSourceTransactionManager(ownerSource);var t=new TransactionTemplate(manager);t.executeWithoutResult(x->{owner.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,oldWs.toString());owner.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V018 existing project')",oldWs,oldProject);owner.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",oldWs,oldProject,cfg);owner.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",cfg,oldWs,oldProject);});
+        var mapper=new ObjectMapper().findAndRegisterModules();var imports=new CrawlSeoImportRepository(owner,mapper,manager);
+        var b=new CrawlSeoConnector.Binding(oldWs,oldProject,UUID.randomUUID(),URI.create("https://provider.example.com"),"lab-ref",CrawlSeoConnector.VERSION,"site1","example.com");
+        var queued=imports.create(b,HASH,oldActor,"crawl1",UUID.randomUUID().toString(),cfg,b.siteId(),b.expectedDomain(),HASH);var claim=imports.claim(b,HASH).orElseThrow();var intent=imports.reserveRead(claim,b,HASH);
+        var at=java.time.Instant.now().minusSeconds(1);var receipt=new CrawlSeoConnector.Receipt(oldWs,oldProject,b.connectorId(),queued.id(),CrawlSeoConnector.VERSION,CrawlSeoConnector.REVISION,b.siteId(),"crawl1",b.origin().resolve("/api/v1/sites/site1/crawls/crawl1/issues?limit=500"),java.time.Instant.now(),at.minusSeconds(10),at,1,1,80,1,Map.of(CrawlSeoConnector.Severity.CRITICAL,0L,CrawlSeoConnector.Severity.WARNING,1L,CrawlSeoConnector.Severity.INFO,0L),0,null,500,CrawlSeoConnector.Coverage.COMPLETE_VISIBLE_ISSUE_LIST,List.of(new CrawlSeoConnector.Issue(CrawlSeoConnector.Severity.WARNING,CrawlSeoConnector.IssueType.REDIRECT,HASH,true)),HASH,123);assertTrue(imports.complete(claim,intent.intentId(),b,HASH,receipt));
+        var stored=new StoredImportRepository(owner,mapper,manager);oldPlan=stored.createPlan(oldWs,oldProject,oldActor,cfg,"2026-12-23-v1",List.of("M-05","M-X7"),List.of(new StoredImportRepository.SourceSelection("CRAWLSEO",queued.id())),90,List.of());assertEquals("stored-import-evaluator-v1",oldPlan.evaluatorRevision());assertEquals(List.of("M-X7"),oldPlan.unsupportedRuleIds());
+        oldKey=UUID.randomUUID().toString();oldRun=stored.launch(oldWs,oldProject,oldActor,oldPlan.planId(),oldPlan.planHash(),oldKey,(a,d)->List.of(new StoredImportRepository.Outcome("M-05","COMPLETED","PARTIAL",false,List.of("REDIRECT_HINT"),List.of(),List.of(new StoredImportRepository.EvidenceRef("CRAWLSEO",queued.id(),"ISSUE",1)),1,0),new StoredImportRepository.Outcome("M-X7","SKIPPED","NO_DATA",false,List.of("RULE_UNSUPPORTED"),List.of(),List.of(),0,0)));
+    }
+    @Test void preV019V1HistoryHashAndReplayUnchanged(){
+        var stored=new StoredImportRepository(runtime,new ObjectMapper().findAndRegisterModules(),new DataSourceTransactionManager(runtimeSource));
+        assertEquals(oldPlan,stored.getPlan(oldWs,oldProject,oldActor,oldPlan.planId()));assertEquals(oldRun,stored.getRun(oldWs,oldProject,oldActor,oldRun.runId()));
+        assertEquals(oldRun,stored.launch(oldWs,oldProject,oldActor,oldPlan.planId(),oldPlan.planHash(),oldKey,(a,d)->{throw new AssertionError("V018 historical replay cannot reevaluate");}));assertEquals("SKIPPED",stored.rules(oldWs,oldProject,oldActor,oldRun.runId()).stream().filter(r->r.ruleId().equals("M-X7")).findFirst().orElseThrow().status());
+    }
+    private static void seedPageBeforeV020(DataSource ownerSource){
+        var manager=new DataSourceTransactionManager(ownerSource);var t=new TransactionTemplate(manager);UUID cfg=t.execute(x->{owner.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,oldWs.toString());return owner.queryForObject("SELECT current_config_id FROM s1_project WHERE workspace_id=? AND id=?",UUID.class,oldWs,oldProject);});
+        var repo=new GscPageImportRepository(owner,new ObjectMapper(),manager);var parser=new ru.adops.app.connector.gsc.GscPageCsvParser(new ru.adops.app.connector.gsc.GscPageCsvParser.Binding(oldWs,oldProject,cfg,"example.com"),java.time.Clock.systemUTC());
+        var date=java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).minusDays(7);var meta=new ru.adops.app.connector.gsc.GscPageCsvParser.Metadata("sc-domain:example.com",date,date,ru.adops.app.connector.gsc.SearchConsoleConnector.SearchType.WEB,ru.adops.app.connector.gsc.SearchConsoleConnector.Scope.OVERALL,true,null,null,null,true,ru.adops.app.connector.gsc.GscPageCsvParser.CsvLocale.EN,ru.adops.app.connector.gsc.GscPageCsvParser.Delimiter.COMMA,ru.adops.app.connector.gsc.GscPageCsvParser.Decimal.DOT,ru.adops.app.connector.gsc.GscPageCsvParser.CtrFormat.PERCENT_SUFFIX,new ru.adops.app.connector.gsc.GscPageCsvParser.Mapping(0,1,2,3,4));
+        oldPagePreview=repo.preview(oldWs,oldProject,oldActor,cfg,"example.com",parser.parse(UUID.randomUUID(),meta,"URL,Clicks,Impressions,CTR,Position\nhttps://example.com/old,1,10,10%,4\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));oldPageKey=UUID.randomUUID().toString();oldPageImport=repo.confirm(oldWs,oldProject,oldActor,oldPagePreview.previewId(),oldPagePreview.previewHash(),oldPageKey);
+    }
+    @Test void preV020PageHistoryUnchangedAndCannotBeReadAsQuery(){
+        var manager=new DataSourceTransactionManager(runtimeSource);var page=new GscPageImportRepository(runtime,new ObjectMapper(),manager);var query=new GscQueryImportRepository(runtime,new ObjectMapper(),manager);
+        assertEquals(oldPagePreview,page.getPreview(oldWs,oldProject,oldActor,oldPagePreview.previewId()));assertEquals(oldPageImport,page.getImport(oldWs,oldProject,oldActor,oldPageImport.importId()));assertEquals(oldPageImport,page.confirm(oldWs,oldProject,oldActor,oldPagePreview.previewId(),oldPagePreview.previewHash(),oldPageKey));
+        assertEquals(404,assertThrows(GscQueryImportRepository.Problem.class,()->query.getImport(oldWs,oldProject,oldActor,oldPageImport.importId())).status());var history=query.listImports(oldWs,oldProject,oldActor);assertEquals(1,history.total());assertEquals(List.of(oldQueryImport.importId()),history.items().stream().map(GscQueryImportRepository.Import::importId).toList());
+    }
+    private static void seedQueryBeforeV021(DataSource ownerSource){
+        var manager=new DataSourceTransactionManager(ownerSource);var t=new TransactionTemplate(manager);UUID cfg=t.execute(x->{owner.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,oldWs.toString());return owner.queryForObject("SELECT current_config_id FROM s1_project WHERE workspace_id=? AND id=?",UUID.class,oldWs,oldProject);});
+        var repo=new GscQueryImportRepository(owner,new ObjectMapper(),manager);var parser=new ru.adops.app.connector.gsc.GscQueryCsvParser(new ru.adops.app.connector.gsc.GscQueryCsvParser.Binding(oldWs,oldProject,cfg,"example.com"),java.time.Clock.systemUTC());
+        var date=java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).minusDays(7);var meta=new ru.adops.app.connector.gsc.GscQueryCsvParser.Metadata("sc-domain:example.com",date,date,ru.adops.app.connector.gsc.SearchConsoleConnector.SearchType.WEB,ru.adops.app.connector.gsc.SearchConsoleConnector.Scope.OVERALL,true,null,null,true,ru.adops.app.connector.gsc.GscQueryCsvParser.CsvLocale.EN,ru.adops.app.connector.gsc.GscQueryCsvParser.Delimiter.COMMA,ru.adops.app.connector.gsc.GscQueryCsvParser.Decimal.DOT,ru.adops.app.connector.gsc.GscQueryCsvParser.CtrFormat.PERCENT_SUFFIX,new ru.adops.app.connector.gsc.GscQueryCsvParser.Mapping(0,1,2,3,4));
+        oldQueryPreview=repo.preview(oldWs,oldProject,oldActor,cfg,"example.com",parser.parse(UUID.randomUUID(),meta,"Query,Clicks,Impressions,CTR,Position\nhistoric synthetic query,1,10,10%,4\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));oldQueryKey=UUID.randomUUID().toString();oldQueryImport=repo.confirm(oldWs,oldProject,oldActor,oldQueryPreview.previewId(),oldQueryPreview.previewHash(),oldQueryKey);
+    }
+    @Test void preV021QueryHistoryUnchangedAndCannotBeReadAsGa4(){
+        var manager=new DataSourceTransactionManager(runtimeSource);var query=new GscQueryImportRepository(runtime,new ObjectMapper(),manager);var ga4=new Ga4LandingImportRepository(runtime,new ObjectMapper(),manager);
+        assertEquals(oldQueryPreview,query.getPreview(oldWs,oldProject,oldActor,oldQueryPreview.previewId()));assertEquals(oldQueryImport,query.getImport(oldWs,oldProject,oldActor,oldQueryImport.importId()));assertEquals(oldQueryImport,query.confirm(oldWs,oldProject,oldActor,oldQueryPreview.previewId(),oldQueryPreview.previewHash(),oldQueryKey));
+        assertEquals(404,assertThrows(Ga4LandingImportRepository.Problem.class,()->ga4.getImport(oldWs,oldProject,oldActor,oldQueryImport.importId())).status());assertEquals(0,ga4.listImports(oldWs,oldProject,oldActor).total());
+    }
+    @AfterAll static void stop(){if(pg!=null)pg.stop();}
+    private static PGSimpleDataSource source(String url,String user,String pass){var d=new PGSimpleDataSource();d.setURL(url);d.setUser(user);d.setPassword(pass);return d;}
+    private static Connection setOwner(Connection c)throws SQLException{try(Statement s=c.createStatement()){s.execute("SET ROLE adops_owner");return c;}catch(SQLException e){c.close();throw e;}}
+    private static void execute(DataSource ds,String sql)throws SQLException{try(Connection c=ds.getConnection();Statement s=c.createStatement()){s.execute(sql);}}
+    private static String read(String name)throws Exception{return Files.readString(scripts.resolve(name)).replaceAll("(?m)^\\\\set[^\n]*\n","");}
+    private static String principal(String issuer,String sub)throws Exception{byte[] a=issuer.getBytes(StandardCharsets.UTF_8),b=sub.getBytes(StandardCharsets.UTF_8);ByteBuffer input=ByteBuffer.allocate(8+a.length+b.length);input.putInt(a.length).put(a).putInt(b.length).put(b);return "oidc:"+HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input.array()));}
+    private static String literal(String s){return "'"+s.replace("'","''")+"'";}
+    private static void provision(UUID ws,String p,String role,String name)throws Exception{String sql=read("preprovision.sql").replace(" :'workspace_id'", " "+literal(ws.toString())).replace(" :'principal'"," "+literal(p)).replace(" :'role'"," "+literal(role)).replace(" :'workspace_name'"," "+literal(name)).replace("\\gset",";");execute(migratorSource,sql);}
+    private static void provision(UUID ws,String p,String role,String name,boolean create)throws Exception{if(create){provision(ws,principal("https://issuer.example.com/","another-owner"),"OWNER",name);provision(ws,p,role,"");}else provision(ws,p,role,name);}
+    private static <T>T in(UUID ws,Supplier<T> operation){return tx.execute(t->{runtime.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,ws.toString());return operation.get();});}
+    @Test void rolesAndOwnershipNoRuntimeDdlOrMembershipMutation(){
+        new StagingDatabaseRoleGuard(runtime).verify();
+        assertEquals("adops_runtime",runtime.queryForObject("SELECT current_user",String.class));assertEquals("adops_runtime",runtime.queryForObject("SELECT session_user",String.class));
+        assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
+        assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(34,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
+        assertEquals(ws1,in(ws1,()->runtime.queryForObject("SELECT workspace_id FROM s1_workspace WHERE workspace_id=? FOR UPDATE",UUID.class,ws1)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_workspace SET workspace_id=workspace_id WHERE workspace_id=?",ws1)));
+    }
+    @Test void exactOidcPreprovisionNoEmailOrImplicitRoleChange()throws Exception{
+        var process=new ProcessBuilder("python3",scripts.resolve("preprovision_oidc.py").toAbsolutePath().toString(),"--workspace",ws1.toString(),"--role","OWNER","--hash-only").redirectErrorStream(true).start();try(var input=process.getOutputStream()){input.write(new ObjectMapper().writeValueAsBytes(Map.of("issuer",ISSUER,"sub",SUB)));}String out=new String(process.getInputStream().readAllBytes(),StandardCharsets.UTF_8).strip();assertEquals(0,process.waitFor());assertEquals(principal,out);assertFalse(out.contains(SUB));assertNotEquals(principal,principal(ISSUER.substring(0,ISSUER.length()-1),SUB));assertNotEquals(principal,principal(ISSUER,SUB.toLowerCase(Locale.ROOT)));
+        provision(ws1,principal,"OWNER","");assertThrows(SQLException.class,()->provision(ws1,principal,"VIEWER",""));assertEquals("OWNER",in(ws1,()->runtime.queryForObject("SELECT role FROM s1_member WHERE principal=?",String.class,principal)));assertEquals("VIEWER",in(ws2,()->runtime.queryForObject("SELECT role FROM s1_member WHERE principal=?",String.class,principal)));
+    }
+    @Test void tenantAndPoolContextIsolation(){assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM s1_workspace",Integer.class));assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s1_workspace",Integer.class)));assertEquals(0,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s1_workspace WHERE workspace_id=?",Integer.class,ws2)));assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Foreign')",ws2,UUID.randomUUID())));
+        HikariConfig config=new HikariConfig();config.setJdbcUrl(stageUrl);config.setUsername("adops_runtime");config.setPassword(PASSWORD);config.setMaximumPoolSize(1);config.setMinimumIdle(0);try(var pool=new HikariDataSource(config)){JdbcTemplate pooled=new JdbcTemplate(pool);var t=new TransactionTemplate(new DataSourceTransactionManager(pool));Integer first=t.execute(x->{pooled.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,ws1.toString());return pooled.queryForObject("SELECT count(*)::int FROM s1_workspace",Integer.class);});assertEquals(1,first);assertEquals(0,pooled.queryForObject("SELECT count(*)::int FROM s1_workspace",Integer.class));UUID second=t.execute(x->{pooled.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,ws2.toString());return pooled.queryForObject("SELECT workspace_id FROM s1_workspace",UUID.class);});assertEquals(ws2,second);assertEquals(0,pooled.queryForObject("SELECT count(*)::int FROM s1_workspace",Integer.class));}
+    }
+    @Test void actualRepositoriesWorkWithoutBroadMutablePrivileges(){UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Stage project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var manager=new DataSourceTransactionManager(runtimeSource);var scopes=new DomainScopeRepository(runtime,new ObjectMapper());var claim=in(ws1,()->scopes.createClaim(ws1,project,principal,"example.com"));var scope=in(ws1,()->scopes.createScope(ws1,project,principal,List.of(new DomainScopeRepository.Target("https://example.com/",claim.id(),null))));assertNotNull(scope);assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s2_domain_claim SET id=id WHERE id=?",claim.id())));
+        var controlled=new ControlledTxtVerificationRepository(runtime,manager);String intent=UUID.randomUUID().toString();var attempt=controlled.reserve(ws1,project,claim.id(),principal,intent,new ResolverIdentity(Source.CONTROLLED_DNS_TXT,"lab","v1"));assertNotNull(attempt);in(ws1,()->scopes.revoke(ws1,project,claim.id(),principal));assertEquals(Decision.REVOKED,controlled.recoverExpired(ws1,project,claim.id(),principal,intent).orElseThrow().decision());
+        var imports=new CrawlSeoImportRepository(runtime,new ObjectMapper(),manager);var binding=new CrawlSeoConnector.Binding(ws1,project,UUID.randomUUID(),URI.create("https://provider.example.com"),"lab-ref",CrawlSeoConnector.VERSION,"site1","example.com");var run=imports.create(binding,HASH,principal,"crawl1",UUID.randomUUID().toString(),config,binding.siteId(),binding.expectedDomain(),HASH);assertEquals("QUEUED",run.status());assertEquals("CANCELLED",imports.cancel(ws1,project,run.id(),principal).status());
+    }
+    // Deterministic half-microsecond tie: JDBC half-up and SQL text cast half-even disagree at this exact timestamp.
+    private static java.time.Instant halfMicroFixture(java.time.Instant now){
+        var half=now.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        if((half.getNano()/1000)%2!=0)half=half.minusNanos(1000);
+        return half.minusNanos(2000).plusNanos(500);
+    }
+    @Test void openseoV015RuntimePrivilegesAndScopedDurableWrites(){
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'OpenSEO Stage project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var manager=new DataSourceTransactionManager(runtimeSource);var repo=new OpenSeoImportRepository(runtime,new ObjectMapper(),manager);
+        var b=new ru.adops.app.connector.openseo.OpenSeoConnector.Binding(ws1,project,UUID.randomUUID(),URI.create("https://openseo.internal:8443"),URI.create("https://dashboard.internal:9443"),"lab-ref",ru.adops.app.connector.openseo.OpenSeoConnector.VERSION,"project1","example.com");
+        var queued=repo.create(b,HASH,principal,"audit1",UUID.randomUUID().toString(),config,b.providerProjectId(),b.expectedDomain(),HASH);
+        var claim=repo.claim(b,HASH).orElseThrow();
+        // Internal test fixture only, no staging gate activation/network. Durable repository runs under exact restricted runtime role.
+        var connector=new ru.adops.app.connector.openseo.OpenSeoConnector(b,request->{
+            var intent=repo.reserveRead(claim,b,HASH,request);assertTrue(intent.allowed());assertTrue(intent.newlyIssued());
+            var original=ru.adops.app.connector.openseo.OpenSeoWorkflowFixture.response(request);
+            var reply=new ru.adops.app.connector.openseo.OpenSeoConnector.Reply(original.httpStatus(),original.mediaType(),original.contentEncoding(),original.rawJsonRpc(),halfMicroFixture(original.fetchedAt()));
+            assertTrue(repo.completeRead(claim,intent.intentId(),b,HASH,"COMPLETE",FixtureRegistry.sha(reply.rawJsonRpc()),reply.rawJsonRpc().length,reply.fetchedAt()));
+            assertEquals(reply.fetchedAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS),in(ws1,()->runtime.queryForObject("SELECT observed_at FROM s3_openseo_response WHERE intent_id=?",java.time.OffsetDateTime.class,intent.intentId()).toInstant()));return reply;
+        },java.time.Clock.systemUTC());
+        var receipt=connector.importCompletedExisting(new ru.adops.app.connector.openseo.OpenSeoConnector.Request(ws1,project,b.connectorId(),queued.id(),"audit1"));
+        assertTrue(repo.finish(claim,b,HASH,receipt));assertEquals("COMPLETED",repo.get(ws1,project,queued.id(),principal).orElseThrow().run().status());
+        var stored=new StoredImportRepository(runtime,new ObjectMapper().findAndRegisterModules(),manager);
+        var plan=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-05"),List.of(new StoredImportRepository.SourceSelection("OPENSEO",queued.id())),90,List.of());
+        assertEquals("AUDIT_COMPLETED",plan.sources().getFirst().ageBasis());assertNotNull(plan.sources().getFirst().observationAt());
+
+        assertEquals(4,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_openseo_intent WHERE import_id=?",Integer.class,queued.id())));
+        assertEquals(4,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_openseo_response WHERE import_id=?",Integer.class,queued.id())));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_openseo_result WHERE import_id=?",Integer.class,queued.id())));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_openseo_import WHERE id=?",Integer.class,queued.id())));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM s3_openseo_import",Integer.class));
+        for(String sql:List.of("ALTER TABLE s3_openseo_import DISABLE ROW LEVEL SECURITY","TRUNCATE s3_openseo_result","DELETE FROM s3_openseo_import","UPDATE s3_openseo_import SET expected_domain='other.invalid'","UPDATE s3_openseo_intent SET page=2","UPDATE s3_openseo_response SET raw_response_bytes=0","UPDATE s3_openseo_result SET authorizes_metric_pass=true"))
+            assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update(sql)),sql);
+    }
+    @Test void elmoV016RuntimePrivilegesAndScopedDurableWrites(){
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Elmo Stage project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var manager=new DataSourceTransactionManager(runtimeSource);var repo=new ElmoImportRepository(runtime,new ObjectMapper(),manager);
+        var b=new ru.adops.app.connector.elmo.ElmoConnector.Binding(ws1,project,UUID.randomUUID(),URI.create("https://elmo.internal:8443"),"lab-ref",ru.adops.app.connector.elmo.ElmoConnector.VERSION,"org1","brand1",ru.adops.app.connector.elmo.ElmoWorkflowFixture.promptId(),"example.com");
+        var queued=repo.create(b,HASH,principal,ru.adops.app.connector.elmo.ElmoWorkflowFixture.runId(),UUID.randomUUID().toString(),config,b.providerOrganizationId(),b.providerBrandId(),b.providerPromptId(),b.expectedDomain(),HASH);
+        var claim=repo.claim(b,HASH).orElseThrow();
+        // Internal test fixture only, no staging gate activation/network. Durable repository runs under exact restricted runtime role.
+        var connector=new ru.adops.app.connector.elmo.ElmoConnector(b,request->{
+            var intent=repo.reserveRead(claim,b,HASH,request);assertTrue(intent.allowed());assertTrue(intent.newlyIssued());
+            var original=ru.adops.app.connector.elmo.ElmoWorkflowFixture.response(request);
+            var reply=new ru.adops.app.connector.elmo.ElmoConnector.Reply(original.status(),original.mediaType(),original.contentEncoding(),original.body(),halfMicroFixture(original.fetchedAt()));
+            assertTrue(repo.completeRead(claim,intent.intentId(),b,HASH,"COMPLETE",FixtureRegistry.sha(reply.body()),reply.body().length,reply.fetchedAt()));
+            assertEquals(reply.fetchedAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS),in(ws1,()->runtime.queryForObject("SELECT observed_at FROM s3_elmo_response WHERE intent_id=?",java.time.OffsetDateTime.class,intent.intentId()).toInstant()));return reply;
+        },java.time.Clock.systemUTC());
+        var receipt=connector.importExisting(new ru.adops.app.connector.elmo.ElmoConnector.Request(ws1,project,b.connectorId(),queued.id(),ru.adops.app.connector.elmo.ElmoWorkflowFixture.runId()));
+        assertTrue(repo.finish(claim,b,HASH,receipt));assertEquals("COMPLETED",repo.get(ws1,project,queued.id(),principal).orElseThrow().run().status());
+        var stored=new StoredImportRepository(runtime,new ObjectMapper().findAndRegisterModules(),manager);
+        var plan=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-05"),List.of(new StoredImportRepository.SourceSelection("ELMO",queued.id())),90,List.of());
+        assertEquals("ELMO_RUN",plan.sources().getFirst().ageBasis());assertNotNull(plan.sources().getFirst().observationAt());
+
+        assertEquals(4,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_intent WHERE import_id=?",Integer.class,queued.id())));
+        assertEquals(4,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_response WHERE import_id=?",Integer.class,queued.id())));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_result WHERE import_id=?",Integer.class,queued.id())));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_import WHERE id=?",Integer.class,queued.id())));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_import",Integer.class));
+        for(String sql:List.of("ALTER TABLE s3_elmo_import DISABLE ROW LEVEL SECURITY","TRUNCATE s3_elmo_result","DELETE FROM s3_elmo_import","UPDATE s3_elmo_import SET expected_domain='other.invalid'","UPDATE s3_elmo_intent SET sequence=2","UPDATE s3_elmo_response SET raw_response_bytes=0","UPDATE s3_elmo_result SET authorizes_metric_pass=true"))
+            assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update(sql)),sql);
+    }
+    @Test void canonryV017PlanBindsOldestObservationFromCompletedReceipt(){
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Canonry Stored stage project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var manager=new DataSourceTransactionManager(runtimeSource);var repo=new CanonryImportRepository(runtime,new ObjectMapper(),manager);
+        var b=new ru.adops.app.connector.canonry.CanonryConnector.Binding(ws1,project,UUID.randomUUID(),URI.create("https://canonry.internal:8443"),"lab-ref",ru.adops.app.connector.canonry.CanonryConnector.VERSION,"site1","provider-project","example.com");
+        var queued=repo.create(b,HASH,principal,"run1",UUID.randomUUID().toString(),config,b.providerProjectId(),b.providerProjectName(),b.expectedDomain(),HASH);var claim=repo.claim(b,HASH).orElseThrow();
+        var connector=new ru.adops.app.connector.canonry.CanonryConnector(b,request->{var intent=repo.reserveRead(claim,b,HASH,request);assertTrue(intent.allowed());var reply=ru.adops.app.connector.canonry.CanonryWorkflowFixture.response(request);assertTrue(repo.completeRead(claim,intent.intentId(),b,HASH,"COMPLETE",FixtureRegistry.sha(reply.body()),reply.body().length,java.time.Instant.now()));return reply;},java.time.Clock.systemUTC());
+        var receipt=connector.importExisting(new ru.adops.app.connector.canonry.CanonryConnector.Request(ws1,project,b.connectorId(),queued.id(),"run1"));assertTrue(repo.finish(claim,b,HASH,receipt));
+        var stored=new StoredImportRepository(runtime,new ObjectMapper().findAndRegisterModules(),manager);var plan=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-05"),List.of(new StoredImportRepository.SourceSelection("CANONRY",queued.id())),90,List.of());
+        assertEquals("CANONRY_SCORE",plan.sources().getFirst().ageBasis());assertEquals(java.time.Instant.parse("2026-12-23T10:00:00Z"),plan.sources().getFirst().observationAt());
+    }
+    @Test void storedV017AtomicRunReplayAndEvidenceUnderRestrictedRole(){
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Stored Stage project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var manager=new DataSourceTransactionManager(runtimeSource);var mapper=new ObjectMapper().findAndRegisterModules();
+        var imports=new CrawlSeoImportRepository(runtime,mapper,manager);
+        var b=new CrawlSeoConnector.Binding(ws1,project,UUID.randomUUID(),URI.create("https://provider.example.com"),"lab-ref",CrawlSeoConnector.VERSION,"site1","example.com");
+        var queued=imports.create(b,HASH,principal,"crawl1",UUID.randomUUID().toString(),config,b.siteId(),b.expectedDomain(),HASH);
+        var claim=imports.claim(b,HASH).orElseThrow();var intent=imports.reserveRead(claim,b,HASH);assertTrue(intent.allowed());
+        var now=java.time.Instant.now().minusSeconds(1);var receipt=new CrawlSeoConnector.Receipt(ws1,project,b.connectorId(),queued.id(),CrawlSeoConnector.VERSION,CrawlSeoConnector.REVISION,b.siteId(),"crawl1",b.origin().resolve("/api/v1/sites/site1/crawls/crawl1/issues?limit=500"),java.time.Instant.now(),now.minusSeconds(10),now,1,1,80,1,Map.of(CrawlSeoConnector.Severity.CRITICAL,0L,CrawlSeoConnector.Severity.WARNING,1L,CrawlSeoConnector.Severity.INFO,0L),0,null,500,CrawlSeoConnector.Coverage.COMPLETE_VISIBLE_ISSUE_LIST,List.of(new CrawlSeoConnector.Issue(CrawlSeoConnector.Severity.WARNING,CrawlSeoConnector.IssueType.REDIRECT,HASH,true)),HASH,123);
+        assertTrue(imports.complete(claim,intent.intentId(),b,HASH,receipt));
+        var stored=new StoredImportRepository(runtime,mapper,manager);var selection=List.of(new StoredImportRepository.SourceSelection("CRAWLSEO",queued.id()));
+        var plan=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-05","M-08"),selection,1,List.of(HASH));assertEquals("FRESH",plan.sources().getFirst().freshness());assertEquals("stored-import-evaluator-v1",plan.evaluatorRevision());assertEquals(List.of("M-05"),plan.supportedRuleIds());
+        var eval=(StoredImportRepository.Evaluator)(pl,data)->List.of(
+            new StoredImportRepository.Outcome("M-05","COMPLETED","PARTIAL",false,List.of("REDIRECT_HINT"),List.of("REDIRECT_CHAIN"),List.of(new StoredImportRepository.EvidenceRef("CRAWLSEO",queued.id(),"ISSUE",1)),1,0),
+            new StoredImportRepository.Outcome("M-08","SKIPPED","NO_DATA",false,List.of("UNSUPPORTED_RULE"),List.of(),List.of(),0,0));
+        String key=UUID.randomUUID().toString();var run=stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),key,eval);
+        assertEquals("COMPLETED_PARTIAL",run.status());assertEquals(1,run.verdictCounts().get("PARTIAL"));assertEquals(0,run.verdictCounts().get("PASS"));
+        assertEquals(run,stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),key,(a,d)->{throw new AssertionError("Replay must not reevaluate");}));
+        assertEquals(2,stored.rules(ws1,project,principal,run.runId()).size());assertEquals(1,stored.evidence(ws1,project,principal,run.runId()).size());assertEquals(plan,stored.getPlan(ws1,project,principal,plan.planId()));
+        assertEquals(1,stored.listRuns(ws1,project,principal).total());assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_plan",Integer.class)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s6_stored_plan SET max_age_days=90")));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_evidence(workspace_id,project_id,run_id,id,source,import_id,normalized_sha256,kind,ordinal) VALUES(?,?,?,?,?,?,?,?,?)",ws1,project,run.runId(),UUID.randomUUID(),"CRAWLSEO",queued.id(),plan.sources().getFirst().normalizedSha256(),"ISSUE",1)));
+        assertThrows(StoredImportRepository.Problem.class,()->stored.createPlan(ws2,project,principal,config,"2026-12-23-v1",List.of("M-05"),selection,1,List.of()));
+        var p2=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-05"),selection,1,List.of());assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,p2.planId(),p2.planHash(),UUID.randomUUID().toString(),(a,d)->List.of(new StoredImportRepository.Outcome("M-05","COMPLETED","FAIL",false,List.of("REDIRECT_CHAIN_OR_LOOP"),List.of(),List.of(new StoredImportRepository.EvidenceRef("CRAWLSEO",queued.id(),"ISSUE",2)),1,0))));
+        assertEquals(1,stored.listRuns(ws1,project,principal).total());
+        // Exact stale explicit source: coverage rule can report stale, never a metric PASS.
+        var oldImport=imports.create(b,HASH,principal,"crawl2",UUID.randomUUID().toString(),config,b.siteId(),b.expectedDomain(),HASH);
+        var oldClaim=imports.claim(b,HASH).orElseThrow();var oldIntent=imports.reserveRead(oldClaim,b,HASH);
+        var oldAt=java.time.Instant.now().minus(java.time.Duration.ofDays(10));
+        var oldReceipt=new CrawlSeoConnector.Receipt(ws1,project,b.connectorId(),oldImport.id(),CrawlSeoConnector.VERSION,CrawlSeoConnector.REVISION,b.siteId(),"crawl2",b.origin().resolve("/api/v1/sites/site1/crawls/crawl2/issues?limit=500"),java.time.Instant.now(),oldAt.minusSeconds(10),oldAt,1,1,80,1,Map.of(CrawlSeoConnector.Severity.CRITICAL,0L,CrawlSeoConnector.Severity.WARNING,1L,CrawlSeoConnector.Severity.INFO,0L),0,null,500,CrawlSeoConnector.Coverage.COMPLETE_VISIBLE_ISSUE_LIST,List.of(new CrawlSeoConnector.Issue(CrawlSeoConnector.Severity.WARNING,CrawlSeoConnector.IssueType.REDIRECT,HASH,true)),HASH,123);
+        assertTrue(imports.complete(oldClaim,oldIntent.intentId(),b,HASH,oldReceipt));
+        var stalePlan=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("A-16"),List.of(new StoredImportRepository.SourceSelection("CRAWLSEO",oldImport.id())),1,List.of());assertEquals("STALE",stalePlan.sources().getFirst().freshness());
+        var staleRun=stored.launch(ws1,project,principal,stalePlan.planId(),stalePlan.planHash(),UUID.randomUUID().toString(),(a,d)->List.of(new StoredImportRepository.Outcome("A-16","COMPLETED","FAIL",false,List.of("SOURCE_STALE"),List.of("SITE_COVERAGE"),List.of(new StoredImportRepository.EvidenceRef("CRAWLSEO",oldImport.id(),"CRAWL",null)),1,0)));
+        assertEquals(1,staleRun.verdictCounts().get("FAIL"));assertEquals(2,stored.listRuns(ws1,project,principal).total());
+        // Replay remains historical after config changes; new plan launch cannot use old configuration.
+        UUID next=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,next);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws1,project);return true;});
+        assertEquals(run,stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),key,(a,d)->{throw new AssertionError("Historical replay");}));
+        assertEquals("STORED_PLAN_STALE",assertThrows(StoredImportRepository.Problem.class,()->stored.launch(ws1,project,principal,p2.planId(),p2.planHash(),UUID.randomUUID().toString(),eval)).code());
+        assertEquals("SOURCE_IMPORT_UNAVAILABLE",assertThrows(StoredImportRepository.Problem.class,()->stored.createPlan(ws1,project,principal,next,"2026-12-23-v1",List.of("M-05"),selection,1,List.of())).code());
+    }
+    @Test void gscV018CreatorPreviewConfirmedHistoryAndDigestUnderRestrictedRole()throws Exception{
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'GSC stage project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        String viewer=principal(ISSUER,"gsc-viewer"),anotherOwner=principal(ISSUER,"gsc-other-owner");provision(ws1,viewer,"VIEWER","");provision(ws1,anotherOwner,"OWNER","");
+        var mapper=new ObjectMapper().findAndRegisterModules();var manager=new DataSourceTransactionManager(runtimeSource);var repo=new GscPageImportRepository(runtime,mapper,manager);
+        var parser=new ru.adops.app.connector.gsc.GscPageCsvParser(new ru.adops.app.connector.gsc.GscPageCsvParser.Binding(ws1,project,config,"example.com"),java.time.Clock.systemUTC());
+        var date=java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).minusDays(7);
+        var meta=new ru.adops.app.connector.gsc.GscPageCsvParser.Metadata("sc-domain:example.com",date,date,ru.adops.app.connector.gsc.SearchConsoleConnector.SearchType.WEB,ru.adops.app.connector.gsc.SearchConsoleConnector.Scope.OVERALL,true,null,null,null,true,ru.adops.app.connector.gsc.GscPageCsvParser.CsvLocale.EN,ru.adops.app.connector.gsc.GscPageCsvParser.Delimiter.COMMA,ru.adops.app.connector.gsc.GscPageCsvParser.Decimal.DOT,ru.adops.app.connector.gsc.GscPageCsvParser.CtrFormat.PERCENT_SUFFIX,new ru.adops.app.connector.gsc.GscPageCsvParser.Mapping(0,1,2,3,4));
+        byte[] raw="Page,Clicks,Impressions,CTR,Position\nhttps://example.com/a?token=SECRET,2,10,20%,1.50\nhttps://example.com/b,0,0,0%,0\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var receipt=parser.parse(UUID.randomUUID(),meta,raw);var preview=repo.preview(ws1,project,principal,config,"example.com",receipt);
+        assertEquals(receipt.rawFileSha256(),preview.result().rawFileSha256());assertEquals(receipt.normalizedSha256(),preview.result().normalizedSha256());assertEquals(2,preview.result().returnedRows());assertEquals(4,preview.result().rows().get(1).zeroEncoded().size());assertNull(preview.result().rows().get(1).clicks());assertFalse(preview.result().authorizesMetricPass());
+        assertEquals(preview,repo.getPreview(ws1,project,principal,preview.previewId()));assertEquals(0,repo.listImports(ws1,project,viewer).total());
+        assertEquals(403,assertThrows(GscPageImportRepository.Problem.class,()->repo.getPreview(ws1,project,viewer,preview.previewId())).status());
+        assertEquals(404,assertThrows(GscPageImportRepository.Problem.class,()->repo.getPreview(ws1,project,anotherOwner,preview.previewId())).status());
+        assertEquals(404,assertThrows(GscPageImportRepository.Problem.class,()->repo.getPreview(ws2,project,principal,preview.previewId())).status());
+        String key=UUID.randomUUID().toString();var imported=repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),key);assertEquals("COMPLETED",imported.status());assertNotEquals(preview.previewId(),imported.importId());
+        assertEquals(imported,repo.getImport(ws1,project,viewer,imported.importId()));assertEquals(1,repo.listImports(ws1,project,viewer).total());
+        assertEquals(imported,repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),key));
+        assertEquals("IDEMPOTENCY_CONFLICT",assertThrows(GscPageImportRepository.Problem.class,()->repo.confirm(ws1,project,principal,UUID.randomUUID(),preview.previewHash(),key)).code());
+        assertEquals("GSC_PREVIEW_ALREADY_CONFIRMED",assertThrows(GscPageImportRepository.Problem.class,()->repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),UUID.randomUUID().toString())).code());
+        String stored=in(ws1,()->runtime.queryForObject("SELECT receipt::text FROM s3_gsc_page_preview WHERE id=?",String.class,preview.previewId()));assertFalse(stored.contains("SECRET"));assertFalse(stored.contains("https://example.com"));assertFalse(stored.contains("Page,Clicks"));
+        // Forged normalized hash is rejected by DB guard independently of trusted parser and leaves no row.
+        var forged=parser.parse(UUID.randomUUID(),meta,raw);var bad=new ru.adops.app.connector.gsc.GscPageCsvParser.Receipt(forged.workspaceId(),forged.projectId(),forged.configVersionId(),forged.importId(),forged.revision(),forged.sourceTrust(),forged.declared(),forged.rawFileSha256(),forged.rawFileBytes(),HASH,forged.parsedAt(),forged.coverage(),forged.returnedRows(),forged.rows(),false,false);
+        assertThrows(GscPageImportRepository.Problem.class,()->repo.preview(ws1,project,principal,config,"example.com",bad));
+        // Maximum-size row count with 4-column AI export; decimal comma and percent suffix.
+        var ai=new ru.adops.app.connector.gsc.GscPageCsvParser.Metadata("sc-domain:example.com",date,date,ru.adops.app.connector.gsc.SearchConsoleConnector.SearchType.WEB,ru.adops.app.connector.gsc.SearchConsoleConnector.Scope.GENERATIVE_AI,false,null,null,null,true,ru.adops.app.connector.gsc.GscPageCsvParser.CsvLocale.RU,ru.adops.app.connector.gsc.GscPageCsvParser.Delimiter.SEMICOLON,ru.adops.app.connector.gsc.GscPageCsvParser.Decimal.COMMA,ru.adops.app.connector.gsc.GscPageCsvParser.CtrFormat.PERCENT_SUFFIX,new ru.adops.app.connector.gsc.GscPageCsvParser.Mapping(0,1,2,3,null));
+        var lines=new StringBuilder("URL;Клики;Показы;CTR\n");for(int i=1;i<=1000;i++)lines.append("https://example.com/row").append(i).append(";1;8;12,5%\n");
+        var max=repo.preview(ws1,project,principal,config,"example.com",parser.parse(UUID.randomUUID(),ai,lines.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));assertEquals(1000,max.result().returnedRows());assertNull(max.result().declared().mapping().position());assertNull(max.result().rows().getLast().position());
+        // V019 v2 only for explicit confirmed manual source; PT report end, owner trust and exact immutable digests.
+        var storedRepo=new StoredImportRepository(runtime,mapper,manager);
+        byte[] opportunity="Page,Clicks,Impressions,CTR,Position\nhttps://example.com/opportunity,2,200,1%,5\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var oppPreview=repo.preview(ws1,project,principal,config,"example.com",parser.parse(UUID.randomUUID(),meta,opportunity));
+        var opp=repo.confirm(ws1,project,principal,oppPreview.previewId(),oppPreview.previewHash(),UUID.randomUUID().toString());
+        var selected=List.of(new StoredImportRepository.SourceSelection("GSC_PAGE_CSV",opp.importId()));
+        var v2=storedRepo.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-X7","M-06","A-16"),selected,90,List.of());
+        assertEquals("stored-import-evaluator-v2",v2.evaluatorRevision());var manual=v2.sources().getFirst();
+        assertEquals("OWNER_UPLOADED_UNVERIFIED",manual.sourceTrust());assertEquals(oppPreview.previewHash(),manual.bindingRevision());assertEquals(opp.result().normalizedSha256(),manual.normalizedSha256());
+        assertEquals("OWNER_DECLARED_REPORT_END",manual.ageBasis());assertEquals(date.plusDays(1).atStartOfDay(java.time.ZoneId.of("America/Los_Angeles")).toInstant(),manual.observationAt());assertEquals("FRESH",manual.freshness());assertEquals(date,manual.endDate());
+        String v2key=UUID.randomUUID().toString();var v2run=storedRepo.launch(ws1,project,principal,v2.planId(),v2.planHash(),v2key,(a,d)->List.of(
+            new StoredImportRepository.Outcome("M-X7","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_PAGE_OPPORTUNITY"),List.of("FULL_SITE_COVERAGE"),List.of(new StoredImportRepository.EvidenceRef("GSC_PAGE_CSV",opp.importId(),"PAGE",1)),1,0),
+            new StoredImportRepository.Outcome("M-06","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_HISTORICAL_LANDING"),List.of("LIVE_HTTP"),List.of(new StoredImportRepository.EvidenceRef("GSC_PAGE_CSV",opp.importId(),"PAGE",1)),1,0),
+            new StoredImportRepository.Outcome("A-16","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_REPORT_FRESH"),List.of("PROVIDER_AUTHORITY"),List.of(new StoredImportRepository.EvidenceRef("GSC_PAGE_CSV",opp.importId(),"SUMMARY",null)),1,0)));
+        assertEquals("stored-import-evaluator-v2",v2run.evaluatorRevision());assertEquals(3,v2run.verdictCounts().get("PARTIAL"));assertEquals(0,v2run.verdictCounts().get("FAIL"));assertEquals(0,v2run.verdictCounts().get("PASS"));assertEquals(2,storedRepo.evidence(ws1,project,viewer,v2run.runId()).size());
+        // Manual source cannot be turned into FAIL even with a caller-provided important hash.
+        var forgedPlan=storedRepo.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-06"),selected,90,List.of(opp.result().rows().getFirst().urlSha256()));
+        assertThrows(DataAccessException.class,()->storedRepo.launch(ws1,project,principal,forgedPlan.planId(),forgedPlan.planHash(),UUID.randomUUID().toString(),(a,d)->List.of(new StoredImportRepository.Outcome("M-06","COMPLETED","FAIL",false,List.of("IMPORTANT_URL_HTTP_ERROR"),List.of(),List.of(new StoredImportRepository.EvidenceRef("GSC_PAGE_CSV",opp.importId(),"PAGE",1)),1,0))));
+        // Explicit stale age is PARTIAL only. Also confirm 1000-row AI export and reject PAGE opportunity.
+        var stalePlan=storedRepo.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("A-16"),selected,1,List.of());assertEquals("STALE",stalePlan.sources().getFirst().freshness());
+        var staleRun=storedRepo.launch(ws1,project,principal,stalePlan.planId(),stalePlan.planHash(),UUID.randomUUID().toString(),(a,d)->List.of(new StoredImportRepository.Outcome("A-16","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_REPORT_STALE"),List.of("PROVIDER_AUTHORITY"),List.of(new StoredImportRepository.EvidenceRef("GSC_PAGE_CSV",opp.importId(),"SUMMARY",null)),1,0)));assertEquals(1,staleRun.verdictCounts().get("PARTIAL"));
+        var aiImport=repo.confirm(ws1,project,principal,max.previewId(),max.previewHash(),UUID.randomUUID().toString());
+        var aiPlan=storedRepo.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-X7"),List.of(new StoredImportRepository.SourceSelection("GSC_PAGE_CSV",aiImport.importId())),90,List.of());
+        assertThrows(DataAccessException.class,()->storedRepo.launch(ws1,project,principal,aiPlan.planId(),aiPlan.planHash(),UUID.randomUUID().toString(),(a,d)->List.of(new StoredImportRepository.Outcome("M-X7","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_PAGE_OPPORTUNITY"),List.of(),List.of(new StoredImportRepository.EvidenceRef("GSC_PAGE_CSV",aiImport.importId(),"PAGE",1000)),1,0))));
+        assertThrows(DataAccessException.class,()->storedRepo.launch(ws1,project,principal,aiPlan.planId(),aiPlan.planHash(),UUID.randomUUID().toString(),(a,d)->List.of(new StoredImportRepository.Outcome("M-X7","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_SAMPLE_ONLY"),List.of("PROVIDER_AUTHORITY"),List.of(new StoredImportRepository.EvidenceRef("GSC_PAGE_CSV",aiImport.importId(),"SUMMARY",null)),1,0))));
+        var aiRun=storedRepo.launch(ws1,project,principal,aiPlan.planId(),aiPlan.planHash(),UUID.randomUUID().toString(),(a,d)->List.of(new StoredImportRepository.Outcome("M-X7","COMPLETED","NO_DATA",false,List.of("SOURCE_MISSING_OR_STALE"),List.of("PROVIDER_AUTHORITY"),List.of(),0,0)));assertEquals(1,aiRun.verdictCounts().get("NO_DATA"));
+        var staleOpportunity=storedRepo.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-X7"),selected,1,List.of());
+        assertThrows(DataAccessException.class,()->storedRepo.launch(ws1,project,principal,staleOpportunity.planId(),staleOpportunity.planHash(),UUID.randomUUID().toString(),(a,d)->List.of(new StoredImportRepository.Outcome("M-X7","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_SAMPLE_ONLY"),List.of(),List.of(new StoredImportRepository.EvidenceRef("GSC_PAGE_CSV",opp.importId(),"SUMMARY",null)),1,0))));
+        var pending=repo.preview(ws1,project,principal,config,"example.com",parser.parse(UUID.randomUUID(),meta,raw));UUID next=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,next);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws1,project);return true;});
+        assertEquals(imported,repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),key));assertEquals("GSC_PREVIEW_STALE",assertThrows(GscPageImportRepository.Problem.class,()->repo.confirm(ws1,project,principal,pending.previewId(),pending.previewHash(),UUID.randomUUID().toString())).code());
+        assertEquals(3,repo.listImports(ws1,project,viewer).total());assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_gsc_page_preview",Integer.class)));
+        assertEquals(v2run,storedRepo.launch(ws1,project,principal,v2.planId(),v2.planHash(),v2key,(a,d)->{throw new AssertionError("historical replay");}));
+        assertEquals("STORED_PLAN_STALE",assertThrows(StoredImportRepository.Problem.class,()->storedRepo.launch(ws1,project,principal,forgedPlan.planId(),forgedPlan.planHash(),UUID.randomUUID().toString(),(a,d)->List.of())).code());
+        for(String sql:List.of("UPDATE s3_gsc_page_preview SET receipt='{}'","DELETE FROM s3_gsc_page_import","TRUNCATE s3_gsc_page_preview"))assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update(sql)));
+    }
+    @Test void gscV020SeparateQueryPreviewConfirmationAndCandidateGuards()throws Exception{
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'GSC query stage project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        String viewer=principal(ISSUER,"query-viewer"),anotherOwner=principal(ISSUER,"query-other-owner");provision(ws1,viewer,"VIEWER","");provision(ws1,anotherOwner,"OWNER","");
+        var mapper=new ObjectMapper().findAndRegisterModules().disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);var manager=new DataSourceTransactionManager(runtimeSource);var repo=new GscQueryImportRepository(runtime,mapper,manager);
+        var parser=new ru.adops.app.connector.gsc.GscQueryCsvParser(new ru.adops.app.connector.gsc.GscQueryCsvParser.Binding(ws1,project,config,"example.com"),java.time.Clock.systemUTC());var date=java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).minusDays(7);
+        var meta=new ru.adops.app.connector.gsc.GscQueryCsvParser.Metadata("sc-domain:example.com",date,date,ru.adops.app.connector.gsc.SearchConsoleConnector.SearchType.WEB,ru.adops.app.connector.gsc.SearchConsoleConnector.Scope.OVERALL,true,null,null,true,ru.adops.app.connector.gsc.GscQueryCsvParser.CsvLocale.EN,ru.adops.app.connector.gsc.GscQueryCsvParser.Delimiter.COMMA,ru.adops.app.connector.gsc.GscQueryCsvParser.Decimal.DOT,ru.adops.app.connector.gsc.GscQueryCsvParser.CtrFormat.PERCENT_SUFFIX,new ru.adops.app.connector.gsc.GscQueryCsvParser.Mapping(0,1,2,3,4));
+        byte[] raw="Query,Clicks,Impressions,CTR,Position\nPRIVATE_QUERY_Ё,2,10,20%,5.50\nother secret,0,0,0%,0\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var receipt=parser.parse(UUID.randomUUID(),meta,raw);var preview=repo.preview(ws1,project,principal,config,"example.com",receipt);
+        assertEquals(receipt.normalizedSha256(),preview.result().normalizedSha256());assertTrue(preview.result().rows().getFirst().n07Candidate());assertFalse(preview.result().rows().getLast().n07Candidate());assertNull(preview.result().rows().getLast().clicks());assertEquals(4,preview.result().rows().getLast().zeroEncoded().size());assertFalse(preview.result().authorizesMetricPass());
+        assertEquals(preview,repo.getPreview(ws1,project,principal,preview.previewId()));assertEquals(0,repo.listImports(ws1,project,viewer).total());
+        assertEquals(403,assertThrows(GscQueryImportRepository.Problem.class,()->repo.getPreview(ws1,project,viewer,preview.previewId())).status());assertEquals(404,assertThrows(GscQueryImportRepository.Problem.class,()->repo.getPreview(ws1,project,anotherOwner,preview.previewId())).status());
+        String key=UUID.randomUUID().toString();var imported=repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),key);assertEquals(imported,repo.getImport(ws1,project,viewer,imported.importId()));assertEquals(imported,repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),key));
+        assertEquals("IDEMPOTENCY_CONFLICT",assertThrows(GscQueryImportRepository.Problem.class,()->repo.confirm(ws1,project,principal,UUID.randomUUID(),preview.previewHash(),key)).code());assertEquals("GSC_QUERY_PREVIEW_ALREADY_CONFIRMED",assertThrows(GscQueryImportRepository.Problem.class,()->repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),UUID.randomUUID().toString())).code());
+        String dbJson=in(ws1,()->runtime.queryForObject("SELECT receipt::text FROM s3_gsc_query_preview WHERE id=?",String.class,preview.previewId()));assertFalse(dbJson.contains("PRIVATE_QUERY"));assertFalse(dbJson.contains("other secret"));assertFalse(dbJson.contains("Query,Clicks"));assertFalse(dbJson.contains("sc-domain:example.com"));
+        // Forged candidate boolean plus recomputed normalized digest rejected by DB independent of parser hash.
+        var forged=parser.parse(UUID.randomUUID(),meta,raw);var doc=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.valueToTree(forged);((com.fasterxml.jackson.databind.node.ObjectNode)doc.path("rows").get(0)).put("n07Candidate",false);
+        String digest=in(ws1,()->runtime.queryForObject("SELECT s3g_normalized_digest(?::jsonb,?)",String.class,doc.toString(),"example.com"));doc.put("normalizedSha256",digest);
+        var err=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s3_gsc_query_preview(workspace_id,project_id,id,config_version_id,created_by,expected_domain,receipt,preview_hash,expires_at) VALUES(?,?,?,?,?,?,?::jsonb,?,clock_timestamp())",ws1,project,forged.importId(),config,principal,"example.com",doc.toString(),HASH)));assertTrue(err.getMostSpecificCause().getMessage().contains("invalid retained query candidate"));
+        // Source report scope is property-level; 1000 rows and alternate search type cannot fabricate WEB opportunity.
+        var image=new ru.adops.app.connector.gsc.GscQueryCsvParser.Metadata("https://example.com/",date,date,ru.adops.app.connector.gsc.SearchConsoleConnector.SearchType.IMAGE,ru.adops.app.connector.gsc.SearchConsoleConnector.Scope.OVERALL,false,"USA",null,true,ru.adops.app.connector.gsc.GscQueryCsvParser.CsvLocale.RU,ru.adops.app.connector.gsc.GscQueryCsvParser.Delimiter.SEMICOLON,ru.adops.app.connector.gsc.GscQueryCsvParser.Decimal.COMMA,ru.adops.app.connector.gsc.GscQueryCsvParser.CtrFormat.PERCENT_SUFFIX,new ru.adops.app.connector.gsc.GscQueryCsvParser.Mapping(0,1,2,3,4));
+        var lines=new StringBuilder("Запрос;Клики;Показы;CTR;Позиция\n");for(int i=1;i<=1000;i++)lines.append("query ").append(i).append(";1;8;12,5%;4,5\n");
+        var max=repo.preview(ws1,project,principal,config,"example.com",parser.parse(UUID.randomUUID(),image,lines.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));assertEquals(1000,max.result().returnedRows());assertTrue(max.result().rows().stream().noneMatch(r->r.n07Candidate()));
+        UUID next=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,next);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws1,project);return true;});
+        assertEquals(imported,repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),key));assertEquals("GSC_QUERY_PREVIEW_STALE",assertThrows(GscQueryImportRepository.Problem.class,()->repo.confirm(ws1,project,principal,max.previewId(),max.previewHash(),UUID.randomUUID().toString())).code());
+        assertEquals(1,repo.listImports(ws1,project,viewer).total());assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_gsc_query_preview",Integer.class)));assertEquals(0,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_gsc_page_import WHERE project_id=?",Integer.class,project)));
+        for(String sql:List.of("UPDATE s3_gsc_query_preview SET receipt='{}'","DELETE FROM s3_gsc_query_import","TRUNCATE s3_gsc_query_preview"))assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update(sql)));
+    }
+    @Test void ga4V021SeparateLandingPreviewConfirmAndMetricGuards()throws Exception{
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'GA4 landing stage project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/products\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        String viewer=principal(ISSUER,"ga4-viewer"),anotherOwner=principal(ISSUER,"ga4-other-owner");provision(ws1,viewer,"VIEWER","");provision(ws1,anotherOwner,"OWNER","");
+        var mapper=new ObjectMapper().findAndRegisterModules().disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);var manager=new DataSourceTransactionManager(runtimeSource);var repo=new Ga4LandingImportRepository(runtime,mapper,manager);
+        var parser=new ru.adops.app.connector.ga4.Ga4LandingCsvParser(new ru.adops.app.connector.ga4.Ga4LandingCsvParser.Binding(ws1,project,config,"https://example.com/"),java.time.Clock.systemUTC());var date=java.time.LocalDate.now(java.time.ZoneId.of("America/New_York")).minusDays(7);
+        var meta=new ru.adops.app.connector.ga4.Ga4LandingCsvParser.Metadata("123456789","America/New_York","https://example.com/",date,date,"google","organic",true,true,ru.adops.app.connector.ga4.Ga4LandingCsvParser.QualityDeclaration.UNKNOWN,ru.adops.app.connector.ga4.Ga4LandingCsvParser.QualityDeclaration.APPLIED,ru.adops.app.connector.ga4.Ga4LandingCsvParser.CsvLocale.EN,ru.adops.app.connector.ga4.Ga4LandingCsvParser.Delimiter.COMMA,new ru.adops.app.connector.ga4.Ga4LandingCsvParser.Mapping(0,1,2));
+        byte[] raw="Landing page,Sessions,Engaged sessions\n/private?token=SECRET,10,7\n(not set),0,0\n(other),~,~\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var receipt=parser.parse(UUID.randomUUID(),meta,raw);var preview=repo.preview(ws1,project,principal,config,"https://example.com/",receipt);
+        assertEquals(receipt.normalizedSha256(),preview.result().normalizedSha256());assertEquals(3,preview.result().returnedRows());assertEquals(ru.adops.app.connector.ga4.Ga4LandingCsvParser.LandingKind.PATH,preview.result().rows().getFirst().landingKind());assertEquals(ru.adops.app.connector.ga4.Ga4LandingCsvParser.LandingKind.NOT_SET,preview.result().rows().get(1).landingKind());assertNull(preview.result().rows().get(1).landingPathSha256());assertNull(preview.result().rows().get(1).sessions());assertEquals(2,preview.result().rows().get(1).zeroEncoded().size());assertEquals(ru.adops.app.connector.ga4.Ga4LandingCsvParser.LandingKind.OTHER,preview.result().rows().getLast().landingKind());assertTrue(preview.result().rows().getLast().zeroEncoded().isEmpty());assertFalse(preview.result().authorizesMetricPass());
+        assertEquals(preview,repo.getPreview(ws1,project,principal,preview.previewId()));assertEquals(0,repo.listImports(ws1,project,viewer).total());
+        assertEquals(403,assertThrows(Ga4LandingImportRepository.Problem.class,()->repo.getPreview(ws1,project,viewer,preview.previewId())).status());assertEquals(404,assertThrows(Ga4LandingImportRepository.Problem.class,()->repo.getPreview(ws1,project,anotherOwner,preview.previewId())).status());
+        String key=UUID.randomUUID().toString();var imported=repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),key);assertEquals(imported,repo.getImport(ws1,project,viewer,imported.importId()));assertEquals(imported,repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),key));
+        assertEquals("IDEMPOTENCY_CONFLICT",assertThrows(Ga4LandingImportRepository.Problem.class,()->repo.confirm(ws1,project,principal,UUID.randomUUID(),preview.previewHash(),key)).code());assertEquals("GA4_LANDING_PREVIEW_ALREADY_CONFIRMED",assertThrows(Ga4LandingImportRepository.Problem.class,()->repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),UUID.randomUUID().toString())).code());
+        String dbJson=in(ws1,()->runtime.queryForObject("SELECT receipt::text FROM s3_ga4_landing_preview WHERE id=?",String.class,preview.previewId()));assertFalse(dbJson.contains("SECRET"));assertFalse(dbJson.contains("/private"));assertFalse(dbJson.contains("Landing page,Sessions"));assertFalse(dbJson.contains("123456789"));
+        // Forged inconsistent session counts with recomputed canonical digest fail independently of parser.
+        var forged=parser.parse(UUID.randomUUID(),meta,raw);var doc=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.valueToTree(forged);((com.fasterxml.jackson.databind.node.ObjectNode)doc.path("rows").get(0)).put("engagedSessions",11);
+        String digest=in(ws1,()->runtime.queryForObject("SELECT s3h_normalized_digest(?::jsonb,?)",String.class,doc.toString(),"https://example.com/"));doc.put("normalizedSha256",digest);
+        var err=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s3_ga4_landing_preview(workspace_id,project_id,id,config_version_id,created_by,expected_origin,receipt,preview_hash,expires_at) VALUES(?,?,?,?,?,?,?::jsonb,?,clock_timestamp())",ws1,project,forged.importId(),config,principal,"https://example.com/",doc.toString(),HASH)));assertTrue(err.getMostSpecificCause().getMessage().contains("inconsistent metrics"));
+        var lines=new StringBuilder("Landing page,Sessions,Engaged sessions\n");for(int i=1;i<=1000;i++)lines.append("/row").append(i).append(",1,1\n");
+        var max=repo.preview(ws1,project,principal,config,"https://example.com/",parser.parse(UUID.randomUUID(),meta,lines.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));assertEquals(1000,max.result().returnedRows());
+        UUID next=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,next);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws1,project);return true;});
+        assertEquals(imported,repo.confirm(ws1,project,principal,preview.previewId(),preview.previewHash(),key));assertEquals("GA4_LANDING_PREVIEW_STALE",assertThrows(Ga4LandingImportRepository.Problem.class,()->repo.confirm(ws1,project,principal,max.previewId(),max.previewHash(),UUID.randomUUID().toString())).code());
+        assertEquals(1,repo.listImports(ws1,project,viewer).total());assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_ga4_landing_preview",Integer.class)));assertEquals(0,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_gsc_page_import WHERE project_id=?",Integer.class,project)));assertEquals(0,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_gsc_query_import WHERE project_id=?",Integer.class,project)));
+        for(String sql:List.of("UPDATE s3_ga4_landing_preview SET receipt='{}'","DELETE FROM s3_ga4_landing_import","TRUNCATE s3_ga4_landing_preview"))assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update(sql)));
+    }
+    @Test void v022StaticSharedRedirectRequiresActualMirrorSourceAndExactDestination()throws Exception{
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V3 topology fixture')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var scopes=new DomainScopeRepository(runtime,new ObjectMapper());
+        var main=in(ws1,()->scopes.createClaim(ws1,project,principal,"example.com"));
+        var www=in(ws1,()->scopes.createClaim(ws1,project,principal,"www.example.com"));
+        String canonical="https://example.com/",mirror="http://example.com/",other="http://www.example.com/",fourth="https://www.example.com/";
+        in(ws1,()->scopes.createScope(ws1,project,principal,List.of(new DomainScopeRepository.Target(canonical,main.id(),null),new DomainScopeRepository.Target(mirror,main.id(),null),new DomainScopeRepository.Target(other,www.id(),null),new DomainScopeRepository.Target(fourth,www.id(),null))));
+        UUID scope=in(ws1,()->runtime.queryForObject("SELECT id FROM s2_scope_version WHERE workspace_id=? AND project_id=?",UUID.class,ws1,project));
+        var json=new ObjectMapper();
+        String draft=json.writeValueAsString(Map.of("workspace_id",ws1,"project_id",project,"scope_version_id",scope,"selected_rule_ids",List.of("M-01","M-X1")));
+        String rules="""
+              [{"ruleId":"M-01","targetUrls":["http://example.com/","http://www.example.com/","https://example.com/","https://www.example.com/"],"evaluatorRevision":"acquired-audit-v1","requiredSources":["HTTP"],"policy":{"canonicalUrl":"https://example.com/","mirrorUrls":["http://example.com/","http://www.example.com/","https://www.example.com/"]}},
+               {"ruleId":"M-X1","targetUrls":["http://example.com/","https://example.com/"],"evaluatorRevision":"static-html-evidence-v1","requiredSources":["HTTP"],"policy":{"ruleId":"M-X1","targets":[{"url":"http://example.com/"},{"url":"https://example.com/"}]}}]
+              """;
+        String roots="""
+              [{"ordinal":1,"rootUrl":"http://example.com/","allowedUrls":["http://example.com/","https://example.com/"],"maxRedirects":3},
+               {"ordinal":2,"rootUrl":"http://www.example.com/","allowedUrls":["http://www.example.com/","https://example.com/"],"maxRedirects":3},
+               {"ordinal":3,"rootUrl":"https://example.com/","allowedUrls":["https://example.com/"],"maxRedirects":0},
+               {"ordinal":4,"rootUrl":"https://www.example.com/","allowedUrls":["https://example.com/","https://www.example.com/"],"maxRedirects":3}]
+              """;
+        String sql="SELECT s2e_validate_preview(jsonb_populate_record(NULL::s2_live_preview,?::jsonb),jsonb_populate_record(NULL::s2_future_audit_draft,?::jsonb))";
+        var preview=json.createObjectNode();preview.put("quota_revision","live-http-audit-v3");preview.set("rule_policy",json.readTree(rules));preview.set("acquisition_roots",json.readTree(roots));
+        assertDoesNotThrow(()->in(ws1,()->runtime.queryForObject(sql,Object.class,preview.toString(),draft)));
+        var badCanonical=preview.deepCopy();var badRoot=(com.fasterxml.jackson.databind.node.ObjectNode)badCanonical.path("acquisition_roots").get(2);badRoot.put("maxRedirects",3);badRoot.putArray("allowedUrls").add(mirror).add(canonical);
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(sql,Object.class,badCanonical.toString(),draft)));
+        var extra=preview.deepCopy();((com.fasterxml.jackson.databind.node.ArrayNode)extra.path("acquisition_roots").get(0).path("allowedUrls")).add(other);
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(sql,Object.class,extra.toString(),draft)));
+        var wrong=preview.deepCopy();((com.fasterxml.jackson.databind.node.ObjectNode)wrong.path("acquisition_roots").get(0)).putArray("allowedUrls").add(mirror).add(other);
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(sql,Object.class,wrong.toString(),draft)));
+    }
+    @Test void v022StaticTypedFactsIndependentGuardAndRestrictedPrivileges()throws Exception{
+        byte[] body="<html><head><meta name=\"keywords\" content=\"seo, test\"><script type=\"application/ld+json\">{bad}</script></head><!-- private comment --></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var policy=new ru.adops.domain.audit.StaticHtmlEvidence.Policy(31536000L,true,0,0,true,Set.of(ru.adops.domain.audit.StaticHtmlEvidence.SchemaType.Organization));
+        var facts=ru.adops.domain.audit.StaticHtmlEvidence.extract(new ru.adops.domain.audit.StaticHtmlEvidence.Response(true,true,200,true,true,List.of(
+            new ru.adops.domain.audit.StaticHtmlEvidence.Header("Content-Type","text/html; charset=UTF-8"),
+            new ru.adops.domain.audit.StaticHtmlEvidence.Header("Strict-Transport-Security","max-age=1")),body),policy);
+        var json=new ObjectMapper();String payload=json.writeValueAsString(facts);
+        String policies="""
+            [{"ruleId":"X-01","target":{"url":"https://example.com/","minHstsSeconds":31536000,"requireIncludeSubdomains":true}},
+             {"ruleId":"M-X1","target":{"url":"https://example.com/"}},{"ruleId":"M-15","target":{"url":"https://example.com/","maxCommentBytes":0,"maxCommentBasisPoints":0}},
+             {"ruleId":"M-21","target":{"url":"https://example.com/"}},{"ruleId":"M-37","target":{"url":"https://example.com/","prohibitKeywordLists":true}},
+             {"ruleId":"M-48a","target":{"url":"https://example.com/","expectedTypes":["Organization"]}}]
+            """;
+        String completion=json.writeValueAsString(Map.of("receipt_sha256",facts.bodySha256(),"body_bytes",body.length,"http_status",200,"tls_verified",true,"complete_body",true));
+        String sql="SELECT s2f_validate_facts(?::jsonb,?::jsonb,jsonb_populate_record(NULL::s2_live_v2_completion,?::jsonb),true)";
+        assertDoesNotThrow(()->runtime.queryForObject(sql,Object.class,payload,policies,completion));
+        assertEquals(ru.adops.domain.audit.StaticHtmlEvidence.LocalVerdict.FAIL,facts.findings().get("X-01").verdict());
+        assertEquals(ru.adops.domain.audit.StaticHtmlEvidence.LocalVerdict.FAIL,facts.findings().get("M-15").verdict());
+        assertEquals(ru.adops.domain.audit.StaticHtmlEvidence.LocalVerdict.FAIL,facts.findings().get("M-37").verdict());
+        assertEquals(ru.adops.domain.audit.StaticHtmlEvidence.LocalVerdict.FAIL,facts.findings().get("M-48a").verdict());
+        var forged=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(payload);
+        ((com.fasterxml.jackson.databind.node.ObjectNode)forged.path("keywords")).put("largestList",1);
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,forged.toString(),policies,completion));
+        // A missing includeSubDomains witness needs a known max-age meeting the frozen minimum.
+        var sub=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(payload);
+        var subFacts=(com.fasterxml.jackson.databind.node.ObjectNode)sub.path("hsts");
+        subFacts.put("reason","HSTS_SUBDOMAINS_REQUIRED");
+        ((com.fasterxml.jackson.databind.node.ArrayNode)sub.path("findings").path("X-01").path("reasons")).set(0,json.getNodeFactory().textNode("HSTS_SUBDOMAINS_REQUIRED"));
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,sub.toString(),policies,completion));
+        subFacts.putNull("maxAgeSeconds");
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,sub.toString(),policies,completion));
+        subFacts.put("maxAgeSeconds",31536000);
+        assertDoesNotThrow(()->runtime.queryForObject(sql,Object.class,sub.toString(),policies,completion));
+        var partial=(com.fasterxml.jackson.databind.node.ObjectNode)sub.deepCopy();
+        var partialFact=(com.fasterxml.jackson.databind.node.ObjectNode)partial.path("hsts");
+        var partialFinding=(com.fasterxml.jackson.databind.node.ObjectNode)partial.path("findings").path("X-01");
+        partialFact.put("localVerdict","PARTIAL").put("reason","HSTS_OBSERVED");
+        partialFinding.put("verdict","PARTIAL");
+        ((com.fasterxml.jackson.databind.node.ArrayNode)partialFinding.path("reasons")).set(0,json.getNodeFactory().textNode("HSTS_OBSERVED"));
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,partial.toString(),policies,completion));
+        partialFact.put("includeSubdomains",true);
+        assertDoesNotThrow(()->runtime.queryForObject(sql,Object.class,partial.toString(),policies,completion));
+        partialFact.put("maxAgeSeconds",1);
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,partial.toString(),policies,completion));
+        partialFact.putNull("maxAgeSeconds").put("state","UNSUPPORTED").put("reason","PARSER_LIMIT");
+        ((com.fasterxml.jackson.databind.node.ArrayNode)partialFinding.path("reasons")).set(0,json.getNodeFactory().textNode("PARSER_LIMIT"));
+        assertDoesNotThrow(()->runtime.queryForObject(sql,Object.class,partial.toString(),policies,completion));
+        partialFact.put("maxAgeSeconds",31536000);
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,partial.toString(),policies,completion));
+        var raw=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(payload);raw.put("rawHtml","secret");
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,raw.toString(),policies,completion));
+        var fakePass=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(payload);fakePass.put("parentMetricPassAuthorized",true);
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,fakePass.toString(),policies,completion));
+        assertFalse(payload.contains("private comment"));assertFalse(payload.contains("seo, test"));
+        new StagingDatabaseRoleGuard(runtime).verify();
+        for(String mutation:List.of("UPDATE s2_live_v3_static_evidence SET normalized_payload='{}'","DELETE FROM s2_live_v3_rule_evidence","TRUNCATE s2_live_v3_static_evidence"))assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update(mutation)));
+    }
+    @Test void v023PriorV2HashAndRunReplayUnchanged(){
+        var stored=new StoredImportRepository(runtime,new ObjectMapper().findAndRegisterModules(),new DataSourceTransactionManager(runtimeSource));
+        assertEquals("stored-import-evaluator-v2",oldV2Plan.evaluatorRevision());
+        assertEquals(oldV2Plan,stored.getPlan(oldWs,oldProject,oldActor,oldV2Plan.planId()));
+        assertEquals(oldV2Run,stored.launch(oldWs,oldProject,oldActor,oldV2Plan.planId(),oldV2Plan.planHash(),oldV2Key,(p,d)->{throw new AssertionError("historical replay must not evaluate");}));
+    }
+    @Test void v023ManualQueryAndPairedGa4WitnessesUnderRestrictedRole()throws Exception{
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V23 audit fixture')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var mapper=new ObjectMapper().findAndRegisterModules().disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);var manager=new DataSourceTransactionManager(runtimeSource);
+        var qr=new GscQueryImportRepository(runtime,mapper,manager);var qp=new ru.adops.app.connector.gsc.GscQueryCsvParser(new ru.adops.app.connector.gsc.GscQueryCsvParser.Binding(ws1,project,config,"example.com"),java.time.Clock.systemUTC());
+        var qEnd=java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).minusDays(7);
+        var qMeta=new ru.adops.app.connector.gsc.GscQueryCsvParser.Metadata("sc-domain:example.com",qEnd.minusDays(27),qEnd,ru.adops.app.connector.gsc.SearchConsoleConnector.SearchType.WEB,ru.adops.app.connector.gsc.SearchConsoleConnector.Scope.OVERALL,true,null,null,true,ru.adops.app.connector.gsc.GscQueryCsvParser.CsvLocale.EN,ru.adops.app.connector.gsc.GscQueryCsvParser.Delimiter.COMMA,ru.adops.app.connector.gsc.GscQueryCsvParser.Decimal.DOT,ru.adops.app.connector.gsc.GscQueryCsvParser.CtrFormat.PERCENT_SUFFIX,new ru.adops.app.connector.gsc.GscQueryCsvParser.Mapping(0,1,2,3,4));
+        var q=qr.preview(ws1,project,principal,config,"example.com",qp.parse(UUID.randomUUID(),qMeta,"Query,Clicks,Impressions,CTR,Position\nabove threshold,10,100,10%,4\nbelow threshold,0,99,0%,20\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        UUID qId=qr.confirm(ws1,project,principal,q.previewId(),q.previewHash(),UUID.randomUUID().toString()).importId();
+        var gr=new Ga4LandingImportRepository(runtime,mapper,manager);var gp=new ru.adops.app.connector.ga4.Ga4LandingCsvParser(new ru.adops.app.connector.ga4.Ga4LandingCsvParser.Binding(ws1,project,config,"https://example.com/"),java.time.Clock.systemUTC());
+        var end=java.time.LocalDate.now(java.time.ZoneId.of("America/New_York")).minusDays(7);var start=end.minusDays(27);
+        var quality=ru.adops.app.connector.ga4.Ga4LandingCsvParser.QualityDeclaration.NOT_APPLIED;
+        java.util.function.BiFunction<java.time.LocalDate,java.time.LocalDate,ru.adops.app.connector.ga4.Ga4LandingCsvParser.Metadata> meta=(a,b)->new ru.adops.app.connector.ga4.Ga4LandingCsvParser.Metadata("123456789","America/New_York","https://example.com/",a,b,"google","organic",true,true,quality,quality,ru.adops.app.connector.ga4.Ga4LandingCsvParser.CsvLocale.EN,ru.adops.app.connector.ga4.Ga4LandingCsvParser.Delimiter.COMMA,new ru.adops.app.connector.ga4.Ga4LandingCsvParser.Mapping(0,1,2));
+        var current=gr.preview(ws1,project,principal,config,"https://example.com/",gp.parse(UUID.randomUUID(),meta.apply(start,end),"Landing page,Sessions,Engaged sessions\n/private?a=secret,10,5\n/stable,15,5\n/unmatched?a=secret,5,2\n(not set),20,1\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var baseline=gr.preview(ws1,project,principal,config,"https://example.com/",gp.parse(UUID.randomUUID(),meta.apply(start.minusDays(28),start.minusDays(1)),"Landing page,Sessions,Engaged sessions\n/private?a=secret,20,7\n/stable,15,5\n/unmatched?b=secret,9,3\n(not set),30,2\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertEquals(current.result().rows().getFirst().landingPathSha256(),baseline.result().rows().getFirst().landingPathSha256());
+        assertNotEquals(current.result().rows().get(2).landingPathSha256(),baseline.result().rows().get(2).landingPathSha256(),"Different query strings must not join by base path");
+        UUID currentId=gr.confirm(ws1,project,principal,current.previewId(),current.previewHash(),UUID.randomUUID().toString()).importId(),baselineId=gr.confirm(ws1,project,principal,baseline.previewId(),baseline.previewHash(),UUID.randomUUID().toString()).importId();
+        var stored=new StoredImportRepository(runtime,mapper,manager);var selections=List.of(new StoredImportRepository.SourceSelection("GSC_QUERY_CSV",qId),new StoredImportRepository.SourceSelection("GA4_LANDING_CURRENT_CSV",currentId),new StoredImportRepository.SourceSelection("GA4_LANDING_BASELINE_CSV",baselineId));
+        assertThrows(StoredImportRepository.Problem.class,()->stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("N-11"),List.of(selections.get(1),new StoredImportRepository.SourceSelection("GA4_LANDING_BASELINE_CSV",currentId)),14,List.of()));
+        var plan=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("N-07","N-11"),selections,14,List.of());
+        assertEquals("stored-import-evaluator-v3",plan.evaluatorRevision());assertEquals(List.of("N-07","N-11"),plan.supportedRuleIds());
+        var queryGood=new StoredImportRepository.EvidenceRef("GSC_QUERY_CSV",qId,"QUERY",1);var queryBad=new StoredImportRepository.EvidenceRef("GSC_QUERY_CSV",qId,"QUERY",2);
+        var c=new StoredImportRepository.EvidenceRef("GA4_LANDING_CURRENT_CSV",currentId,"LANDING",1);var b=new StoredImportRepository.EvidenceRef("GA4_LANDING_BASELINE_CSV",baselineId,"LANDING",1);
+        var cStable=new StoredImportRepository.EvidenceRef("GA4_LANDING_CURRENT_CSV",currentId,"LANDING",2);var bStable=new StoredImportRepository.EvidenceRef("GA4_LANDING_BASELINE_CSV",baselineId,"LANDING",2);
+        var queryOutcome=new StoredImportRepository.Outcome("N-07","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_QUERY_OPPORTUNITY"),List.of(),List.of(queryGood),1,0);
+        var ga4Outcome=new StoredImportRepository.Outcome("N-11","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_GA4_LOWER_RETAINED_SESSIONS"),List.of(),List.of(c,b,cStable,bStable),4,0);
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(new StoredImportRepository.Outcome("N-07","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_QUERY_OPPORTUNITY"),List.of(),List.of(queryBad),1,0),ga4Outcome)));
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(queryOutcome,new StoredImportRepository.Outcome("N-11","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_GA4_LOWER_RETAINED_SESSIONS"),List.of(),List.of(c),1,0))));
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(queryOutcome,new StoredImportRepository.Outcome("N-11","COMPLETED","FAIL",false,List.of("OWNER_DECLARED_GA4_LOWER_RETAINED_SESSIONS"),List.of(),List.of(c,b),2,0))));
+        // Full retained sample counts: a trusted writer still cannot inflate cardinality, hide an informative result, or omit the lower pair.
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(new StoredImportRepository.Outcome("N-07","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_QUERY_OPPORTUNITY"),List.of(),List.of(queryGood),2,1),ga4Outcome)));
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(new StoredImportRepository.Outcome("N-07","COMPLETED","NO_DATA",false,List.of("SOURCE_UNAVAILABLE"),List.of(),List.of(),0,0),ga4Outcome)));
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(queryOutcome,new StoredImportRepository.Outcome("N-11","COMPLETED","NO_DATA",false,List.of("SOURCE_UNAVAILABLE"),List.of(),List.of(),0,0))));
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(queryOutcome,new StoredImportRepository.Outcome("N-11","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_GA4_COMPARABLE_RETAINED_SESSIONS"),List.of(),List.of(cStable,bStable),4,2))));
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(queryOutcome,new StoredImportRepository.Outcome("N-11","COMPLETED","PARTIAL",false,List.of("OWNER_DECLARED_GA4_LOWER_RETAINED_SESSIONS"),List.of(),List.of(c,b,cStable,bStable),6,2))));
+        String key=UUID.randomUUID().toString();var run=stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),key,(p,d)->List.of(queryOutcome,ga4Outcome));
+        assertEquals("stored-import-evaluator-v3",run.evaluatorRevision());assertEquals(2,run.verdictCounts().get("PARTIAL"));var evidence=stored.evidence(ws1,project,principal,run.runId());assertEquals(5,evidence.size());assertTrue(evidence.stream().allMatch(x->x.analyticsRow()!=null));assertFalse(mapper.writeValueAsString(evidence).contains("/private"));assertFalse(mapper.writeValueAsString(evidence).contains("above threshold"));
+        assertEquals(run,stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),key,(p,d)->{throw new AssertionError("replay");}));assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,run.runId())));
+    }
+    @Test void v024ContentIndependentTypedFactsAndNoRawOrMutablePrivileges()throws Exception{
+        String target="https://example.com/llms.txt",entity=target+"#company",href=ru.adops.domain.audit.StaticContentEvidence.sha256("/bad%GG");
+        var type=ru.adops.domain.audit.StaticContentEvidence.SchemaType.Organization;
+        String idHash=ru.adops.domain.audit.StaticContentEvidence.canonicalCompanyIdentitySha256(entity),nameHash=ru.adops.domain.audit.StaticContentEvidence.canonicalCompanyFactSha256(ru.adops.domain.audit.StaticContentEvidence.CompanyField.NAME,"Expected");
+        String phoneHash=ru.adops.domain.audit.StaticContentEvidence.sha256("tel:+12345678"),mailHash=ru.adops.domain.audit.StaticContentEvidence.sha256("mailto:a@example.com");
+        var policy=new ru.adops.domain.audit.StaticContentEvidence.Policy(Set.of(href),true,true,new ru.adops.domain.audit.StaticContentEvidence.SchemaTemplate(ru.adops.domain.audit.StaticContentEvidence.SchemaType.Article,Set.of(ru.adops.domain.audit.StaticContentEvidence.Property.HEADLINE)),new ru.adops.domain.audit.StaticContentEvidence.ContactPolicy(Set.of(phoneHash)),new ru.adops.domain.audit.StaticContentEvidence.ContactPolicy(Set.of(mailHash)),new ru.adops.domain.audit.StaticContentEvidence.CompanyPolicy(type,idHash,Map.of(ru.adops.domain.audit.StaticContentEvidence.CompanyField.NAME,nameHash)),true,new ru.adops.domain.audit.StaticContentEvidence.ResourcePolicy(Set.of("https://example.com/")));
+        var xml=new TreeMap<String,Map<String,Object>>();xml.put("M-30",Map.of("url",target,"expectedRawInternalHrefHashes",List.of(href)));xml.put("M-36",Map.of("url",target));xml.put("M-44",Map.of("url",target));xml.put("M-48b",Map.of("url",target,"expectedType","Article","requiredProperties",List.of("HEADLINE")));xml.put("M-54",Map.of("url",target,"approvedCanonicalHashes",List.of(phoneHash)));xml.put("M-55",Map.of("url",target,"approvedCanonicalHashes",List.of(mailHash)));xml.put("M-72",Map.of("url",target,"type","Organization","idSha256",idHash,"expectedHashes",Map.of("NAME",nameHash)));xml.put("M-73",Map.of("url",target,"llmsRequired",true));xml.put("X-02",Map.of("url",target,"allowedOrigins",List.of("https://example.com/")));
+        var json=new ObjectMapper();String policies=json.writeValueAsString(xml.entrySet().stream().map(e->Map.of("ruleId",e.getKey(),"target",e.getValue())).toList());
+        for(var e:xml.entrySet()){
+            var row=Map.of("ruleId",e.getKey(),"targetUrls",List.of(target),"evaluatorRevision","static-content-evidence-v1","requiredSources",List.of("HTTP"),"policy",Map.of("ruleId",e.getKey(),"targets",List.of(e.getValue())));
+            assertDoesNotThrow(()->runtime.queryForObject("SELECT s2g_validate_content_policy(?::jsonb)",Object.class,json.writeValueAsString(row)));
+        }
+        String body="""
+             <html><head><script type='application/ld+json'>{"@context":"https://schema.org","@type":"Organization","@id":"%s","name":"Different"}</script><script type='application/ld+json'>{"@context":"https://schema.org","@type":"Article","headline":"Fixture"}</script></head><body><h1>A</h1><h3></h3><p><strong>hello</strong> world</p><a href='/bad%%GG'>link</a><a href='tel:+12345678'>call</a><a href='mailto:a@example.com'>mail</a><img src='https://other.example/a.png'></body></html>
+             """.formatted(entity);
+        byte[] raw=body.getBytes(java.nio.charset.StandardCharsets.UTF_8);var facts=ru.adops.domain.audit.StaticContentEvidence.extract(new ru.adops.domain.audit.StaticContentEvidence.Response(target,true,true,200,true,true,List.of(new ru.adops.domain.audit.StaticHtmlEvidence.Header("content-type","text/html; charset=UTF-8")),raw),policy);
+        String payload=json.writeValueAsString(facts),completion=json.writeValueAsString(Map.of("receipt_sha256",facts.bodySha256(),"body_bytes",raw.length,"http_status",200,"tls_verified",true,"complete_body",true));String sql="SELECT s2g_validate_facts(?::jsonb,?::jsonb,jsonb_populate_record(NULL::s2_live_v2_completion,?::jsonb),?)";
+        assertDoesNotThrow(()->runtime.queryForObject(sql,Object.class,payload,policies,completion,target));
+        assertEquals(ru.adops.domain.audit.StaticContentEvidence.LocalVerdict.FAIL,facts.findings().get("M-30").verdict());assertEquals(ru.adops.domain.audit.StaticContentEvidence.LocalVerdict.FAIL,facts.findings().get("M-72").verdict());assertEquals(ru.adops.domain.audit.StaticContentEvidence.LocalVerdict.FAIL,facts.findings().get("M-73").verdict());
+        var changed=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(payload);((com.fasterxml.jackson.databind.node.ObjectNode)changed.path("company")).put("allIdsCanonicalAbsolute",false);
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,changed.toString(),policies,completion,target));
+        var forged=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(payload);forged.put("rawHtml","secret");assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,forged.toString(),policies,completion,target));
+        var missing=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(payload);((com.fasterxml.jackson.databind.node.ObjectNode)missing.path("findings").path("M-72")).putArray("missingSources").add("RENDERED_DOM");
+        assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,missing.toString(),policies,completion,target));
+        var bad=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(payload);((com.fasterxml.jackson.databind.node.ObjectNode)bad.path("links")).put("malformedExpected",0);assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,bad.toString(),policies,completion,target));
+        assertFalse(payload.contains("tel:+12345678"));assertFalse(payload.contains("a@example.com"));assertFalse(payload.contains("/bad%GG"));assertFalse(payload.contains("Different"));assertFalse(payload.contains("other.example"));
+        new StagingDatabaseRoleGuard(runtime).verify();
+        for(String mutation:List.of("UPDATE s2_live_v4_content_evidence SET normalized_payload='{}'","DELETE FROM s2_live_v4_rule_evidence","TRUNCATE s2_live_v4_content_evidence"))assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update(mutation)));
+    }
+    @Test void v025PriorV3PlanAndRunReplayUnchanged(){
+        var stored=new StoredImportRepository(runtime,new ObjectMapper().findAndRegisterModules(),new DataSourceTransactionManager(runtimeSource));
+        assertEquals("stored-import-evaluator-v3",oldV3Plan.evaluatorRevision());assertEquals(oldV3Plan,stored.getPlan(oldWs,oldProject,oldActor,oldV3Plan.planId()));
+        assertEquals(oldV3Run,stored.launch(oldWs,oldProject,oldActor,oldV3Plan.planId(),oldV3Plan.planHash(),oldV3Key,(p,d)->{throw new AssertionError("historical replay must not evaluate");}));
+    }
+    @Test void v025ProviderWitnessCategoriesAndExactBoundedInventory(){
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V25 provider fixture')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var manager=new DataSourceTransactionManager(runtimeSource);var mapper=new ObjectMapper().findAndRegisterModules();var repo=new CrawlSeoImportRepository(runtime,mapper,manager);
+        var b=new CrawlSeoConnector.Binding(ws1,project,UUID.randomUUID(),URI.create("https://provider.example.com"),"lab-ref",CrawlSeoConnector.VERSION,"site1","example.com");
+        var queued=repo.create(b,HASH,principal,"crawl-v25",UUID.randomUUID().toString(),config,b.siteId(),b.expectedDomain(),HASH);var claim=repo.claim(b,HASH).orElseThrow();var intent=repo.reserveRead(claim,b,HASH);
+        var issues=new ArrayList<CrawlSeoConnector.Issue>();for(int i=1;i<=101;i++)issues.add(new CrawlSeoConnector.Issue(CrawlSeoConnector.Severity.WARNING,CrawlSeoConnector.IssueType.MISSING_SCHEMA,String.format("%064x",i),true));
+        issues.add(new CrawlSeoConnector.Issue(CrawlSeoConnector.Severity.WARNING,CrawlSeoConnector.IssueType.LLMS_TXT_INVALID,HASH,true));issues.add(new CrawlSeoConnector.Issue(CrawlSeoConnector.Severity.WARNING,CrawlSeoConnector.IssueType.MISSING_CANONICAL,"b".repeat(64),true));
+        var at=java.time.Instant.now().minusSeconds(1);var receipt=new CrawlSeoConnector.Receipt(ws1,project,b.connectorId(),queued.id(),CrawlSeoConnector.VERSION,CrawlSeoConnector.REVISION,b.siteId(),"crawl-v25",b.origin().resolve("/api/v1/sites/site1/crawls/crawl-v25/issues?limit=500"),java.time.Instant.now(),at.minusSeconds(10),at,1,103,80,103,Map.of(CrawlSeoConnector.Severity.CRITICAL,0L,CrawlSeoConnector.Severity.WARNING,103L,CrawlSeoConnector.Severity.INFO,0L),0,null,500,CrawlSeoConnector.Coverage.COMPLETE_VISIBLE_ISSUE_LIST,issues,HASH,123);assertTrue(repo.complete(claim,intent.intentId(),b,HASH,receipt));
+        var stored=new StoredImportRepository(runtime,mapper,manager);var plan=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("F-03","M-12","N-07","M-V3"),List.of(new StoredImportRepository.SourceSelection("CRAWLSEO",queued.id())),90,List.of());
+        assertEquals("stored-import-evaluator-v4",plan.evaluatorRevision());assertEquals(List.of("F-03","M-12","M-V3","N-07"),plan.supportedRuleIds());
+        var refs=new ArrayList<StoredImportRepository.EvidenceRef>();for(int i=1;i<=99;i++)refs.add(new StoredImportRepository.EvidenceRef("CRAWLSEO",queued.id(),"ISSUE",i));refs.add(new StoredImportRepository.EvidenceRef("CRAWLSEO",queued.id(),"ISSUE",102));
+        var missingF=List.of("API_INVENTORY","LLMS_CONTENT","RELEASE_MATCH","SCHEMA_VALIDATOR","VISIBLE_CONTENT");var reasonsF=List.of("PROVIDER_LLMS_CANDIDATE","PROVIDER_SCHEMA_CANDIDATE");
+        var f=new StoredImportRepository.Outcome("F-03","COMPLETED","PARTIAL",false,reasonsF,missingF,refs,102,2);
+        var m=new StoredImportRepository.Outcome("M-12","COMPLETED","PARTIAL",false,List.of("PROVIDER_CANONICAL_MISSING"),List.of("GOOGLE_CANONICAL","PARAMETER_POLICY","URL_INSPECTION","USER_CANONICAL"),List.of(new StoredImportRepository.EvidenceRef("CRAWLSEO",queued.id(),"ISSUE",103)),1,0);
+        var absent=new StoredImportRepository.Outcome("M-V3","COMPLETED","NO_DATA",false,List.of("SOURCE_MISSING_OR_STALE"),List.of("CITATION_CLASSIFICATION","CITATION_TEXT","FRESH_COMPATIBLE_IMPORT","MARKET_FILTERS","REPEATED_RUNS"),List.of(),0,0);
+        var oldAbsent=new StoredImportRepository.Outcome("N-07","COMPLETED","NO_DATA",false,List.of("SOURCE_MISSING_OR_STALE"),List.of(),List.of(),0,0);
+        var wrong=new ArrayList<>(refs);wrong.set(99,new StoredImportRepository.EvidenceRef("CRAWLSEO",queued.id(),"ISSUE",100));
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(new StoredImportRepository.Outcome("F-03","COMPLETED","PARTIAL",false,reasonsF,missingF,wrong,102,2),m,absent,oldAbsent)));
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(new StoredImportRepository.Outcome("F-03","COMPLETED","NO_DATA",false,List.of("SOURCE_MISSING_OR_STALE"),missingF,List.of(),0,0),m,absent,oldAbsent)));
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),UUID.randomUUID().toString(),(p,d)->List.of(new StoredImportRepository.Outcome("F-03","COMPLETED","PARTIAL",false,List.of("PROVIDER_SCHEMA_CANDIDATE"),missingF,refs,102,2),m,absent,oldAbsent)));
+        String key=UUID.randomUUID().toString();var run=stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),key,(p,d)->List.of(f,m,absent,oldAbsent));assertEquals("stored-import-evaluator-v4",run.evaluatorRevision());assertEquals(2,run.verdictCounts().get("PARTIAL"));assertEquals(2,run.verdictCounts().get("NO_DATA"));assertEquals(101,stored.evidence(ws1,project,principal,run.runId()).size());assertEquals(run,stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),key,(p,d)->{throw new AssertionError("replay");}));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,run.runId())));
+    }
+    @Test void v026StructureExactTypedWitnessesAndRestrictedPrivileges()throws Exception{
+        String target="https://example.com/section/test-test",relativeHash=ru.adops.domain.audit.StaticStructureEvidence.sha256("../wrong"),expectedHash=ru.adops.domain.audit.StaticStructureEvidence.sha256("https://example.com/right"),sectionHash=ru.adops.domain.audit.StaticStructureEvidence.sha256("https://example.com/x"),anchorHash=ru.adops.domain.audit.StaticStructureEvidence.normalizedAnchorHash("More details"),itemHash=ru.adops.domain.audit.StaticStructureEvidence.sha256("https://example.com/"),nameHash=ru.adops.domain.audit.StaticStructureEvidence.sha256("Home"),imageHash=ru.adops.domain.audit.StaticStructureEvidence.sha256("/logo.svg"),externalHash=ru.adops.domain.audit.StaticStructureEvidence.sha256("https://partner.example/item"),alternateHash=ru.adops.domain.audit.StaticStructureEvidence.sha256("https://example.com/en");
+        var policy=new ru.adops.domain.audit.StaticStructureEvidence.Policy(Map.of(relativeHash,expectedHash),Set.of(sectionHash),new ru.adops.domain.audit.StaticStructureEvidence.PathPolicy(1,10,Set.of()),Set.of(anchorHash),List.of(new ru.adops.domain.audit.StaticStructureEvidence.BreadcrumbItem(1,itemHash,nameHash)),new ru.adops.domain.audit.StaticStructureEvidence.ImagePolicy(1,2,Set.of(imageHash)),true,Map.of(externalHash,Set.of(ru.adops.domain.audit.StaticStructureEvidence.RelToken.SPONSORED,ru.adops.domain.audit.StaticStructureEvidence.RelToken.NOFOLLOW)),Map.of("en",alternateHash),new ru.adops.domain.audit.StaticStructureEvidence.SnippetPolicy(true,true,20,true),null);
+        var selected=new TreeMap<String,Map<String,Object>>();selected.put("M-22",Map.of("url",target,"expectedRelativeHrefTargets",Map.of(relativeHash,expectedHash)));selected.put("M-29",Map.of("url",target,"expectedSectionUrlHashes",List.of(sectionHash)));selected.put("M-32",Map.of("url",target,"maxPathTokenOccurrences",1,"maxPathChars",10,"excludedTokenHashes",List.of()));selected.put("M-39",Map.of("url",target,"genericAnchorTextHashes",List.of(anchorHash)));selected.put("M-40",Map.of("url",target,"expectedItems",List.of(Map.of("position",1,"itemSha256",itemHash,"nameSha256",nameHash))));selected.put("M-42",Map.of("url",target,"maxTokenOccurrences",1,"maxCommaPhrases",2,"excludedImageSrcHashes",List.of(imageHash)));selected.put("M-43",Map.of("url",target));selected.put("M-45",Map.of("url",target,"registeredExternalTargets",Map.of(externalHash,List.of("nofollow","sponsored"))));selected.put("M-49",Map.of("url",target,"expectedAlternates",Map.of("en",alternateHash)));selected.put("M-67",Map.of("url",target,"requireIndexableDeclaration",true,"requireSnippetAllowed",true,"minSnippetChars",20,"prohibitDataNosnippet",true));
+        String body="""
+             <html><head><link rel='alternate' hreflang='en' href='https://example.com/en'><meta name='robots' content='noindex,max-snippet:10'><script type='application/ld+json'>{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://example.com/"}]}</script></head><body><a href='../wrong'>One</a><a href='/x'>More details</a><img src='/logo.svg' alt='logo'><img src='/product' alt='green green, red, blue' title='Title'><div hidden style='display:none; visibility:hidden' data-nosnippet>Private content</div><a href='https://partner.example/item' rel='ugc'>Two</a></body></html>
+             """;
+        var json=new ObjectMapper();
+        String policies=json.writeValueAsString(selected.entrySet().stream().map(e->Map.of("ruleId",e.getKey(),"target",e.getValue())).toList());
+        for(var e:selected.entrySet()){
+            var row=Map.of("ruleId",e.getKey(),"targetUrls",List.of(target),"evaluatorRevision","static-structure-evidence-v1","requiredSources",List.of("HTTP"),"policy",Map.of("ruleId",e.getKey(),"targets",List.of(e.getValue())));
+            assertDoesNotThrow(()->runtime.queryForObject("SELECT s2h_validate_structure_policy(?::jsonb)",Object.class,json.writeValueAsString(row)));
+        }
+        byte[] raw=body.getBytes(java.nio.charset.StandardCharsets.UTF_8);var facts=ru.adops.domain.audit.StaticStructureEvidence.extract(new ru.adops.domain.audit.StaticContentEvidence.Response(target,true,true,200,true,true,List.of(new ru.adops.domain.audit.StaticHtmlEvidence.Header("content-type","text/html; charset=UTF-8")),raw),policy);
+        var payloadTree=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(facts);((com.fasterxml.jackson.databind.node.ObjectNode)payloadTree.path("findings")).retain(selected.keySet());String payload=payloadTree.toString(),completion=json.writeValueAsString(Map.of("receipt_sha256",facts.bodySha256(),"body_bytes",raw.length,"http_status",200,"tls_verified",true,"complete_body",true));String sql="SELECT s2h_validate_facts(?::jsonb,?::jsonb,jsonb_populate_record(NULL::s2_live_v2_completion,?::jsonb),?)";
+        assertDoesNotThrow(()->runtime.queryForObject(sql,Object.class,payload,policies,completion,target));assertEquals(ru.adops.domain.audit.StaticStructureEvidence.LocalVerdict.FAIL,facts.findings().get("M-22").verdict());
+        var changed=payloadTree.deepCopy();((com.fasterxml.jackson.databind.node.ObjectNode)changed.path("relative")).put("baseAmbiguous",true);assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,changed.toString(),policies,completion,target));
+        var forged=payloadTree.deepCopy();forged.put("rawHtml","secret");assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,forged.toString(),policies,completion,target));
+        var path=payloadTree.deepCopy();((com.fasterxml.jackson.databind.node.ObjectNode)path.path("urlPath")).put("maxOccurrences",1);assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,path.toString(),policies,completion,target));
+        var missing=payloadTree.deepCopy();((com.fasterxml.jackson.databind.node.ObjectNode)missing.path("findings").path("M-22")).putArray("missingSources").add("RENDERED_DOM");assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,missing.toString(),policies,completion,target));
+        assertFalse(payload.contains("Private content"));assertFalse(payload.contains("../wrong"));assertFalse(payload.contains("partner.example"));assertFalse(payload.contains("More details"));
+        String robots="https://example.com/robots.txt";var robotPolicy=new ru.adops.domain.audit.StaticStructureEvidence.Policy(null,null,null,null,null,null,false,null,null,null,Map.of("*",Map.of(ru.adops.domain.audit.StaticStructureEvidence.SignalCategory.SEARCH,ru.adops.domain.audit.StaticStructureEvidence.SignalValue.YES,ru.adops.domain.audit.StaticStructureEvidence.SignalCategory.AI_TRAIN,ru.adops.domain.audit.StaticStructureEvidence.SignalValue.NO)));
+        String robotPolicies=json.writeValueAsString(List.of(Map.of("ruleId","M-71","target",Map.of("url",robots,"expectedSignals",Map.of("*",Map.of("search","YES","ai-train","NO"))))));
+        for(int status:List.of(200,404)){
+            byte[] robotRaw=(status==200?"User-agent: *\nContent-Signal: search=yes, ai-train=yes\n":"missing").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            var robotFacts=ru.adops.domain.audit.StaticStructureEvidence.extract(new ru.adops.domain.audit.StaticContentEvidence.Response(robots,true,true,status,true,true,List.of(new ru.adops.domain.audit.StaticHtmlEvidence.Header("content-type","text/plain; charset=UTF-8")),robotRaw),robotPolicy);
+            var robotDoc=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(robotFacts);((com.fasterxml.jackson.databind.node.ObjectNode)robotDoc.path("findings")).retain("M-71");
+            String robotCompletion=json.writeValueAsString(Map.of("receipt_sha256",robotFacts.bodySha256(),"body_bytes",robotRaw.length,"http_status",status,"tls_verified",true,"complete_body",true));
+            assertDoesNotThrow(()->runtime.queryForObject(sql,Object.class,robotDoc.toString(),robotPolicies,robotCompletion,robots));
+            if(status==404){((com.fasterxml.jackson.databind.node.ObjectNode)robotDoc.path("contentSignals")).put("unspecifiedExpected",2);assertThrows(DataAccessException.class,()->runtime.queryForObject(sql,Object.class,robotDoc.toString(),robotPolicies,robotCompletion,robots));}
+        }
+        new StagingDatabaseRoleGuard(runtime).verify();for(String mutation:List.of("UPDATE s2_live_v5_structure_evidence SET normalized_payload='{}'","DELETE FROM s2_live_v5_rule_evidence","TRUNCATE s2_live_v5_structure_evidence"))assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update(mutation)));
+    }
+    @Test void v027GraphScopedExactStoredReadAndImmutableReceipt(){
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Canonry graph Stage project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://www.example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var manager=new DataSourceTransactionManager(runtimeSource);var repo=new CanonryGraphImportRepository(runtime,new ObjectMapper(),manager);
+        var b=new ru.adops.app.connector.canonry.CanonryGraphConnector.Binding(ws1,project,UUID.randomUUID(),URI.create("https://canonry.internal:8443"),"lab-ref",ru.adops.app.connector.canonry.CanonryGraphConnector.VERSION,"project1","provider_id","www.example.com","example.com",config);
+        String key=UUID.randomUUID().toString();var queued=repo.create(b,HASH,principal,"run1",key,config,b.providerProjectId(),b.providerProjectName(),b.expectedDomain(),b.providerSiteKey(),HASH);
+        assertEquals(queued,repo.replay(ws1,project,principal,b.connectorId(),"run1",key,config,b.providerProjectId(),b.providerProjectName(),b.expectedDomain(),b.providerSiteKey(),HASH).orElseThrow());
+        var claim=repo.claim(b,HASH).orElseThrow();assertTrue(repo.current(claim,b,HASH));
+        var request=new ru.adops.app.connector.canonry.CanonryGraphConnector.Request(ws1,project,b.connectorId(),queued.id(),"run1");
+        // Freeze one selected-run timestamp for all six responses; fixture derives the UTC date from it.
+        var observedAt=java.time.Instant.now().minus(java.time.Duration.ofDays(2)).truncatedTo(java.time.temporal.ChronoUnit.DAYS);
+        var graph=new ru.adops.app.connector.canonry.CanonryGraphConnector(b,get->{
+            assertTrue(repo.current(claim,b,HASH));var intent=repo.reserveRead(claim,b,HASH,get);assertTrue(intent.allowed());assertTrue(intent.newlyIssued());assertTrue(repo.current(claim,b,HASH));
+            var prior=repo.reserveRead(claim,b,HASH,get);assertFalse(prior.allowed());assertFalse(prior.newlyIssued());
+            var reply=ru.adops.app.connector.canonry.CanonryGraphWorkflowFixture.response(b,request,get,observedAt);
+            assertTrue(repo.completeRead(claim,intent.intentId(),b,HASH,"COMPLETE",FixtureRegistry.sha(reply.body()),reply.body().length,reply.fetchedAt()));return reply;
+        },java.time.Clock.systemUTC());
+        var receipt=graph.importExisting(request);assertEquals(6,receipt.sources().size());assertEquals(2,receipt.pages().size());assertEquals(1,receipt.edges().size());assertFalse(receipt.authorizesMetricPass());
+        assertEquals(observedAt,receipt.observedAt());
+        assertTrue(repo.finish(claim,b,HASH,receipt));assertFalse(repo.current(claim,b,HASH));var saved=repo.get(ws1,project,queued.id(),principal).orElseThrow();assertEquals("COMPLETED",saved.run().status());assertEquals(receipt,saved.result().receipt());assertFalse(saved.result().authorizesMetricPass());
+        assertEquals(6,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_graph_intent WHERE import_id=?",Integer.class,queued.id())));assertEquals(6,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_graph_response WHERE import_id=? AND http_status=200",Integer.class,queued.id())));assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_graph_result WHERE import_id=?",Integer.class,queued.id())));
+        assertEquals(saved.run(),repo.replay(ws1,project,principal,b.connectorId(),"run1",key,config,b.providerProjectId(),b.providerProjectName(),b.expectedDomain(),b.providerSiteKey(),HASH).orElseThrow());
+        assertThrows(CanonryGraphImportRepository.Problem.class,()->repo.replay(ws1,project,principal,b.connectorId(),"run2",key,config,b.providerProjectId(),b.providerProjectName(),b.expectedDomain(),b.providerSiteKey(),HASH));
+        String raw=in(ws1,()->runtime.queryForObject("SELECT receipt::text FROM s3_canonry_graph_result WHERE import_id=?",String.class,queued.id()));assertFalse(raw.contains("https://www.example.com/"));assertFalse(raw.contains("lab-ref"));assertFalse(raw.contains("anchor text"));
+        var stored=new StoredImportRepository(runtime,new ObjectMapper().findAndRegisterModules(),manager);
+        var page0=receipt.pages().getFirst();var page1=receipt.pages().get(1);
+        var policies=List.of(new CanonryGraphEvaluator.Policy("M-31",List.of(new CanonryGraphEvaluator.HierarchyTarget(page0.urlSha256(),page0.parentPathSha256())),null,null),
+             new CanonryGraphEvaluator.Policy("M-38",null,List.of(page1.urlSha256()),null),
+             new CanonryGraphEvaluator.Policy("M-46",null,null,List.of(new CanonryGraphEvaluator.PaginationPair(page0.urlSha256(),page1.urlSha256()))));
+        var selection=List.of(new StoredImportRepository.SourceSelection("CANONRY_GRAPH",queued.id()));
+        var plan=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-31","M-38","M-46"),selection,90,List.of(),policies);
+        assertEquals("stored-import-evaluator-v5",plan.evaluatorRevision());assertEquals("FRESH",plan.sources().getFirst().freshness());assertEquals(policies,plan.graphPolicies());
+        assertEquals(plan,stored.getPlan(ws1,project,principal,plan.planId()));assertThrows(StoredImportRepository.Problem.class,()->stored.getPlan(ws2,project,principal,plan.planId()));
+        StoredImportRepository.Evaluator evaluate=(p0,data)->p0.ruleIds().stream().map(rid->{
+            var policy=p0.graphPolicies().stream().filter(x->x.ruleId().equals(rid)).findFirst().orElse(null);
+            var o=CanonryGraphEvaluator.evaluate(rid,policy,new CanonryGraphEvaluator.Selection(ws1,project,config,queued.id(),p0.sources().getFirst().normalizedSha256(),p0.createdAt(),p0.maxAgeDays()),receipt);
+            return new StoredImportRepository.Outcome(rid,"COMPLETED",o.verdict(),o.complete(),o.reasonCodes(),o.missingSources(),o.evidence().stream().map(e->new StoredImportRepository.EvidenceRef("CANONRY_GRAPH",queued.id(),e.kind(),e.ordinal())).toList(),o.matchedEvidenceCount(),o.omittedEvidenceCount());
+        }).toList();
+        var runKey=UUID.randomUUID().toString();
+        assertThrows(DataAccessException.class,()->stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),runKey,(p0,data)->evaluate.evaluate(p0,data).stream().map(o->o.ruleId().equals("M-38")?new StoredImportRepository.Outcome(o.ruleId(),o.status(),"FAIL",false,o.reasonCodes(),o.missingSources(),o.evidence(),o.matchedEvidenceCount(),o.omittedEvidenceCount()):o).toList()));
+        var audited=stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),runKey,evaluate);assertEquals(audited,stored.launch(ws1,project,principal,plan.planId(),plan.planHash(),runKey,(p0,data)->{throw new AssertionError("replay evaluated");}));
+        assertEquals(3,audited.selected());assertEquals(0,audited.verdictCounts().get("FAIL"));assertTrue(stored.rules(ws1,project,principal,audited.runId()).stream().noneMatch(r->r.complete()||Set.of("PASS","FAIL").contains(r.verdict())));
+        assertTrue(stored.evidence(ws1,project,principal,audited.runId()).stream().anyMatch(e->e.kind().equals("EDGE")&&e.graphRow()!=null));
+        var stale=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-38"),selection,1,List.of(),List.of(policies.get(1)));assertEquals("STALE",stale.sources().getFirst().freshness());
+        var staleRun=stored.launch(ws1,project,principal,stale.planId(),stale.planHash(),UUID.randomUUID().toString(),evaluate);assertEquals("NO_DATA",stored.rules(ws1,project,principal,staleRun.runId()).getFirst().verdict());assertTrue(stored.evidence(ws1,project,principal,staleRun.runId()).isEmpty());
+        new StagingDatabaseRoleGuard(runtime).verify();for(String mutation:List.of("UPDATE s3_canonry_graph_import SET provider_site_key='foreign.invalid'","DELETE FROM s3_canonry_graph_intent","TRUNCATE s3_canonry_graph_result","UPDATE s3_canonry_graph_response SET http_status=201"))assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update(mutation)));
+    }
+    @Test void v029FixtureOAuthGrantLifecycleNonceFenceAndNoRefreshRead()throws Exception{
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID(),proof=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Fixture OAuth project')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var scopes=new DomainScopeRepository(runtime,new ObjectMapper());var claim=in(ws1,()->scopes.createClaim(ws1,project,principal,"example.com"));
+        in(ws1,()->{runtime.update("INSERT INTO s2_domain_proof(workspace_id,project_id,claim_id,id,valid_until,evidence_sha256) VALUES(?,?,?,?,clock_timestamp()+interval '1 hour',?)",ws1,project,claim.id(),proof,HASH);return true;});
+        in(ws1,()->scopes.createScope(ws1,project,principal,List.of(new DomainScopeRepository.Target("https://example.com/",claim.id(),null))));
+        UUID scope=in(ws1,()->runtime.queryForObject("SELECT id FROM s2_scope_version WHERE workspace_id=? AND project_id=?",UUID.class,ws1,project));
+        var repo=new GscOAuthGrantRepository(runtime,new DataSourceTransactionManager(runtimeSource));assertTrue(repo.current(ws1,project,principal,true).eligible());assertTrue(repo.status(ws1,project,principal).isEmpty());
+        byte[] key=new byte[32];new java.security.SecureRandom().nextBytes(key);String keyId="fixture-aead-key";
+        try{
+            var b=new ru.adops.app.connector.gsc.GscOAuthSafety.Binding(ws1,project,UUID.randomUUID(),config,scope,HASH,HASH);
+            var state=new ru.adops.app.connector.gsc.GscOAuthSafety.StateBinding(b,principal,HASH);
+            try(var issued=ru.adops.app.connector.gsc.GscOAuthSafety.issue(state,java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))){
+                var verifier=ru.adops.app.connector.gsc.GscOAuthSafety.seal(new ru.adops.app.connector.gsc.GscOAuthSafety.SecretContext(b,ru.adops.app.connector.gsc.GscOAuthSafety.Purpose.ATTEMPT_PKCE,keyId,1),key,issued.verifier());
+                var pending=repo.issue(issued.pending(),keyId,verifier);
+                assertEquals(pending,repo.lookup(ws1,project,b.id(),principal).orElseThrow().pending());assertThrows(GscOAuthGrantRepository.Problem.class,()->repo.lookup(ws2,project,b.id(),principal));
+                try(var ex=java.util.concurrent.Executors.newFixedThreadPool(2)){
+                    var a=ex.submit(()->repo.reserve(pending,keyId));var z=ex.submit(()->repo.reserve(pending,keyId));assertEquals(1,(a.get().isPresent()?1:0)+(z.get().isPresent()?1:0));
+                }
+                assertTrue(repo.currentExchange(pending));assertTrue(repo.lookup(ws1,project,b.id(),principal).isEmpty());assertTrue(repo.reserve(pending,keyId).isEmpty());
+                UUID grant=UUID.randomUUID();var gb=new ru.adops.app.connector.gsc.GscOAuthSafety.Binding(ws1,project,grant,config,scope,HASH,HASH);
+                var tokenResponse=("{\"token_type\":\"Bearer\",\"scope\":\""+ru.adops.app.connector.gsc.GscOAuthSafety.SCOPE+"\",\"access_token\":\"fixture-access\",\"refresh_token\":\"fixture-refresh\",\"expires_in\":3600}").getBytes(StandardCharsets.UTF_8);
+                try(var tokens=ru.adops.app.connector.gsc.GscOAuthSafety.parseTokenResponse(tokenResponse,ru.adops.app.connector.gsc.GscOAuthSafety.Exchange.NEW_GRANT,java.time.Instant.now())){
+                    var refresh=ru.adops.app.connector.gsc.GscOAuthSafety.seal(new ru.adops.app.connector.gsc.GscOAuthSafety.SecretContext(gb,ru.adops.app.connector.gsc.GscOAuthSafety.Purpose.GRANT_REFRESH,keyId,1),key,tokens.refresh().orElseThrow());
+                    var now=java.time.Instant.now();var until=now.plus(java.time.Duration.ofDays(1));
+                    assertThrows(GscOAuthGrantRepository.Problem.class,()->repo.finish(pending,grant,"SITE_OWNER",now,until,keyId,verifier)); // same nonce across verifier and refresh
+                    assertTrue(repo.currentExchange(pending));assertTrue(repo.finish(pending,grant,"SITE_OWNER",java.time.Instant.now(),until,keyId,refresh));
+                }
+                var active=repo.status(ws1,project,principal,HASH).orElseThrow();assertEquals("ACTIVE",active.status());assertTrue(active.fixtureOnly());assertFalse(repo.currentExchange(pending));
+                assertTrue(in(ws1,()->runtime.queryForObject("SELECT ciphertext IS NULL FROM s3_gsc_grant_attempt WHERE id=?",Boolean.class,b.id())));
+                assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("SELECT ciphertext FROM s3_gsc_grant_secret WHERE grant_id=?",byte[].class,grant)));
+                assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("DELETE FROM s3_gsc_grant_secret WHERE grant_id=?",grant)));
+                var b2=new ru.adops.app.connector.gsc.GscOAuthSafety.Binding(ws1,project,UUID.randomUUID(),config,scope,HASH,HASH);
+                try(var next=ru.adops.app.connector.gsc.GscOAuthSafety.issue(new ru.adops.app.connector.gsc.GscOAuthSafety.StateBinding(b2,principal,HASH),java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))){
+                    var ver2=ru.adops.app.connector.gsc.GscOAuthSafety.seal(new ru.adops.app.connector.gsc.GscOAuthSafety.SecretContext(b2,ru.adops.app.connector.gsc.GscOAuthSafety.Purpose.ATTEMPT_PKCE,keyId,1),key,next.verifier());
+                    var p2=repo.issue(next.pending(),keyId,ver2);assertTrue(repo.reserve(p2,keyId).isPresent());
+                    UUID grant2=UUID.randomUUID();var gb2=new ru.adops.app.connector.gsc.GscOAuthSafety.Binding(ws1,project,grant2,config,scope,HASH,HASH);
+                    java.time.Instant verified=java.time.Instant.now(),expiry=verified.plusSeconds(8);
+                    try(var tokens2=ru.adops.app.connector.gsc.GscOAuthSafety.parseTokenResponse(tokenResponse,ru.adops.app.connector.gsc.GscOAuthSafety.Exchange.NEW_GRANT,verified)){
+                        var refresh2=ru.adops.app.connector.gsc.GscOAuthSafety.seal(new ru.adops.app.connector.gsc.GscOAuthSafety.SecretContext(gb2,ru.adops.app.connector.gsc.GscOAuthSafety.Purpose.GRANT_REFRESH,keyId,1),key,tokens2.refresh().orElseThrow());
+                        assertTrue(repo.finish(p2,grant2,"SITE_OWNER",verified,expiry,keyId,refresh2));
+                    }
+                    assertEquals(0,in(ws1,()->runtime.queryForObject("SELECT count(grant_id)::int FROM s3_gsc_grant_secret WHERE grant_id=?",Integer.class,grant)));
+                    var b3=new ru.adops.app.connector.gsc.GscOAuthSafety.Binding(ws1,project,UUID.randomUUID(),config,scope,HASH,HASH);
+                    try(var third=ru.adops.app.connector.gsc.GscOAuthSafety.issue(new ru.adops.app.connector.gsc.GscOAuthSafety.StateBinding(b3,principal,HASH),java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))){
+                        var ver3=ru.adops.app.connector.gsc.GscOAuthSafety.seal(new ru.adops.app.connector.gsc.GscOAuthSafety.SecretContext(b3,ru.adops.app.connector.gsc.GscOAuthSafety.Purpose.ATTEMPT_PKCE,keyId,1),key,third.verifier());
+                        var p3=repo.issue(third.pending(),keyId,ver3);assertTrue(repo.reserve(p3,keyId).isPresent());
+                        assertTrue(repo.disconnect(ws1,project,principal,grant));assertTrue(repo.currentExchange(p3)); // historical ID does not cancel latest reconnect
+                        long wait=Math.max(0,java.time.Duration.between(java.time.Instant.now(),expiry.plusMillis(100)).toMillis());Thread.sleep(wait);
+                        assertEquals("EXPIRED",repo.status(ws1,project,principal).orElseThrow().status());
+                        assertTrue(repo.disconnect(ws1,project,principal,grant2));assertFalse(repo.currentExchange(p3));assertTrue(repo.disconnect(ws1,project,principal,grant2));
+                        assertEquals("CANCELLED",in(ws1,()->runtime.queryForObject("SELECT status FROM s3_gsc_grant_attempt WHERE id=?",String.class,b3.id())));
+                    }
+                    assertEquals(0,in(ws1,()->runtime.queryForObject("SELECT count(grant_id)::int FROM s3_gsc_grant_secret WHERE grant_id=?",Integer.class,grant2)));
+                }
+                assertEquals("EXPIRED",repo.status(ws1,project,principal).orElseThrow().status());assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_gsc_grant WHERE id=?",Integer.class,grant)));
+                new StagingDatabaseRoleGuard(runtime).verify();
+                owner.execute("GRANT SELECT(ciphertext) ON s3_gsc_grant_secret TO adops_runtime");try{assertThrows(IllegalStateException.class,()->new StagingDatabaseRoleGuard(runtime).verify());}finally{owner.execute("REVOKE SELECT(ciphertext) ON s3_gsc_grant_secret FROM adops_runtime");}
+            }
+        }finally{Arrays.fill(key,(byte)0);}
+    }
+
+    @Test void v030DedicatedReadRoleAndUndeterminedRefreshCancellation()throws Exception{
+        assertTrue(runtime.queryForObject("SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls FROM pg_roles WHERE rolname='adops_gsc_fixture_worker'",Boolean.class));
+        assertThrows(DataAccessException.class,()->runtime.execute("SET ROLE adops_gsc_fixture_worker"));
+        assertThrows(DataAccessException.class,()->runtime.queryForObject("SELECT count(*) FROM s3_gsc_fixture_worker_binding",Long.class));
+        assertThrows(DataAccessException.class,()->runtime.queryForObject("SELECT count(*) FROM s3_gsc_fixture_inspection_quota_slot",Long.class));
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID(),proof=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Fixture read worker test')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var scopes=new DomainScopeRepository(runtime,new ObjectMapper());var domainClaim=in(ws1,()->scopes.createClaim(ws1,project,principal,"example.com"));
+        in(ws1,()->{runtime.update("INSERT INTO s2_domain_proof(workspace_id,project_id,claim_id,id,valid_until,evidence_sha256) VALUES(?,?,?,?,clock_timestamp()+interval '1 hour',?)",ws1,project,domainClaim.id(),proof,HASH);return true;});
+        in(ws1,()->scopes.createScope(ws1,project,principal,List.of(new DomainScopeRepository.Target("https://example.com/",domainClaim.id(),null))));
+        UUID scope=in(ws1,()->runtime.queryForObject("SELECT id FROM s2_scope_version WHERE workspace_id=? AND project_id=?",UUID.class,ws1,project));
+        String property="sc-domain:example.com",url="https://example.com/",propertyHash=ru.adops.app.connector.gsc.GscIndexSitemapsConnector.sha(property),
+            urlHash=ru.adops.app.connector.gsc.GscIndexSitemapsConnector.sha(url),descriptor="b".repeat(64),readDescriptor="c".repeat(64),clientHash="d".repeat(64);
+        var tm=new DataSourceTransactionManager(runtimeSource);var oauthRepo=new GscOAuthGrantRepository(runtime,tm);byte[] key=new byte[32];new java.security.SecureRandom().nextBytes(key);
+        UUID grant=UUID.randomUUID();String keyId="fixture-gsc-read-key";
+        try{
+            var ab=new ru.adops.app.connector.gsc.GscOAuthSafety.Binding(ws1,project,UUID.randomUUID(),config,scope,propertyHash,descriptor);
+            var gb=new ru.adops.app.connector.gsc.GscOAuthSafety.Binding(ws1,project,grant,config,scope,propertyHash,descriptor);
+            try(var issued=ru.adops.app.connector.gsc.GscOAuthSafety.issue(new ru.adops.app.connector.gsc.GscOAuthSafety.StateBinding(ab,principal,HASH),java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))){
+                var verifier=ru.adops.app.connector.gsc.GscOAuthSafety.seal(new ru.adops.app.connector.gsc.GscOAuthSafety.SecretContext(ab,ru.adops.app.connector.gsc.GscOAuthSafety.Purpose.ATTEMPT_PKCE,keyId,1),key,issued.verifier());
+                var pending=oauthRepo.issue(issued.pending(),keyId,verifier);assertTrue(oauthRepo.reserve(pending,keyId).isPresent());
+                var tokenResponse=("{\"token_type\":\"Bearer\",\"scope\":\""+ru.adops.app.connector.gsc.GscOAuthSafety.SCOPE+"\",\"access_token\":\"fixture-access\",\"refresh_token\":\"fixture-refresh\",\"expires_in\":3600}").getBytes(StandardCharsets.UTF_8);
+                try(var tokens=ru.adops.app.connector.gsc.GscOAuthSafety.parseTokenResponse(tokenResponse,ru.adops.app.connector.gsc.GscOAuthSafety.Exchange.NEW_GRANT,java.time.Instant.now())){
+                    var refresh=ru.adops.app.connector.gsc.GscOAuthSafety.seal(new ru.adops.app.connector.gsc.GscOAuthSafety.SecretContext(gb,ru.adops.app.connector.gsc.GscOAuthSafety.Purpose.GRANT_REFRESH,keyId,1),key,tokens.refresh().orElseThrow());
+                    var now=java.time.Instant.now();assertTrue(oauthRepo.finish(pending,grant,"SITE_OWNER",now,now.plusSeconds(1800),keyId,refresh));
+                }
+            }
+            var repo=new GscReadRepository(runtime,tm);var current=repo.current(ws1,project,principal,true);assertEquals("ACTIVE",current.grant().status());
+            var mapper=new ObjectMapper();var inspections=mapper.createArrayNode().add(mapper.createObjectNode().put("scopeOrdinal",1).put("urlSha256",urlHash));
+            var requests=mapper.createArrayNode();
+            String base="https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Aexample.com";
+            requests.add(v030Request(mapper,1,"PROPERTY","GET",base,"",null));
+            requests.add(v030Request(mapper,2,"INSPECT","POST","https://searchconsole.googleapis.com/v1/urlInspection/index:inspect","{\"inspectionUrl\":\"https://example.com/\",\"siteUrl\":\"sc-domain:example.com\",\"languageCode\":\"en-US\"}",urlHash));
+            requests.add(v030Request(mapper,3,"PROPERTY_RECHECK","GET",base,"",null));
+            var f=new GscReadModels.FrozenPlan(ws1,project,config,scope,current.scopeSha256(),current.grant(),"DOMAIN",readDescriptor,clientHash,
+                v030Records("gsc-index-sitemaps-v1:inventory","1",url),v030Records("gsc-index-sitemaps-v1:selection","inspect","1",url,"list","false","detail","0"),inspections,mapper.createArrayNode(),false,requests);
+            var pl=repo.preview(principal,f,property);assertEquals(3,pl.get("expectedReadCount").intValue());UUID plan=UUID.fromString(pl.get("planId").asText());String planSha=pl.get("planSha256").asText(),idem=UUID.randomUUID().toString();
+            var registered=repo.register(ws1,project,principal,plan,planSha,idem,readDescriptor,descriptor);UUID jid=UUID.fromString(registered.get("jobId").asText());
+            assertEquals(registered,repo.register(ws1,project,principal,plan,planSha,idem,null,null));
+            owner.update("INSERT INTO s3_gsc_fixture_worker_binding(role_name,workspace_id,project_id,read_descriptor_sha256,grant_descriptor_sha256,property_sha256,client_sha256) VALUES('adops_gsc_fixture_worker',?,?,?,?,?,?)",ws1,project,readDescriptor,descriptor,propertyHash,clientHash);
+            admin.execute("ALTER ROLE adops_gsc_fixture_worker LOGIN PASSWORD 'fixture-only-test-password'");
+            try{
+                var workerSource=source(stageUrl,"adops_gsc_fixture_worker",PASSWORD);var workerDb=new JdbcTemplate(workerSource);
+                var wtx=new TransactionTemplate(new DataSourceTransactionManager(workerSource));
+                assertEquals(0,wtx.<Integer>execute(t->{workerDb.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,ws1.toString());return workerDb.queryForObject("SELECT count(*)::int FROM s3_gsc_grant_secret",Integer.class);}).intValue());
+                assertEquals(0,wtx.<Integer>execute(t->{workerDb.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,ws2.toString());return workerDb.queryForObject("SELECT count(*)::int FROM s1_project",Integer.class);}).intValue());
+                assertThrows(DataAccessException.class,()->workerDb.queryForObject("SELECT count(*) FROM s3_gsc_grant_attempt",Long.class));
+                assertThrows(DataAccessException.class,()->wtx.execute(t->{workerDb.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,ws1.toString());workerDb.queryForObject("SELECT set_config('adops.gsc_oauth_actor',?,true)",String.class,principal);
+                    return workerDb.update("UPDATE s3_gsc_grant SET status='REVOKED' WHERE id=?",grant);}));
+                assertEquals("ACTIVE",oauthRepo.status(ws1,project,principal).orElseThrow().status());
+                var worker=GscReadRepository.worker(workerDb,new DataSourceTransactionManager(workerSource));var binding=new GscReadModels.WorkerBinding(ws1,project,readDescriptor,descriptor,propertyHash,clientHash);worker.verify(binding);
+                owner.execute("GRANT SELECT(state_sha256) ON s3_gsc_grant_attempt TO adops_gsc_fixture_worker");
+                try{assertThrows(GscReadRepository.Problem.class,()->worker.verify(binding));}finally{owner.execute("REVOKE SELECT(state_sha256) ON s3_gsc_grant_attempt FROM adops_gsc_fixture_worker");}
+                owner.execute("GRANT UPDATE(name) ON s1_project TO adops_gsc_fixture_worker");
+                try{assertThrows(GscReadRepository.Problem.class,()->worker.verify(binding));}finally{owner.execute("REVOKE UPDATE(name) ON s1_project FROM adops_gsc_fixture_worker");}
+                worker.verify(binding);
+                var c=worker.claim(binding,property).orElseThrow();assertEquals(jid,c.jobId());assertTrue(worker.claim(binding,property).isEmpty());
+                assertThrows(GscReadRepository.Problem.class,()->worker.preDial(c,new GscReadModels.Intent(UUID.randomUUID(),0)));
+                var refreshDigest=v030Records("gsc-s3j-fixture-refresh-v1",ws1.toString(),project.toString(),c.jobId().toString(),c.leaseId().toString(),grant.toString(),Long.toString(current.grant().generation()),readDescriptor,"1");
+                var i=worker.reserve(c,0,"REFRESH",refreshDigest);assertEquals(1,worker.secret(c,i).version());
+                worker.preDial(c,i);assertThrows(GscReadRepository.Problem.class,()->worker.preDial(c,i));
+                assertEquals("CANCELLED",repo.cancel(ws1,project,principal,jid).get("status").asText());
+                assertEquals("REAUTH_REQUIRED",oauthRepo.status(ws1,project,principal).orElseThrow().status());
+                assertEquals(0,in(ws1,()->runtime.queryForObject("SELECT count(grant_id)::int FROM s3_gsc_grant_secret WHERE grant_id=?",Integer.class,grant)));
+                assertFalse(worker.active(c));assertThrows(GscReadRepository.Problem.class,()->worker.secret(c,i));
+                assertEquals(1,repo.detail(ws1,project,principal,jid).get("job").get("refreshUnknownCount").intValue());
+                assertEquals("CANCELLED",repo.cancel(ws1,project,principal,jid).get("status").asText());
+            }finally{admin.execute("ALTER ROLE adops_gsc_fixture_worker NOLOGIN PASSWORD NULL");}
+        }finally{Arrays.fill(key,(byte)0);}
+        new StagingDatabaseRoleGuard(runtime).verify();
+    }
+    private static com.fasterxml.jackson.databind.node.ObjectNode v030Request(ObjectMapper m,int pos,String endpoint,String method,String uri,String body,String selected){
+        var o=m.createObjectNode().put("position",pos).put("endpoint",endpoint).put("method",method).put("requestSha256",
+            ru.adops.app.connector.gsc.GscIndexSitemapsConnector.sha(method+"\n"+uri+"\n"+ru.adops.app.connector.gsc.GscIndexSitemapsConnector.sha(body)));
+        if(selected==null)o.putNull("selectedUrlSha256");else o.put("selectedUrlSha256",selected);return o;
+    }
+    private static String v030Records(String... records){
+        try{var d=MessageDigest.getInstance("SHA-256");for(String x:records){byte[] b=x.getBytes(StandardCharsets.UTF_8);d.update(ByteBuffer.allocate(4).putInt(b.length).array());d.update(b);}return HexFormat.of().formatHex(d.digest());}
+        catch(java.security.NoSuchAlgorithmException e){throw new AssertionError();}
+    }
+    @Test void v031GeoRoleAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT SELECT ON s6_geo_sample TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT ON s6_geo_sample FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s6_geo_sha(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6_geo_sha(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT UPDATE(workspace_id) ON s6_geo_sample_ref TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(workspace_id) ON s6_geo_sample_ref FROM adops_runtime");}
+        guard.verify();
+    }
+    @Test void v032AiRobotsRoleAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT SELECT ON s2_live_v6_ai_robots_evidence TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT ON s2_live_v6_ai_robots_evidence FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s2i_sha(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s2i_sha(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT UPDATE(workspace_id) ON s2_live_v6_rule_evidence TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(workspace_id) ON s2_live_v6_rule_evidence FROM adops_runtime");}
+        guard.verify();
+    }
+    @Test void v033OwnGraphRoleAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT SELECT(witness_groups) ON s6_stored_rule_result TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(witness_groups) ON s6_stored_rule_result FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s6h_new_rule(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6h_new_rule(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT UPDATE(witness_groups) ON s6_stored_rule_result TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(witness_groups) ON s6_stored_rule_result FROM adops_runtime");}
+        guard.verify();
+    }
+    @Test void v034JointUploadRoleAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT SELECT(receipt) ON s3_gsc_joint_preview TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3_gsc_joint_preview FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT INSERT(preview_id) ON s3_gsc_joint_import TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE INSERT(preview_id) ON s3_gsc_joint_import FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3k_joint_country(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3k_joint_country(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT UPDATE(receipt) ON s3_gsc_joint_preview TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(receipt) ON s3_gsc_joint_preview FROM adops_runtime");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s3k_joint_country(text) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3k_joint_country(text) TO adops_runtime");}
+        guard.verify();
+    }
+    @Test void v035JointWitnessRoleAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT SELECT(joint_policies) ON s6_stored_plan TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(joint_policies) ON s6_stored_plan FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT SELECT(joint_witness_groups) ON s6_stored_rule_result TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(joint_witness_groups) ON s6_stored_rule_result FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s6i_new_rule(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6i_new_rule(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT UPDATE(joint_policies) ON s6_stored_plan TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(joint_policies) ON s6_stored_plan FROM adops_runtime");}
+        owner.execute("GRANT UPDATE(joint_witness_groups) ON s6_stored_rule_result TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(joint_witness_groups) ON s6_stored_rule_result FROM adops_runtime");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s6i_new_rule(text) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s6i_new_rule(text) TO adops_runtime");}
+        guard.verify();
+    }
+    @Test void exactVersionAndOpenSeoColumnGrantDriftFailsStartup(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        // Disposable DB only: simulate an unexpected version set with unchanged count/min/max.
+        owner.update("UPDATE flyway_schema_history SET version='014' WHERE version='012'");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.update("UPDATE flyway_schema_history SET version='012' WHERE version='014'");}
+        owner.execute("GRANT UPDATE(expected_domain) ON s3_openseo_import TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(expected_domain) ON s3_openseo_import FROM adops_runtime");}
+        owner.execute("GRANT UPDATE(provider_brand_id) ON s3_elmo_import TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(provider_brand_id) ON s3_elmo_import FROM adops_runtime");}
+        guard.verify();
+    }
+}

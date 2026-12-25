@@ -1,0 +1,53 @@
+import type {Rule} from './model';
+import {v2RuleIds,type V2RuleId,type Pair,type SitemapInput,type MetaPage} from './livePolicy';
+
+type RobotsDraft={robotsUrl:string;targetUrl:string;agent:string;shouldAllow:boolean|null;fileRequired:boolean|null};
+export type PolicyDraft=
+ {ruleId:'M-01';canonicalUrl:string;mirrorUrls:string[]}|
+ {ruleId:'M-02'|'M-03'|'M-04';pairs:Pair[]}|
+ {ruleId:'M-08';missingUrl:string;confirmKnownMissing:boolean}|
+ {ruleId:'M-10';tlsUrl:string}|
+ {ruleId:'M-26';robotsPaths:RobotsDraft[]}|
+ {ruleId:'M-27';sitemap:SitemapInput}|
+ {ruleId:'M-28';metaPages:MetaPage[]};
+const initial=(ruleId:V2RuleId):PolicyDraft=>{
+ switch(ruleId){
+  case 'M-01':return {ruleId,canonicalUrl:'',mirrorUrls:['','','']};
+  case 'M-02':case 'M-03':case 'M-04':return {ruleId,pairs:[{from:'',to:''}]};
+  case 'M-08':return {ruleId,missingUrl:'',confirmKnownMissing:false};
+  case 'M-10':return {ruleId,tlsUrl:''};
+  case 'M-26':return {ruleId,robotsPaths:[{robotsUrl:'',targetUrl:'',agent:'',shouldAllow:null,fileRequired:null}]};
+  case 'M-27':return {ruleId,sitemap:{rootUrls:[],documentUrls:[],pageUrls:[],requiredPageUrls:[]}};
+  case 'M-28':return {ruleId,metaPages:[{url:'',agents:['']}]};
+ }
+};
+function UrlSelect({id,label,value,urls,onChange}:{id:string;label:string;value:string;urls:string[];onChange:(v:string)=>void}){
+ return <div><label htmlFor={id}>{label}</label><select id={id} style={{width:'100%',display:'block'}} value={value} onChange={e=>onChange(e.target.value)}><option value="">Не выбран</option>{urls.map(u=><option key={u} value={u}>{u}</option>)}</select></div>
+}
+function MultipleUrls({label,values,urls,onChange}:{label:string;values:string[];urls:string[];onChange:(v:string[])=>void}){
+ return <fieldset><legend>{label} ({values.length} из 8)</legend><div style={{maxHeight:'12rem',overflowY:'auto'}}>{urls.length===0?<p>Нет доступных точных URL.</p>:urls.map(u=><label key={u} className="check"><input type="checkbox" checked={values.includes(u)} disabled={!values.includes(u)&&values.length>=8} onChange={e=>onChange(e.target.checked?[...values,u]:values.filter(v=>v!==u))}/><span style={{overflowWrap:'anywhere'}}>{u}</span></label>)}</div></fieldset>
+}
+function BoolSelect({id,label,value,onChange,yes,no}:{id:string;label:string;value:boolean|null;onChange:(v:boolean|null)=>void;yes:string;no:string}){
+ return <div><label htmlFor={id}>{label}</label><select id={id} style={{width:'100%',display:'block'}} value={value===null?'':String(value)} onChange={e=>onChange(e.target.value===''?null:e.target.value==='true')}><option value="">Не выбрано</option><option value="true">{yes}</option><option value="false">{no}</option></select></div>
+}
+function RuleEditor({value,urls,onChange}:{value:PolicyDraft;urls:string[];onChange:(v:PolicyDraft)=>void}){
+ const id='policy-'+value.ruleId;
+ switch(value.ruleId){
+ case 'M-01':return <><p>Канонический HTTPS URL и три зеркала (HTTP/HTTPS, www/без www) с тем же точным путём.</p><UrlSelect id={id+'-canonical'} label="Канонический HTTPS URL" value={value.canonicalUrl} urls={urls.filter(u=>u.startsWith('https://'))} onChange={canonicalUrl=>onChange({...value,canonicalUrl})}/>{value.mirrorUrls.map((u,i)=><UrlSelect key={i} id={id+'-mirror-'+i} label={'Зеркало '+(i+1)} value={u} urls={urls} onChange={v=>onChange({...value,mirrorUrls:value.mirrorUrls.map((x,j)=>j===i?v:x)})}/>)}</>;
+ case 'M-02':case 'M-03':case 'M-04':return <><p>{value.ruleId==='M-02'?'HTTP → HTTPS, тот же домен и путь.':value.ruleId==='M-03'?'Варианты пути со слешем и без слеша на том же origin.':'/index.php → / в том же каталоге на том же origin.'}</p>{value.ruleId==='M-04'&&<label className="check"><input type="checkbox" checked={value.pairs.length===0} onChange={e=>onChange({...value,pairs:e.target.checked?[]:[{from:'',to:''}]})}/>Явно подтверждаю отсутствие legacy-алиасов /index.php (N/A, не PASS).</label>}
+ {value.pairs.map((pair,i)=><div className="s1-grid" key={i}><UrlSelect id={id+'-from-'+i} label={'Исходный URL '+(i+1)} value={pair.from} urls={urls} onChange={from=>onChange({...value,pairs:value.pairs.map((p,j)=>j===i?{...p,from}:p)})}/><UrlSelect id={id+'-to-'+i} label={'Ожидаемый URL '+(i+1)} value={pair.to} urls={urls} onChange={to=>onChange({...value,pairs:value.pairs.map((p,j)=>j===i?{...p,to}:p)})}/><button type="button" className="secondary" disabled={value.pairs.length<=1} onClick={()=>onChange({...value,pairs:value.pairs.filter((_,j)=>j!==i)})}>Удалить пару {i+1}</button></div>)}
+ {value.pairs.length>0&&<button type="button" className="secondary" disabled={value.pairs.length>=8} onClick={()=>onChange({...value,pairs:[...value.pairs,{from:'',to:''}]})}>Добавить пару {value.ruleId}</button>}</>;
+ case 'M-08':return <><UrlSelect id={id+'-missing'} label="Заведомо отсутствующий URL (M-08)" value={value.missingUrl} urls={urls} onChange={missingUrl=>onChange({...value,missingUrl,confirmKnownMissing:false})}/><label className="check"><input type="checkbox" checked={value.confirmKnownMissing} onChange={e=>onChange({...value,confirmKnownMissing:e.target.checked})}/>Подтверждаю, что выбранный URL заведомо отсутствует.</label></>;
+ case 'M-10':return <UrlSelect id={id+'-tls'} label="Точный HTTPS origin /" value={value.tlsUrl} urls={urls.filter(u=>u.startsWith('https://')&&new URL(u).pathname==='/')} onChange={tlsUrl=>onChange({...value,tlsUrl})}/>;
+ case 'M-26':{
+  const change=(i:number,x:Partial<RobotsDraft>)=>onChange({...value,robotsPaths:value.robotsPaths.map((r,j)=>i===j?{...r,...x}:r)});
+  return <><p>Выберите точный /robots.txt и проверяемые пути того же origin; отдельно задайте user-agent и ожидаемое поведение.</p>{value.robotsPaths.map((r,i)=><fieldset key={i}><legend>Путь robots {i+1}</legend><div className="s1-grid"><UrlSelect id={id+'-robots-'+i} label="Точный URL /robots.txt" value={r.robotsUrl} urls={urls.filter(u=>new URL(u).pathname==='/robots.txt')} onChange={robotsUrl=>change(i,{robotsUrl,targetUrl:''})}/><UrlSelect id={id+'-target-'+i} label="Проверяемый URL пути" value={r.targetUrl} urls={r.robotsUrl?urls.filter(u=>new URL(u).origin===new URL(r.robotsUrl).origin):[]} onChange={targetUrl=>change(i,{targetUrl})}/><label>User-agent (точное имя)<input maxLength={64} value={r.agent} onChange={e=>change(i,{agent:e.target.value})}/></label><BoolSelect id={id+'-allow-'+i} label="Ожидаемый доступ" value={r.shouldAllow} onChange={shouldAllow=>change(i,{shouldAllow})} yes="Разрешён" no="Запрещён"/><BoolSelect id={id+'-required-'+i} label="Файл robots.txt обязателен" value={r.fileRequired} onChange={fileRequired=>change(i,{fileRequired})} yes="Да" no="Нет"/></div><button type="button" className="secondary" disabled={value.robotsPaths.length<=1} onClick={()=>onChange({...value,robotsPaths:value.robotsPaths.filter((_,j)=>j!==i)})}>Удалить путь robots {i+1}</button></fieldset>)}<button type="button" className="secondary" disabled={value.robotsPaths.length>=100} onClick={()=>onChange({...value,robotsPaths:[...value.robotsPaths,{robotsUrl:'',targetUrl:'',agent:'',shouldAllow:null,fileRequired:null}]})}>Добавить путь robots</button></>
+ }
+ case 'M-27':{const s=value.sitemap;return <><p>Списки явные: сервер не будет открывать неизвестные sitemap или страницы, найденные вне выбранной области.</p><MultipleUrls label="Документы sitemap" values={s.documentUrls} urls={urls.filter(u=>!s.pageUrls.includes(u))} onChange={documentUrls=>onChange({...value,sitemap:{...s,documentUrls,rootUrls:s.rootUrls.filter(u=>documentUrls.includes(u))}})}/><MultipleUrls label="Корневые sitemap (из документов)" values={s.rootUrls} urls={s.documentUrls} onChange={rootUrls=>onChange({...value,sitemap:{...s,rootUrls}})}/><MultipleUrls label="Страницы" values={s.pageUrls} urls={urls.filter(u=>!s.documentUrls.includes(u))} onChange={pageUrls=>onChange({...value,sitemap:{...s,pageUrls,requiredPageUrls:s.requiredPageUrls.filter(u=>pageUrls.includes(u))}})}/><MultipleUrls label="Обязательные страницы (из списка страниц)" values={s.requiredPageUrls} urls={s.pageUrls} onChange={requiredPageUrls=>onChange({...value,sitemap:{...s,requiredPageUrls}})}/></>}
+ case 'M-28':return <><p>Для каждой точной страницы задайте явные имена user-agent; нет проверки браузерного рендера в этом срезе.</p>{value.metaPages.map((m,i)=><fieldset key={i}><legend>Страница meta robots {i+1}</legend><UrlSelect id={id+'-page-'+i} label="URL страницы" value={m.url} urls={urls} onChange={url=>onChange({...value,metaPages:value.metaPages.map((x,j)=>j===i?{...x,url}:x)})}/>{m.agents.map((a,j)=><div className="s1-grid" key={j}><label>User-agent {j+1}<input maxLength={64} value={a} onChange={e=>onChange({...value,metaPages:value.metaPages.map((x,k)=>k===i?{...x,agents:x.agents.map((u,l)=>l===j?e.target.value:u)}:x)})}/></label><button type="button" className="secondary" disabled={m.agents.length<=1} onClick={()=>onChange({...value,metaPages:value.metaPages.map((x,k)=>k===i?{...x,agents:x.agents.filter((_,l)=>l!==j)}:x)})}>Удалить user-agent {j+1}</button></div>)}<button type="button" className="secondary" disabled={m.agents.length>=16} onClick={()=>onChange({...value,metaPages:value.metaPages.map((x,j)=>j===i?{...x,agents:[...x.agents,'']}:x)})}>Добавить user-agent</button><button type="button" className="secondary" disabled={value.metaPages.length<=1} onClick={()=>onChange({...value,metaPages:value.metaPages.filter((_,j)=>j!==i)})}>Удалить страницу {i+1}</button></fieldset>)}<button type="button" className="secondary" disabled={value.metaPages.length>=8} onClick={()=>onChange({...value,metaPages:[...value.metaPages,{url:'',agents:['']}]})}>Добавить страницу meta robots</button></>
+ }
+}
+export function LivePolicyEditor({selected,urls,rules,value,onChange}:{selected:string[];urls:string[];rules:Rule[];value:PolicyDraft[];onChange:(v:PolicyDraft[])=>void}){
+ const supported=v2RuleIds.filter(id=>selected.includes(id)),unsupported=selected.filter(id=>!v2RuleIds.includes(id as V2RuleId));
+ return <div><p>Включите только явные политики. Выбранные в черновике, но не настроенные правила получат NO_DATA. Суммарно 1–8 различных корневых URL получения.</p>{unsupported.length>0&&<p>Неподдерживаемые правила: {unsupported.join(', ')} (NO_DATA).</p>}{supported.map(ruleId=>{const p=value.find(x=>x.ruleId===ruleId);return <fieldset key={ruleId}><legend>{ruleId} · {rules.find(r=>r.id===ruleId)?.title??''}</legend><label className="check"><input type="checkbox" checked={!!p} onChange={e=>onChange(e.target.checked?[...value,initial(ruleId)]:value.filter(x=>x.ruleId!==ruleId))}/>Задать явную политику {ruleId}</label>{p?<RuleEditor value={p} urls={urls} onChange={next=>onChange(value.map(x=>x.ruleId===ruleId?next:x))}/>:<p>Политика не задана — NO_DATA.</p>}</fieldset>})}</div>
+}

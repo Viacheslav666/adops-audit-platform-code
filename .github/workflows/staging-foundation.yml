@@ -1,0 +1,71 @@
+name: Staging foundation
+on:
+  push:
+    branches: [main, 'ci/**']
+permissions:
+  contents: read
+jobs:
+  compose-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ADOPS_STAGING_WORKSPACE_IDS: 19ffdfde-e9e7-45f1-b434-4bb16146fe17
+      ADOPS_OIDC_ISSUER_URI: https://issuer.example.invalid/fixture
+      ADOPS_OIDC_CLIENT_ID: ci-fixture-client
+      ADOPS_PUBLIC_BASE_URL: https://stage.example.invalid
+      ADOPS_STAGING_WEB_PORT: "3300"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Exact OIDC principal preprovisioning validation
+        run: python3 -m unittest discover -s infra/staging -p 'test_preprovision_oidc.py'
+      - name: Synthetic secret files outside checkout
+        shell: bash
+        run: |
+          set -eu
+          d="$(mktemp -d "$RUNNER_TEMP/adops-stage.XXXXXXXX")"
+          chmod 700 "$d"
+          for name in CLUSTER_ADMIN_PASSWORD MIGRATOR_PASSWORD RUNTIME_PASSWORD OIDC_CLIENT_SECRET; do
+            openssl rand -hex 32 | tr -d '\n' > "$d/$name"
+            chmod 0444 "$d/$name"
+            echo "ADOPS_${name}_FILE=$d/$name" >> "$GITHUB_ENV"
+          done
+          echo "ADOPS_STAGE_CI_SECRET_DIR=$d" >> "$GITHUB_ENV"
+      - name: Render and assert staging topology (no external issuer)
+        run: |
+          docker compose -p adops-stage-ci -f compose.staging.yaml config --format json | python3 scripts/validate_staging_compose.py
+      - name: Disposable migration, grants and actual runtime with loopback mock discovery
+        run: |
+          docker compose -p adops-stage-ci -f compose.staging.yaml -f infra/staging/compose.ci.override.yaml up -d --build api
+          docker compose -p adops-stage-ci -f compose.staging.yaml -f infra/staging/compose.ci.override.yaml exec -T mock-issuer python - <<'PY'
+          import json, time, urllib.error, urllib.request
+          for _ in range(90):
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:8080/actuator/health/readiness", timeout=2) as r:
+                      if json.load(r)["status"] == "UP":
+                          break
+              except (OSError, urllib.error.URLError, KeyError):
+                  time.sleep(1)
+          else:
+              raise SystemExit("Staging runtime readiness failed")
+          try:
+              urllib.request.urlopen("http://127.0.0.1:8080/api/v1/me", timeout=2)
+              raise SystemExit("Unauthenticated API unexpectedly accessible")
+          except urllib.error.HTTPError as e:
+              assert e.code == 401, e.code
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          try:
+              urllib.request.build_opener(NoRedirect()).open("http://127.0.0.1:8080/login", timeout=2)
+              raise SystemExit("OIDC login did not redirect")
+          except urllib.error.HTTPError as e:
+              assert e.code == 302 and e.headers["Location"] == "/oauth2/authorization/adops"
+          print("Disposable migration/grants/runtime readiness and OIDC login route PASS")
+          PY
+      - name: Remove disposable CI project
+        if: always()
+        run: |
+          docker compose -p adops-stage-ci -f compose.staging.yaml -f infra/staging/compose.ci.override.yaml down -v --remove-orphans
+          if [ -n "${ADOPS_STAGE_CI_SECRET_DIR:-}" ]; then rm -rf "$ADOPS_STAGE_CI_SECRET_DIR"; fi

@@ -1,0 +1,8 @@
+# Disposable S1d hosted smoke override only. Never include in production.
+# Both opt-ins must be explicitly supplied; compose.yaml itself stays disabled.
+services:
+  api:
+    environment:
+      ADOPS_FIXTURE_ENABLED: ${ADOPS_FIXTURE_ENABLED:?explicit fixture enable required}
+      ADOPS_FIXTURE_WORKSPACE_IDS: ${ADOPS_FIXTURE_WORKSPACE_IDS:?explicit disposable workspace UUID required}
+

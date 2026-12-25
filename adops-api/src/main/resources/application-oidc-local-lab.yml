@@ -1,0 +1,6 @@
+# Test-only literal loopback mock issuer/public origin; RuntimeMode rejects any external endpoint with this profile.
+server:
+  servlet:
+    session:
+      cookie:
+        secure: false

@@ -1,0 +1,15 @@
+{
+  "id":"synthetic-mixed","revision":"v1","label":"Synthetic offline examples (not project data)",
+  "observedAt":"2020-01-01T00:00:00Z","httpEvaluatorRevision":"http-fixtures-v2","indexingEvaluatorRevision":"indexing-fixtures-v2",
+  "cases":{
+    "M-01":{"canonical":"https://example.test/p","mirrors":["http://example.test/p","http://www.example.test/p","https://www.example.test/p"],"redirectStatuses":[301,308,301],"finalStatus":200},
+    "M-02":{"request":"http://example.test/p","canonical":"https://example.test/p","status":301,"finalStatus":200,"canonryRequired":true},
+    "M-03":{"request":"https://example.test/p","canonical":"https://example.test/p/","status":301,"finalStatus":200,"sitemapHasVariant":true},
+    "M-04":{"request":"https://example.test/index.php","canonical":"https://example.test/","status":301,"finalStatus":200},
+    "M-08":{"request":"https://example.test/__missing_fixture__","status":200},
+    "M-10":{"request":"https://example.test/","handshake":true,"trusted":true,"hostname":true,"notBefore":"2019-01-01T00:00:00Z","notAfter":"2021-01-01T00:00:00Z"},
+    "M-26":{"robots":"https://example.test/robots.txt","target":"https://example.test/p","agent":"googlebot","body":"User-agent: *\nAllow: /\n","status":200,"shouldAllow":true},
+    "M-27":{"sitemap":"https://example.test/sitemap.xml","page":"https://example.test/p","body":"<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><url><loc>https://example.test/p</loc></url></urlset>","status":200,"pageStatus":200,"noindex":false},
+    "M-28":{"page":"https://example.test/p","agent":"googlebot","body":"<html><head><meta name=\"robots\" content=\"noindex\"></head></html>","status":200,"canonryRequired":true}
+  }
+}

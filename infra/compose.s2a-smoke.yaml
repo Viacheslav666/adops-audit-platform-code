@@ -1,0 +1,8 @@
+# Disposable S2a hosted smoke override only. No actual DNS/site requests.
+# Both opt-ins must be explicitly supplied; compose.yaml itself stays disabled.
+services:
+  api:
+    environment:
+      ADOPS_SCOPE_SETUP_ENABLED: ${ADOPS_SCOPE_SETUP_ENABLED:?explicit scope setup enable required}
+      ADOPS_SCOPE_SETUP_WORKSPACE_IDS: ${ADOPS_SCOPE_SETUP_WORKSPACE_IDS:?explicit disposable workspace UUID required}
+

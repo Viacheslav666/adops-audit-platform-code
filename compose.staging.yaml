@@ -1,0 +1,129 @@
+name: adops-audit-staging
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: adops_cluster_admin
+      POSTGRES_PASSWORD_FILE: /run/secrets/adops_cluster_admin_password
+    secrets: [adops_cluster_admin_password, adops_migrator_password, adops_runtime_password]
+    volumes:
+      - staging_pgdata:/var/lib/postgresql/data
+      - ./infra/staging:/opt/adops-staging:ro
+      - ./infra/staging/init-staging.sh:/docker-entrypoint-initdb.d/10-adops-staging.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U adops_cluster_admin -d adops_staging"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    cpus: 1.0
+    mem_limit: 768m
+    networks: [private]
+  migrate:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.api
+    command: ["--adops-migrate-only"]
+    environment:
+      ADOPS_MIGRATOR_DB_URL: jdbc:postgresql://db:5432/adops_staging
+      ADOPS_MIGRATOR_PASSWORD_FILE: /run/secrets/adops_migrator_password
+      ADOPS_CATALOG_PATH: /app/catalog/rules.json
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65.0
+    secrets: [adops_migrator_password]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    cpus: 1.0
+    mem_limit: 768m
+    networks: [private]
+  grants:
+    image: postgres:17-alpine
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        set +x
+        export PGPASSWORD="$$(cat /run/secrets/adops_migrator_password)"
+        psql -X -v ON_ERROR_STOP=1 -h db -U adops_migrator -d adops_staging -f /opt/adops-staging/grants.sql
+        unset PGPASSWORD
+    secrets: [adops_migrator_password]
+    volumes: [./infra/staging:/opt/adops-staging:ro]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+    cpus: 0.25
+    mem_limit: 128m
+    networks: [private]
+  api:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.api
+    environment:
+      SPRING_PROFILES_ACTIVE: staging
+      SPRING_CONFIG_IMPORT: configtree:/run/secrets/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/adops_staging
+      SPRING_DATASOURCE_USERNAME: adops_runtime
+      SPRING_FLYWAY_ENABLED: "false"
+      ADOPS_STAGING_WORKSPACE_IDS: ${ADOPS_STAGING_WORKSPACE_IDS:?set explicit workspace UUIDs}
+      ADOPS_OIDC_ISSUER_URI: ${ADOPS_OIDC_ISSUER_URI:?set exact HTTPS OIDC issuer}
+      ADOPS_OIDC_CLIENT_ID: ${ADOPS_OIDC_CLIENT_ID:?set OIDC client id}
+      ADOPS_PUBLIC_BASE_URL: ${ADOPS_PUBLIC_BASE_URL:?set exact HTTPS public origin}
+      ADOPS_PLAN_WORKER_ENABLED: "true"
+      ADOPS_FIXTURE_ENABLED: "false"
+      ADOPS_SCOPE_SETUP_ENABLED: "false"
+      ADOPS_REAL_PROOF_ENABLED: "false"
+      ADOPS_LIVE_HTTP_ENABLED: "false"
+      ADOPS_LIVE_HTTP_WORKER_ENABLED: "false"
+      ADOPS_LIVE_EGRESS_APPROVED: "false"
+      ADOPS_CRAWLSEO_ENABLED: "false"
+      ADOPS_CRAWLSEO_WORKER_ENABLED: "false"
+      ADOPS_CRAWLSEO_EGRESS_APPROVED: "false"
+      ADOPS_CANONRY_ENABLED: "false"
+      ADOPS_CANONRY_WORKER_ENABLED: "false"
+      ADOPS_CANONRY_EGRESS_APPROVED: "false"
+      ADOPS_OPENSEO_ENABLED: "false"
+      ADOPS_OPENSEO_WORKER_ENABLED: "false"
+      ADOPS_OPENSEO_EGRESS_APPROVED: "false"
+      ADOPS_ELMO_ENABLED: "false"
+      ADOPS_ELMO_WORKER_ENABLED: "false"
+      ADOPS_ELMO_EGRESS_APPROVED: "false"
+      ADOPS_CATALOG_PATH: /app/catalog/rules.json
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65.0
+    secrets:
+      - source: adops_runtime_password
+        target: SPRING_DATASOURCE_PASSWORD
+      - source: adops_oidc_client_secret
+        target: ADOPS_OIDC_CLIENT_SECRET
+    depends_on:
+      grants:
+        condition: service_completed_successfully
+    cpus: 1.5
+    mem_limit: 1024m
+    # OIDC discovery/token/JWK access only. Host egress ACL must restrict issuer endpoints before deployment.
+    networks: [private, oidc_egress]
+  web:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.web
+    depends_on: [api]
+    ports:
+      - "127.0.0.1:${ADOPS_STAGING_WEB_PORT:-3300}:80"
+    cpus: 0.5
+    mem_limit: 128m
+    networks: [private]
+networks:
+  private:
+    internal: true
+  oidc_egress: {}
+volumes:
+  staging_pgdata:
+secrets:
+  adops_cluster_admin_password:
+    file: ${ADOPS_CLUSTER_ADMIN_PASSWORD_FILE:?set external admin password file}
+  adops_migrator_password:
+    file: ${ADOPS_MIGRATOR_PASSWORD_FILE:?set external migrator password file}
+  adops_runtime_password:
+    file: ${ADOPS_RUNTIME_PASSWORD_FILE:?set external runtime password file}
+  adops_oidc_client_secret:
+    file: ${ADOPS_OIDC_CLIENT_SECRET_FILE:?set external OIDC client secret file}
