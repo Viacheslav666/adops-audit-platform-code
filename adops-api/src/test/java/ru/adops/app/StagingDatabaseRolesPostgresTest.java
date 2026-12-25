@@ -56,7 +56,7 @@ class StagingDatabaseRolesPostgresTest {
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("18").load().migrate();
         owner.update("INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('2026-12-23-v1',?,184)",HASH);
         owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1','M-08',8,'AUTO','UNIMPLEMENTED','{\"id\":\"M-08\",\"mode\":\"AUTO\",\"readiness\":\"UNIMPLEMENTED\"}')");
-        for(String rule:List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17"))owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1',?,?,'AUTO','UNIMPLEMENTED',jsonb_build_object('id',?,'mode','AUTO','readiness','UNIMPLEMENTED'))",rule,100+List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17").indexOf(rule),rule);
+        for(String rule:List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17","M-18","M-19","M-25"))owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1',?,?,'AUTO','UNIMPLEMENTED',jsonb_build_object('id',?,'mode','AUTO','readiness','UNIMPLEMENTED'))",rule,100+List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17","M-18","M-19","M-25").indexOf(rule),rule);
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         seedV1BeforeV019(ownerSource);
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("19").load().migrate();
@@ -114,6 +114,8 @@ class StagingDatabaseRolesPostgresTest {
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("40").load().migrate();
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("41").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("42").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
@@ -171,7 +173,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(40,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(41,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -287,6 +289,28 @@ class StagingDatabaseRolesPostgresTest {
         assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,runId)));
         assertEquals(2,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_rule_result WHERE run_id=? AND jsonb_exists(evidence_ids,?::text)",Integer.class,runId,evId.toString())));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s6_stored_plan SET elmo_leader_policy='null' WHERE id=?",v10Plan)));
+
+        // V11 no-browser retains actual positive shared ELMO V10/F17 + V4/M-V3 witness.
+        UUID v11ElmoPlan=UUID.randomUUID();
+        String v11ElmoHash=in(ws1,()->runtime.queryForObject(planSql,String.class,ws1,project,v11ElmoPlan,config,principal,"[\"M-18\",\"F-17\",\"M-V3\"]",selected,policy,HASH));
+        assertEquals("stored-import-evaluator-v11",in(ws1,()->runtime.queryForObject("SELECT evaluator_revision FROM s6_stored_plan WHERE id=?",String.class,v11ElmoPlan)));
+        assertEquals("stored-import-evaluator-v10",in(ws1,()->runtime.queryForObject("SELECT s6m_prior_revision(p) FROM s6_stored_plan p WHERE id=?",String.class,v11ElmoPlan)));
+        assertEquals("PARTIAL",in(ws1,()->runtime.queryForObject("SELECT s6l_expected(p,'F-17')->>'verdict' FROM s6_stored_plan p WHERE id=?",String.class,v11ElmoPlan)));
+        UUID v11ElmoRun=UUID.randomUUID(),v11ElmoRef=UUID.randomUUID();
+        in(ws1,()->{
+            runtime.update(runSql,ws1,project,v11ElmoRun,v11ElmoPlan,principal,v11ElmoHash,UUID.randomUUID().toString(),HASH);
+            runtime.update("INSERT INTO s6_stored_evidence(workspace_id,project_id,run_id,id,source,import_id,normalized_sha256,kind,ordinal) SELECT ?,?,?,?,'ELMO',?,sources->0->>'normalizedSha256','OBSERVATION',NULL FROM s6_stored_plan WHERE id=?",ws1,project,v11ElmoRun,v11ElmoRef,queued.id(),v11ElmoPlan);
+            assertEquals(1,runtime.update(resultSql,ws1,project,v11ElmoRun,"F-17",v11ElmoRef.toString(),"F-17",v11ElmoPlan));
+            assertEquals(1,runtime.update(resultSql,ws1,project,v11ElmoRun,"M-V3",v11ElmoRef.toString(),"M-V3",v11ElmoPlan));
+            assertEquals(1,runtime.update("""
+              INSERT INTO s6_stored_rule_result(workspace_id,project_id,run_id,rule_id,catalog_version,status,verdict,complete,reason_codes,missing_sources,evidence_ids,matched_evidence_count,omitted_evidence_count,browser_witness_groups)
+              SELECT ?,?,?,'M-18','2026-12-23-v1','COMPLETED',q->>'verdict',false,q->'reasonCodes',q->'missingSources','[]',0,0,'[]' FROM (SELECT s6m_expected(p,'M-18') AS q FROM s6_stored_plan p WHERE id=?) t
+              """,ws1,project,v11ElmoRun,v11ElmoPlan));
+            return true;
+        });
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws1,project,v11ElmoRun)));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,v11ElmoRun)));
+        assertEquals(2,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_rule_result WHERE run_id=? AND jsonb_exists(evidence_ids,?::text)",Integer.class,v11ElmoRun,v11ElmoRef.toString())));
         // New config cannot admit an old source, but historical proof still binds exact old config/receipt.
         UUID nextConfig=UUID.randomUUID();
         in(ws1,()->{
@@ -318,6 +342,7 @@ class StagingDatabaseRolesPostgresTest {
             assertTrue(invalid.getMostSpecificCause().getMessage().contains("INVALID_STORED_SOURCE"));
         }
         assertEquals("PARTIAL",in(ws1,()->runtime.queryForObject("SELECT s6l_expected(p,'F-17')->>'verdict' FROM s6_stored_plan p WHERE id=?",String.class,v10Plan)));
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws1,project,v11ElmoRun)));
 
 
 
@@ -1010,7 +1035,7 @@ class StagingDatabaseRolesPostgresTest {
             if(failed){profile.putNull("finalUrl");profile.putNull("httpStatus");profile.putNull("userAgentSha256");profile.putNull("documentClientWidthCssPx");profile.putNull("documentScrollWidthCssPx");profile.putNull("title");profile.putNull("mainText");profile.putNull("h1Count");profile.putNull("canonical");continue;}
             profile.put("finalUrl","https://example.com/fixture-non-sensitive-path");profile.put("httpStatus",200);profile.put("userAgentSha256",i==1?"e".repeat(64):"f".repeat(64));
             profile.put("documentClientWidthCssPx",i==1?360:1280);profile.put("documentScrollWidthCssPx",i==1?380:1280);profile.put("h1Count",0);
-            var title=profile.putObject("title");title.put("state","MEASURED_NONEMPTY");title.put("codePointCount",3);title.put("sha256","1".repeat(64));
+            var title=profile.putObject("title");title.put("state","MEASURED_NONEMPTY");title.put("codePointCount",3);title.put("sha256",(i==1?"3":"1").repeat(64));
             var main=profile.putObject("mainText");main.put("state",i==3?"MEASURED_EMPTY":"MEASURED_NONEMPTY");main.put("codePointCount",i==3?0:3);main.put("sha256",i==3?"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855":"2".repeat(64));
             var canonical=profile.putObject("canonical");canonical.put("state","ABSENT");canonical.putNull("hrefSha256");
         }
@@ -1071,6 +1096,23 @@ class StagingDatabaseRolesPostgresTest {
         assertEquals("P0416",((SQLException)dupRun.getMostSpecificCause()).getSQLState());
 
 
+
+        // Fifty groups, two exact measured device mismatches each -> 150 distinct matched profiles.
+        var capRoot=root.deepCopy();capRoot.put("runSha256","9".repeat(64));
+        var template=(com.fasterxml.jackson.databind.node.ObjectNode)capRoot.path("groups").get(0);
+        var capGroups=capRoot.putArray("groups");
+        for(int i=1;i<=50;i++){
+            var cg=template.deepCopy();String target="https://example.com/browser-cap-fixture-"+i;cg.put("targetUrl",target);
+            var cp=(com.fasterxml.jackson.databind.node.ArrayNode)cg.path("profiles");
+            var mobile390=((com.fasterxml.jackson.databind.node.ObjectNode)cp.get(1)).deepCopy();
+            mobile390.put("profile","MOBILE_390_JS_ON");mobile390.put("documentClientWidthCssPx",390);mobile390.put("documentScrollWidthCssPx",392);mobile390.put("userAgentSha256","7".repeat(64));cp.set(2,mobile390);
+            for(var item:cp)((com.fasterxml.jackson.databind.node.ObjectNode)item).put("finalUrl",target);
+            capGroups.add(cg);
+        }
+        var capReceipt=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(binding,UUID.randomUUID(),parsed,mapper.writeValueAsBytes(capRoot));
+        String capJson=mapper.writeValueAsString(capReceipt);
+        String capPreviewHash=in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,capReceipt.receiptId(),config,capReceipt.rawFileSha256(),capReceipt.declarationSha256(),capReceipt.runSha256(),principal,capJson,HASH));
+        UUID capImported=UUID.randomUUID();in(ws1,()->runtime.queryForObject(confirmSql,String.class,ws1,project,capImported,capReceipt.receiptId(),config,capReceipt.rawFileSha256(),capReceipt.declarationSha256(),capReceipt.runSha256(),capPreviewHash,principal,UUID.randomUUID().toString(),HASH));
         // Future capture is valid in a parser-only fixture but rejected against DB preview-created clock.
         var futureRoot=root.deepCopy();String futureAt=ru.adops.app.connector.browser.BrowserComparisonReportParser.timestamp(parsed.plusSeconds(3600));
         futureRoot.put("capturedStartAt",futureAt);futureRoot.put("capturedEndAt",futureAt);
@@ -1080,7 +1122,7 @@ class StagingDatabaseRolesPostgresTest {
         var futureError=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,futureReceipt.receiptId(),config,futureReceipt.rawFileSha256(),futureReceipt.declarationSha256(),futureReceipt.runSha256(),principal,futureJson,HASH)));
         assertEquals("P0419",((SQLException)futureError.getMostSpecificCause()).getSQLState());
         // Exactly ten lifetime/current-hour previews accepted; eleventh insert independently rate-limited.
-        for(int i=0;i<7;i++){
+        for(int i=0;i<6;i++){
             var extra=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(binding,UUID.randomUUID(),parsed,raw);
             String extraJson=mapper.writeValueAsString(extra);
             in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,extra.receiptId(),config,extra.rawFileSha256(),extra.declarationSha256(),extra.runSha256(),principal,extraJson,HASH));
@@ -1090,13 +1132,83 @@ class StagingDatabaseRolesPostgresTest {
         String cappedJson=mapper.writeValueAsString(capped);
         var rate=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,capped.receiptId(),config,capped.rawFileSha256(),capped.declarationSha256(),capped.runSha256(),principal,cappedJson,HASH)));
         assertEquals("P0412",((SQLException)rate.getMostSpecificCause()).getSQLState());
+
+        // V042 selects the exact existing V041 committed report, independently rederives three outcomes.
+        String storedPlanSql="INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,?::jsonb,?::jsonb,90,'[]',clock_timestamp(),?) RETURNING plan_hash";
+        String browserSelection="[{\"source\":\"BROWSER_COMPARISON_REPORT\",\"importId\":\""+imported+"\"}]";
+        UUID browserPlan=UUID.randomUUID();
+        String browserPlanHash=in(ws1,()->runtime.queryForObject(storedPlanSql,String.class,ws1,project,browserPlan,config,principal,"[\"M-18\",\"M-19\",\"M-25\"]",browserSelection,HASH));
+        assertEquals("stored-import-evaluator-v11",in(ws1,()->runtime.queryForObject("SELECT evaluator_revision FROM s6_stored_plan WHERE id=?",String.class,browserPlan)));
+        assertEquals("stored-import-evaluator-v1",in(ws1,()->runtime.queryForObject("SELECT s6m_prior_revision(p) FROM s6_stored_plan p WHERE id=?",String.class,browserPlan)));
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_plan_proof(p) FROM s6_stored_plan p WHERE id=?",Boolean.class,browserPlan)));
+        assertEquals(browserPlanHash,in(ws1,()->runtime.queryForObject("SELECT s6m_plan_digest(p) FROM s6_stored_plan p WHERE id=?",String.class,browserPlan)));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT (s6m_expected(p,'M-18')->>'matched')::int FROM s6_stored_plan p WHERE id=?",Integer.class,browserPlan)));
+        assertEquals(2,in(ws1,()->runtime.queryForObject("SELECT (s6m_expected(p,'M-19')->>'matched')::int FROM s6_stored_plan p WHERE id=?",Integer.class,browserPlan)));
+        assertEquals(2,in(ws1,()->runtime.queryForObject("SELECT (s6m_expected(p,'M-25')->>'matched')::int FROM s6_stored_plan p WHERE id=?",Integer.class,browserPlan)));
+        assertEquals("PARTIAL",in(ws1,()->runtime.queryForObject("SELECT s6m_expected(p,'M-25')->>'verdict' FROM s6_stored_plan p WHERE id=?",String.class,browserPlan)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(storedPlanSql,String.class,ws1,project,UUID.randomUUID(),config,principal,"[\"M-18\",\"M-05\"]",browserSelection,HASH)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(storedPlanSql,String.class,ws1,project,UUID.randomUUID(),config,principal,"[\"M-18\"]",browserSelection.replace("BROWSER_COMPARISON_REPORT","GA4_AI_REFERRAL_CSV"),HASH)));
+        assertThrows(DataAccessException.class,()->in(ws2,()->runtime.queryForObject("SELECT s6m_browser_comparison_source_data(?,?,?,'2026-12-23-v1',?,clock_timestamp(),90,false)::text",String.class,ws1,project,config,imported)));
+        UUID browserRun=UUID.randomUUID();
+        // Direct restricted runtime write. First forge the value in an otherwise exact group to test SQL refusal.
+        assertThrows(DataAccessException.class,()->in(ws1,()->{
+            insertBrowserRunAndEvidence(project,browserPlan,browserRun,browserPlanHash,imported,receipt.normalizedSha256());
+            insertBrowserResult(project,browserPlan,browserRun,"M-18",true);
+            return true;
+        }));
+        in(ws1,()->{
+            insertBrowserRunAndEvidence(project,browserPlan,browserRun,browserPlanHash,imported,receipt.normalizedSha256());
+            for(String rule:List.of("M-18","M-19","M-25"))insertBrowserResult(project,browserPlan,browserRun,rule,false);
+            return true;
+        });
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws1,project,browserRun)));
+        assertEquals(3,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,browserRun)));
+        assertEquals(5,in(ws1,()->runtime.queryForObject("SELECT sum(jsonb_array_length(evidence_ids))::int FROM s6_stored_rule_result WHERE run_id=?",Integer.class,browserRun)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,browserRun)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s6_stored_rule_result SET browser_witness_groups='[]' WHERE run_id=?",browserRun)));
+
+        UUID capPlan=UUID.randomUUID();String capSelection="[{\"source\":\"BROWSER_COMPARISON_REPORT\",\"importId\":\""+capImported+"\"}]";
+        String capPlanHash=in(ws1,()->runtime.queryForObject(storedPlanSql,String.class,ws1,project,capPlan,config,principal,"[\"M-19\"]",capSelection,HASH));
+        var capExpected=in(ws1,()->runtime.queryForMap("SELECT (s6m_expected(p,'M-19')->>'matched')::int AS matched,(s6m_expected(p,'M-19')->>'omitted')::int AS omitted,jsonb_array_length(s6m_expected(p,'M-19')->'refs') AS retained,jsonb_array_length(s6m_expected(p,'M-19')->'browserWitnessGroups') AS group_count FROM s6_stored_plan p WHERE id=?",capPlan));
+        assertEquals(150,capExpected.get("matched"));assertEquals(51,capExpected.get("omitted"));assertEquals(99,capExpected.get("retained"));assertEquals(66,capExpected.get("group_count"));
+        UUID capRun=UUID.randomUUID();
+        in(ws1,()->{insertBrowserRunAndEvidence(project,capPlan,capRun,capPlanHash,capImported,capReceipt.normalizedSha256());insertBrowserResult(project,capPlan,capRun,"M-19",false);return true;});
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws1,project,capRun)));
+        assertEquals(99,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,capRun)));
         // Source-only V041 cannot be selected as an evaluator input.
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"M-05\"]',?::jsonb,30,'[]',clock_timestamp(),?)",ws1,project,UUID.randomUUID(),config,principal,"[{\"source\":\"BROWSER_COMPARISON_REPORT\",\"importId\":\""+imported+"\"}]",HASH)));
         UUID next=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws1,project,next);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws1,project);return true;});
         assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3n_browser_comparison_import_proof(p,i) FROM s3n_browser_comparison_import i JOIN s3n_browser_comparison_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws1,project,browserRun)));
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_plan_proof(p) FROM s6_stored_plan p WHERE id=?",Boolean.class,browserPlan)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("SELECT s6m_browser_comparison_source_data(?,?,?,'2026-12-23-v1',?,clock_timestamp(),90,true)::text",String.class,ws1,project,config,imported)));
+
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,UUID.randomUUID(),config,receipt.rawFileSha256(),receipt.declarationSha256(),receipt.runSha256(),principal,jsonReceipt,HASH)));
     }
 
+
+    private static void insertBrowserRunAndEvidence(UUID project,UUID plan,UUID run,String planHash,UUID imported,String receiptHash){
+        assertEquals(1,runtime.update("INSERT INTO s6_stored_run(workspace_id,project_id,id,plan_id,created_by,plan_hash,idem_key,request_sha256,finished_at) VALUES(?,?,?,?,?,?,?,?,clock_timestamp())",ws1,project,run,plan,principal,planHash,UUID.randomUUID().toString(),HASH));
+        runtime.update("""
+            INSERT INTO s6_stored_evidence(workspace_id,project_id,run_id,id,source,import_id,normalized_sha256,kind,ordinal)
+            SELECT ?,?,?,gen_random_uuid(),'BROWSER_COMPARISON_REPORT',?,?,'BROWSER_PROFILE',ord FROM (
+              SELECT DISTINCT (j->>'ordinal')::int AS ord FROM s6_stored_plan p
+              CROSS JOIN LATERAL jsonb_array_elements_text(p.rule_ids) r(rid)
+              CROSS JOIN LATERAL jsonb_array_elements(s6m_expected(p,r.rid)->'refs') j
+              WHERE p.id=?
+            ) q
+            """,ws1,project,run,imported,receiptHash,plan);
+    }
+    private static void insertBrowserResult(UUID project,UUID plan,UUID run,String rid,boolean forge){
+        assertEquals(1,runtime.update("""
+            INSERT INTO s6_stored_rule_result(workspace_id,project_id,run_id,rule_id,catalog_version,status,verdict,complete,reason_codes,missing_sources,evidence_ids,matched_evidence_count,omitted_evidence_count,browser_witness_groups)
+            SELECT ?,?,?,?,'2026-12-23-v1','COMPLETED',q->>'verdict',false,q->'reasonCodes',q->'missingSources',
+            (SELECT coalesce(jsonb_agg(e.id ORDER BY (j->>'ordinal')::int),'[]'::jsonb) FROM jsonb_array_elements(q->'refs') j JOIN s6_stored_evidence e ON e.ordinal=(j->>'ordinal')::int AND e.run_id=? AND e.workspace_id=? AND e.project_id=? AND e.source='BROWSER_COMPARISON_REPORT'),
+            (q->>'matched')::int,(q->>'omitted')::int,
+            CASE WHEN ? THEN jsonb_set(s6m_resolve_groups(p,?,q),'{0,deltaCssPx}','9999'::jsonb) ELSE s6m_resolve_groups(p,?,q) END
+            FROM s6_stored_plan p CROSS JOIN LATERAL (SELECT s6m_expected(p,?) AS q) x WHERE p.id=?
+            """,ws1,project,run,rid,run,ws1,project,forge,run,run,rid,plan));
+    }
     @Test void v041BrowserComparisonCanonicalTokenEnvelopeVectors()throws Exception{
         var fixed=ru.adops.app.connector.browser.BrowserComparisonReportParserTest.fixedReceipt();
         String j=new ObjectMapper().findAndRegisterModules().writeValueAsString(fixed);
@@ -1114,6 +1226,20 @@ class StagingDatabaseRolesPostgresTest {
                 jsonb_build_object('workspace_id',?::text,'project_id',?::text,'created_by','owner-é','idem_key','test-key-12345678','preview_id',?::text,'preview_hash',?::text,'confirm_existing_report',true)))
             """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.receiptId().toString(),previewHash);
         assertEquals("75c4d281cf9c48b79e3644d5f5890101ed211f9473aa04f077194b1f50f86d89",confirmHash);
+    }
+    @Test void v042BrowserStoredWitnessAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT EXECUTE ON FUNCTION s6m_browser_comparison_source_data(uuid,uuid,uuid,text,uuid,timestamptz,int,boolean) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6m_browser_comparison_source_data(uuid,uuid,uuid,text,uuid,timestamptz,int,boolean) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s6m_expected(s6_stored_plan,text) TO PUBLIC");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6m_expected(s6_stored_plan,text) FROM PUBLIC");}
+        owner.execute("GRANT UPDATE(browser_witness_groups) ON s6_stored_rule_result TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(browser_witness_groups) ON s6_stored_rule_result FROM adops_runtime");}
+        owner.execute("GRANT SELECT(browser_witness_groups) ON s6_stored_rule_result TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(browser_witness_groups) ON s6_stored_rule_result FROM adops_gsc_fixture_worker");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s6m_run_proof(uuid,uuid,uuid) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s6m_run_proof(uuid,uuid,uuid) TO adops_runtime");}
+        guard.verify();
     }
     @Test void v041BrowserComparisonRoleAclDriftRejected(){
         var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();

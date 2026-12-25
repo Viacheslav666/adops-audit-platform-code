@@ -134,7 +134,7 @@ final class StagingDatabaseRoleGuard {
             """);
         require("""
             SELECT NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-              WHERE n.nspname='public' AND (p.proname LIKE 's6_geo_%' OR p.proname LIKE 's2i_%' OR p.proname LIKE 's6h_%' OR p.proname LIKE 's3k_joint_%' OR p.proname LIKE 's6i_%' OR p.proname LIKE 's3l_lighthouse_%' OR p.proname LIKE 's6j_%' OR p.proname LIKE 's3m_ai_referral_%' OR p.proname LIKE 's6k_%' OR p.proname LIKE 's6l_%' OR p.proname LIKE 's3n_browser_comparison_%')
+              WHERE n.nspname='public' AND (p.proname LIKE 's6_geo_%' OR p.proname LIKE 's2i_%' OR p.proname LIKE 's6h_%' OR p.proname LIKE 's3k_joint_%' OR p.proname LIKE 's6i_%' OR p.proname LIKE 's3l_lighthouse_%' OR p.proname LIKE 's6j_%' OR p.proname LIKE 's3m_ai_referral_%' OR p.proname LIKE 's6k_%' OR p.proname LIKE 's6l_%' OR p.proname LIKE 's3n_browser_comparison_%' OR p.proname LIKE 's6m_%')
               AND has_function_privilege('adops_gsc_fixture_worker',p.oid,'EXECUTE'))
             """);
         require("""
@@ -177,13 +177,20 @@ final class StagingDatabaseRoleGuard {
               AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                 JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a ON true
                 WHERE n.nspname='public' AND c.relname IN ('s3n_browser_comparison_preview','s3n_browser_comparison_import') AND a.grantee=0)
+              AND (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                WHERE n.nspname='public' AND p.proname IN ('s6m_new_rule','s6m_residual_rules','s6m_residual_sources','s6m_prior_revision','s6m_browser_comparison_source_data','s6m_plan_digest','s6m_plan_proof','s6m_expected','s6m_resolve_groups','s6m_rule_proof','s6m_run_proof')
+                  AND NOT p.prosecdef AND has_function_privilege(current_user,p.oid,'EXECUTE')
+                  AND NOT has_function_privilege(current_user,p.oid,'EXECUTE WITH GRANT OPTION')
+                  AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE'))=11
+              AND NOT has_column_privilege(current_user,'s6_stored_rule_result','browser_witness_groups','UPDATE')
+              AND NOT has_column_privilege('adops_gsc_fixture_worker','s6_stored_rule_result','browser_witness_groups','SELECT,INSERT,UPDATE,REFERENCES')
               AND NOT has_column_privilege(current_user,'s6_stored_plan','elmo_leader_policy','UPDATE')
               AND NOT has_column_privilege('adops_gsc_fixture_worker','s6_stored_plan','elmo_leader_policy','SELECT,INSERT,UPDATE,REFERENCES')
               AND NOT EXISTS(SELECT 1 FROM information_schema.column_privileges
                 WHERE grantee=current_user AND table_schema='public' AND table_name IN ('s6_stored_evidence','s6_stored_run','s3_gsc_joint_preview','s3_gsc_joint_import','s3_lighthouse_report_preview','s3_lighthouse_report_import','s3_ga4_ai_referral_preview','s3_ga4_ai_referral_import','s3n_browser_comparison_preview','s3n_browser_comparison_import') AND is_grantable='YES')
             """);
         require("""
-            SELECT (SELECT array_agg(CAST(version AS int) ORDER BY CAST(version AS int)) FROM flyway_schema_history WHERE success AND version IS NOT NULL) = ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41]
+            SELECT (SELECT array_agg(CAST(version AS int) ORDER BY CAST(version AS int)) FROM flyway_schema_history WHERE success AND version IS NOT NULL) = ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42]
                AND NOT EXISTS(SELECT 1 FROM flyway_schema_history WHERE NOT success)
             """);
     }

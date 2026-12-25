@@ -364,6 +364,76 @@ class StoredJointGscPostgresTest {
         var mixedEvidence=stored.evidence(ws,p,VIEWER,v10Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
         assertEquals(oldEvidence,mixedEvidence);
         assertEquals(v10Run.runId(),stored.launch(ws,p,OWNER,v10.planId(),v10.planHash(),v10Key,(a,b)->{throw new AssertionError("Replay must not reevaluate");}).runId());
+        // V11 no-browser path preserves exact nested V10 -> V9 -> V8 -> V7 -> V6 prior sources/policies/groups.
+        var v11Rules=new ArrayList<>(v10Rules);v11Rules.add("M-18");
+        var v11=stored.createPlan(ws,p,OWNER,cfg,CAT,v11Rules,v9Sources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v11",v11.evaluatorRevision());
+        assertEquals("stored-import-evaluator-v10",scoped(ws,()->db.queryForObject("SELECT s6m_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v11.planId())));
+        assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v11.planId())));
+        assertEquals(Boolean.TRUE,scoped(ws,()->db.queryForObject("SELECT s6m_plan_proof(p0) FROM s6_stored_plan p0 WHERE id=?",Boolean.class,v11.planId())));
+        String v11Key=key();var v11Run=stored.launch(ws,p,OWNER,v11.planId(),v11.planHash(),v11Key,evaluator::evaluate);
+        assertEquals("stored-import-evaluator-v11",v11Run.evaluatorRevision());
+        assertEquals(Boolean.TRUE,scoped(ws,()->db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,v11Run.runId())));
+        var v11Rows=rules(v11Run.runId());assertEquals(new HashSet<>(v11Rules),v11Rows.keySet());
+        for(String rule:v10Rules){
+            var before=v10Rows.get(rule);var after=v11Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.complete(),after.complete(),rule);assertEquals(before.reasonCodes(),after.reasonCodes(),rule);
+            assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);
+            assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);
+            assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+            assertFalse(json.valueToTree(after).has("browserWitnessGroups"),rule);
+        }
+        var missingBrowser=v11Rows.get("M-18");assertEquals("NO_DATA",missingBrowser.verdict());assertEquals(List.of("BROWSER_COMPARISON_SOURCE_MISSING_OR_STALE"),missingBrowser.reasonCodes());assertEquals(0,missingBrowser.matchedEvidenceCount());
+        assertTrue(json.valueToTree(missingBrowser).path("browserWitnessGroups").isArray());assertEquals(0,json.valueToTree(missingBrowser).path("browserWitnessGroups").size());
+        var v11Evidence=stored.evidence(ws,p,VIEWER,v11Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
+        assertEquals(oldEvidence,v11Evidence);
+        assertEquals(v11Run.runId(),stored.launch(ws,p,OWNER,v11.planId(),v11.planHash(),v11Key,(a,b)->{throw new AssertionError("Replay must not reevaluate");}).runId());
+        // Actual positive browser source alongside same deepest residual V10 -> V9 -> V8 -> V7 -> V6.
+        Instant browserParsed=scoped(ws,()->db.queryForObject("SELECT clock_timestamp()",OffsetDateTime.class).toInstant());
+        String observed=ru.adops.app.connector.browser.BrowserComparisonReportParser.timestamp(browserParsed.minusSeconds(30));
+        var browserRaw=(ObjectNode)json.readTree(ru.adops.app.connector.browser.BrowserComparisonReportParserTest.fixtureBytes());
+        browserRaw.put("capturedStartAt",observed);browserRaw.put("capturedEndAt",observed);browserRaw.put("runSha256",HASH);
+        int targetIndex=0;
+        for(var gr:browserRaw.path("groups")){
+            String target="https://example.com/mixed-local-fixture-"+(++targetIndex);
+            ((ObjectNode)gr).put("targetUrl",target);
+            for(var prf:gr.path("profiles")){
+                ObjectNode item=(ObjectNode)prf;
+                if(!"NOT_CAPTURED".equals(item.path("state").asText()))item.put("capturedAt",observed);
+                if("CAPTURED".equals(item.path("state").asText()))item.put("finalUrl",target);
+                if("MOBILE_360_JS_ON".equals(item.path("profile").asText())&&"CAPTURED".equals(item.path("state").asText())){
+                    item.put("documentClientWidthCssPx",360);item.put("documentScrollWidthCssPx",362);
+                }
+            }
+        }
+        var browserReceipt=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(new ru.adops.app.connector.browser.BrowserComparisonReportParser.Binding(ws,p,cfg,CAT,"https://example.com"),UUID.randomUUID(),browserParsed,json.writeValueAsBytes(browserRaw));
+        String browserJson=json.writeValueAsString(browserReceipt);
+        String browserPreviewHash=scoped(ws,()->db.queryForObject("INSERT INTO s3n_browser_comparison_preview(workspace_id,project_id,id,config_version_id,catalog_version,raw_file_sha256,declaration_sha256,run_sha256,created_by,receipt,expires_at,preview_hash) VALUES(?,?,?,?,?,?,?,?,?,?::jsonb,clock_timestamp(),?) RETURNING preview_hash",String.class,ws,p,browserReceipt.receiptId(),cfg,CAT,browserReceipt.rawFileSha256(),browserReceipt.declarationSha256(),browserReceipt.runSha256(),OWNER,browserJson,HASH));
+        UUID browserImportId=UUID.randomUUID();
+        scoped(ws,()->db.queryForObject("INSERT INTO s3n_browser_comparison_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,raw_file_sha256,declaration_sha256,run_sha256,preview_hash,created_by,confirm_existing_report,idem_key,request_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,true,?,?) RETURNING request_sha256",String.class,ws,p,browserImportId,browserReceipt.receiptId(),cfg,CAT,browserReceipt.rawFileSha256(),browserReceipt.declarationSha256(),browserReceipt.runSha256(),browserPreviewHash,OWNER,key(),HASH));
+        var browserMixedSources=new ArrayList<>(v9Sources);browserMixedSources.add(sel("BROWSER_COMPARISON_REPORT",browserImportId));
+        var browserMixed=stored.createPlan(ws,p,OWNER,cfg,CAT,v11Rules,browserMixedSources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v11",browserMixed.evaluatorRevision());
+        var browserMixedRun=stored.launch(ws,p,OWNER,browserMixed.planId(),browserMixed.planHash(),key(),evaluator::evaluate);
+        assertEquals(Boolean.TRUE,scoped(ws,()->db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,browserMixedRun.runId())));
+        var browserMixedRows=rules(browserMixedRun.runId());assertEquals(new HashSet<>(v11Rules),browserMixedRows.keySet());
+        assertEquals("PARTIAL",browserMixedRows.get("M-18").verdict());
+        for(String rule:v10Rules){
+            var before=v10Rows.get(rule);var after=browserMixedRows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.reasonCodes(),after.reasonCodes(),rule);assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var retainedOld=stored.evidence(ws,p,VIEWER,browserMixedRun.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"BROWSER_COMPARISON_REPORT".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
+        assertEquals(oldEvidence,retainedOld);
+
+
 
         var absent=plan(v9Rules,mixedSources,90,List.of(graphPolicy),List.of(own,reciprocal),policies);
         var ar=stored.launch(ws,p,OWNER,absent.planId(),absent.planHash(),key(),evaluator::evaluate);
