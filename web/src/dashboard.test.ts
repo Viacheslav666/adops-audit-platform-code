@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {ageMs,assembleDashboard,exportDashboard,findings,liveMetrics,loadDashboard,observations,type DashboardLive,selectedCanonry,selectedOpenSeo,selectedElmo,selectedStored,storedMetrics} from './dashboard';
+import {ageMs,assembleDashboard,exportDashboard,findings,liveMetrics,loadDashboard,observations,type DashboardLive,selectedCanonry,selectedOpenSeo,selectedElmo,selectedStored,storedMetrics,selectedGeo} from './dashboard';
 import {rule} from './test-fixture';
 import type {Rule} from './model';
 import {parseLiveEvidence,type LiveRule,type LiveRun,type LiveEvidence} from './livePilot';
@@ -13,6 +13,7 @@ import * as HAR from './harImageResponse';
 import {harSource,harKind,harRows,deriveHar,type HarSourceSnapshot,type HarEvidence} from './storedHarImageResponse';
 import {deliverySource,deliveryKind,deliveryRows,deliverySlot,deriveDelivery,type DeliverySourceSnapshot,type DeliveryEvidence} from './storedLighthouseDelivery';
 import {digest} from './browserComparison';
+import {fetchHistory,type Detail as GeoDetail,type Summary as GeoSummary} from './geoSample';
 
 const w='10000000-0000-0000-0000-000000000001',p='20000000-0000-0000-0000-000000000001',c='30000000-0000-0000-0000-000000000001',s='40000000-0000-0000-0000-000000000001',pv='50000000-0000-0000-0000-000000000001',co='60000000-0000-0000-0000-000000000001',cv='70000000-0000-0000-0000-000000000001',r='80000000-0000-0000-0000-000000000001',e='90000000-0000-0000-0000-000000000001',i='a0000000-0000-0000-0000-000000000001';
 const catalog:Rule[]=['M-01','M-02','M-03','M-04','M-08',...Array.from({length:179},(_,j)=>'X-'+(j+1))].map(id=>({...rule,id,title:'Правило '+id,level:'базовый'}));
@@ -317,5 +318,90 @@ describe('UI8 actual stored loader, masked immutable index only',()=>{
    }
    expect(fetch.mock.calls.some(x=>String(x[0]).includes('stored-import'))).toBe(false)
   }
+ })
+});
+
+const geoSampleId='a1111111-0000-0000-0000-000000000001',geoPlanId='a1111111-0000-0000-0000-000000000002',geoPath=projectPath+'/geo-samples';
+const geoCatalog=storedCatalog.map((x,j)=>j===storedCatalog.length-1?{...x,id:'M-V1',title:'Правило M-V1'}:x);
+const geoRefId=(n:number)=>'a2222222-0000-0000-0000-'+String(n).padStart(12,'0');
+function geoDetail(config=cv):GeoDetail{
+ const observedAt='2026-12-20T12:00:00.001000Z',fetchedAt='2026-12-20T12:01:00Z';
+ const ref=(n:number,eligible:boolean,mention:boolean|null,citation:boolean|null)=>({importId:geoRefId(n),normalizedSha256:'c'.repeat(64),providerRunId:geoRefId(n+10),observedAt,fetchedAt,answerState:eligible?'TEXT_RETAINED' as const:'NO_EXTRACTED_TEXT' as const,eligible,reportedBrandMentioned:mention,withOwnDomainCitation:citation});
+ const known={model:'chatgpt' as const,provider:'searchapi' as const,country:'US',webSearchEnabled:true},unknown={...known,country:null},empty={...known,country:'GB'},noText={...known,country:'DE'};
+ const first=ref(1,true,false,true),second=ref(2,true,false,false);
+ return {sampleId:geoSampleId,planId:geoPlanId,planSha256:'a'.repeat(64),resultSha256:'b'.repeat(64),createdAt:'2026-12-23T12:01:00Z',sourceTrust:'STORED_GEO_SAMPLE_ONLY',authorizesMetricPass:false,
+  result:{normalizerRevision:'elmo-local-observed-sample-v1',sourceTrust:'STORED_GEO_SAMPLE_ONLY',authorizesMetricPass:false,binding:{workspaceId:w,projectId:p,configVersionId:config,catalogVersionId:'2026-12-23-v1',connectorId:geoRefId(90),bindingRevision:'d'.repeat(64),providerOrganizationId:'synthetic-org',providerBrandId:'synthetic-brand',providerPromptId:geoRefId(91),expectedDomainSha256:'e'.repeat(64)},
+   windowStart:'2026-12-19T00:00:00Z',windowEnd:'2026-12-22T00:00:00Z',plannedAt:'2026-12-23T12:00:00Z',declarations:{expectedPromptId:geoRefId(91),declaredPromptTextSha256:'f'.repeat(64),declaredBrandDictionarySha256:'1'.repeat(64),declaredLanguage:'en'},
+   declarationTrust:'OWNER_DECLARED_HISTORICAL_METADATA_UNVERIFIED',sampleCoverageKnown:false,historicalBrandDomainVerified:false,historicalPromptVersionVerified:false,historicalLanguageVerified:false,modelVersionVerified:false,
+   cells:[
+    {key:known,expectedCount:3,selectedCount:2,eligibleCount:2,noExtractedTextCount:0,unselectedExpectedCount:1,reportedBrandMentions:0,withOwnDomainCitation:1,selectionCoverage:{numerator:2,denominator:3},observedMentionRate:{numerator:0,denominator:2},observedOwnDomainCitationRate:{numerator:1,denominator:2},selected:[second,first]},
+    {key:unknown,expectedCount:1,selectedCount:1,eligibleCount:1,noExtractedTextCount:0,unselectedExpectedCount:0,reportedBrandMentions:1,withOwnDomainCitation:0,selectionCoverage:{numerator:1,denominator:1},observedMentionRate:null,observedOwnDomainCitationRate:null,selected:[ref(3,true,true,false)]},
+    {key:empty,expectedCount:1,selectedCount:0,eligibleCount:0,noExtractedTextCount:0,unselectedExpectedCount:1,reportedBrandMentions:0,withOwnDomainCitation:0,selectionCoverage:{numerator:0,denominator:1},observedMentionRate:null,observedOwnDomainCitationRate:null,selected:[]},
+    {key:noText,expectedCount:1,selectedCount:1,eligibleCount:0,noExtractedTextCount:1,unselectedExpectedCount:0,reportedBrandMentions:0,withOwnDomainCitation:0,selectionCoverage:{numerator:1,denominator:1},observedMentionRate:null,observedOwnDomainCitationRate:null,selected:[ref(4,false,null,null)]}],
+   metric:{ruleId:'M-V1',verdict:'PARTIAL',reason:'REPEATED_OBSERVED_LABEL_SAMPLE',qualifyingCells:[known],eligibleSourceImportIds:[first.importId,second.importId],complete:false}}}
+}
+const geoSummary=(d:GeoDetail):GeoSummary=>{const {result:_,...summary}=d;return summary};
+const geoEndpoint=(d:unknown)=>({[geoPath+'/'+geoSampleId]:d});
+const loadGeoDashboard=(summary:GeoSummary|null=null,sig:AbortSignal=signal)=>loadDashboard(w,p,geoCatalog,null,null,sig,null,null,null,null,geoSampleId,summary);
+describe('UI9 actual saved GEO scoped detail, masked index and no independent authenticity/coverage',()=>{
+ it('explicit list selection verifies exact Summary7, manual detail and exact geo20/cell12/ref8/metric6; preserve order and null vs zero',async()=>{
+  const d=geoDetail(c),summary=geoSummary(d),fetch=mockEndpoints({[geoPath]:{items:[summary],total:1},...geoEndpoint(d)});
+  const history=await fetchHistory(w,p,signal);expect(history.items).toEqual([summary]);expect(fetch.mock.calls).toHaveLength(1);
+  const snap=await loadGeoDashboard(history.items[0]!),g=selectedGeo(snap)!;expect(snap.schemaVersion).toBe('adops-dashboard-v9');expect(snap.comparison).toBe('SINGLE_SOURCE');expect(selectedStored(snap)).toBeNull();
+  expect(Object.keys(snap)).toEqual(['schemaVersion','projectId','assembledAt','live','crawlseo','catalogVersion','comparison','canonry','openseo','elmo','stored','geo']);
+  expect(Object.keys(g)).toEqual(['sampleId','planId','planSha256','resultSha256','createdAt','normalizerRevision','sourceTrust','authorizesMetricPass','binding','windowStart','windowEnd','plannedAt','declarationTrust','sampleCoverageKnown','historicalBrandDomainVerified','historicalPromptVersionVerified','historicalLanguageVerified','modelVersionVerified','cells','metric']);
+  expect(Object.keys(g.binding)).toEqual(['configVersionId','catalogVersionId','bindingRevision']);expect(g.binding.configVersionId).toBe(c);expect(g.resultSha256).toBe(summary.resultSha256);
+  expect(Object.keys(g.cells[0]!)).toEqual(['key','expectedCount','selectedCount','eligibleCount','noExtractedTextCount','unselectedExpectedCount','reportedBrandMentions','withOwnDomainCitation','selectionCoverage','observedMentionRate','observedOwnDomainCitationRate','selected']);
+  expect(Object.keys(g.cells[0]!.selected[0]!)).toEqual(['importId','normalizedSha256','observedAt','fetchedAt','answerState','eligible','reportedBrandMentioned','withOwnDomainCitation']);
+  expect(Object.keys(g.metric)).toEqual(['ruleId','verdict','reason','qualifyingCells','eligibleSourceImportIds','complete']);
+  expect(g.cells[0]!.selected.map(x=>x.importId)).toEqual([geoRefId(2),geoRefId(1)]);expect(g.metric.eligibleSourceImportIds).toEqual([geoRefId(1),geoRefId(2)]);
+  expect(g.cells[0]!.observedMentionRate).toEqual({numerator:0,denominator:2});expect(g.cells[1]!.observedMentionRate).toBeNull();expect(g.cells[2]!.observedMentionRate).toBeNull();
+  expect(g.cells[3]!.selected[0]!.reportedBrandMentioned).toBeNull();expect(g.cells[3]!.selected[0]!.withOwnDomainCitation).toBeNull();
+  expect(g.authorizesMetricPass).toBe(false);expect(g.sampleCoverageKnown).toBe(false);expect(Object.isFrozen(g.cells[0]!.selected)).toBe(true);
+  const rows=findings(snap,geoCatalog);expect(rows).toHaveLength(1);expect(rows[0]).toMatchObject({source:'STORED_GEO_SAMPLE_ONLY',id:'geo:'+geoSampleId+':M-V1',ruleId:'M-V1',status:'PARTIAL',complete:false,authorizesMetricPass:false});
+  expect(rows[0]).not.toHaveProperty('evidenceIds');expect(rows[0]).not.toHaveProperty('missingSources');
+  const bytes=exportDashboard(snap);expect(JSON.parse(bytes)).toEqual(snap);for(const token of ['providerRunId','providerOrganizationId','providerBrandId','providerPromptId','expectedDomainSha256','connectorId','declarations','declaredLanguage','declaredPromptTextSha256','declaredBrandDictionarySha256','synthetic-org','synthetic-brand',geoRefId(90),geoRefId(91),geoRefId(11)])expect(bytes).not.toContain(token);
+  const manual=await loadGeoDashboard();expect(selectedGeo(manual)).toEqual(g);expect(fetch.mock.calls.map(x=>x[0])).toEqual([geoPath,geoPath+'/'+geoSampleId,geoPath+'/'+geoSampleId])
+ });
+ it('scope, selection, summary commitments, invalid typed fields/counts/ratios/window and late abort fail closed',async()=>{
+  const d=geoDetail(),summary=geoSummary(d),fetch=mockEndpoints(geoEndpoint(d));
+  for(const id of ['bad',geoSampleId.toUpperCase(),geoSampleId+'\n',''])await expect(loadDashboard(w,p,geoCatalog,null,null,signal,null,null,null,null,id)).rejects.toThrow();
+  for(const known of [storedCatalog,geoCatalog.slice(1),[...geoCatalog.slice(0,-1),geoCatalog[0]!]])await expect(loadDashboard(w,p,known,null,null,signal,null,null,null,null,geoSampleId)).rejects.toThrow();
+  await expect(loadDashboard(w,p,geoCatalog,null,null,signal,null,null,null,null,null,summary)).rejects.toThrow();
+  await expect(loadGeoDashboard({...summary,sampleId:geoPlanId})).rejects.toThrow();expect(fetch).not.toHaveBeenCalled();
+  for(const expected of [{...summary,planId:geoSampleId},{...summary,planSha256:'c'.repeat(64)},{...summary,resultSha256:'d'.repeat(64)},{...summary,createdAt:'2026-12-23T12:01:00.000Z'}])await expect(loadGeoDashboard(expected)).rejects.toThrow();
+  const attacks:((x:GeoDetail)=>void)[]=[
+   x=>{x.sampleId=geoPlanId},x=>{x.result.binding.workspaceId=p},x=>{x.result.binding.projectId=w},x=>{x.result.binding.configVersionId='bad'},x=>Object.assign(x.result.binding,{catalogVersionId:'unknown'}),
+   x=>Object.assign(x,{sourceTrust:'OTHER'}),x=>Object.assign(x.result,{sampleCoverageKnown:true}),x=>Object.assign(x.result,{authorizesMetricPass:true}),x=>Object.assign(x.result,{rawPrompt:'synthetic-private'}),
+   x=>Object.assign(x.result.cells[0]!.key,{model:'unknown'}),x=>Object.assign(x.result.cells[0]!.key,{provider:'unknown'}),x=>{x.result.cells[0]!.key.country='ZZ'},
+   x=>{x.result.cells[0]!.selectedCount=1},x=>{x.result.cells[0]!.observedMentionRate={numerator:1,denominator:2}},x=>{x.result.cells[1]!.observedMentionRate={numerator:0,denominator:1}},
+   x=>{x.result.cells[3]!.selected[0]!.reportedBrandMentioned=false},x=>{x.result.cells[0]!.selected[0]!.importId=x.result.cells[1]!.selected[0]!.importId},x=>{x.result.cells[0]!.selected[0]!.providerRunId=x.result.cells[1]!.selected[0]!.providerRunId},
+   x=>{x.result.cells[0]!.selected[0]!.observedAt=x.result.windowEnd},x=>{x.result.cells[0]!.selected[0]!.fetchedAt='2027-01-01T00:00:00Z'},x=>{x.result.windowEnd='2027-01-01T00:00:00Z'},
+   x=>{x.result.metric.eligibleSourceImportIds=[geoRefId(3)]},x=>{x.result.metric.qualifyingCells=[]},x=>Object.assign(x.result.metric,{verdict:'PASS'}),x=>{x.createdAt='2026-12-20T00:00:00Z'},x=>{x.resultSha256='bad'},
+   x=>Object.assign(x.result.cells[0]!.selected[0]!,{answer:'synthetic-private'})
+  ];
+  for(const attack of attacks){const bad=structuredClone(d);attack(bad);mockEndpoints(geoEndpoint(bad));await expect(loadGeoDashboard()).rejects.toThrow()}
+  const f=oldStored();mockEndpoints({...storedEndpoints(f),...geoEndpoint(null)});await expect(loadDashboard(w,p,geoCatalog,null,null,signal,null,null,null,storedRunId,geoSampleId)).rejects.toThrow();
+  vi.stubGlobal('fetch',vi.fn().mockImplementation(()=>Promise.resolve(json({code:'WORKSPACE_ACCESS_DENIED'},403))));await expect(loadGeoDashboard()).rejects.toThrow();
+  const late=new AbortController();vi.stubGlobal('fetch',vi.fn().mockImplementation(()=>{late.abort();return Promise.resolve(json(d))}));await expect(loadGeoDashboard(null,late.signal)).rejects.toThrow()
+ });
+ it('mixed actual stored proof and old V6/V7 live origins; V9 masks all three and independent top config only',async()=>{
+  for(const revision of ['live-http-audit-v5','live-http-audit-v6'] as const){
+   const oldLive=liveFamilies(revision),f=await deliveryStored(cv),d=geoDetail(cv),fetch=mockEndpoints({...oldEndpoints(oldLive,true),...storedEndpoints(f),...geoEndpoint(d)});
+   const snap=await loadDashboard(w,p,geoCatalog,r,i,signal,canonryId,openId,elmoId,storedRunId,geoSampleId);expect(snap.schemaVersion).toBe('adops-dashboard-v9');expect(snap.comparison).toBe('SAME_CONFIG');
+   expect(fetch.mock.calls).toHaveLength(13);expect(findings(snap,geoCatalog).at(-1)?.id).toBe('geo:'+geoSampleId+':M-V1');
+   const bytes=JSON.parse(exportDashboard(snap));for(const [index,key] of ['staticFacts','contentFacts','structureFacts'].entries()){const raw=oldLive.evidence[index]![key as 'staticFacts'|'contentFacts'|'structureFacts']!;const {targetUrl,...rest}=raw;expect(bytes.live.evidence[index][key]).toEqual(rest);expect(snap.live!.evidence[index]![key as 'staticFacts'|'contentFacts'|'structureFacts']).toEqual(raw)}
+   expect(bytes.crawlseo.import).toEqual(provider);expect(bytes.canonry.import).toEqual(canonry);expect(bytes.openseo.import).toEqual(openseo);expect(bytes.elmo.import).toEqual(elmo);
+   expect(selectedStored(snap)!.evidence.map(x=>x.ordinal)).toEqual([2,501]);expect(bytes.stored).toEqual(selectedStored(snap));
+   mockEndpoints({...oldEndpoints(oldLive,false),...geoEndpoint(geoDetail(c))});const onlyLegacy=await loadDashboard(w,p,geoCatalog,r,null,signal,null,null,null,null,geoSampleId);expect(onlyLegacy.comparison).toBe('DIFFERENT_CONFIG');expect(selectedStored(onlyLegacy)).toBeNull();
+   const oldExport=JSON.parse(exportDashboard(onlyLegacy));expect(oldExport.live.evidence.every((x:Record<string,unknown>)=>!JSON.stringify(x).includes('targetUrl'))).toBe(true)
+  }
+ });
+ it('saved NO_DATA remains distinct; no geo selected preserves exact V1–8 bytes and never GETs GEO detail',async()=>{
+  const d=geoDetail();d.result.cells[0]!.key.country='FR';d.result.cells[0]!.selected.pop();d.result.cells[0]!.selectedCount=1;d.result.cells[0]!.eligibleCount=1;d.result.cells[0]!.unselectedExpectedCount=2;d.result.cells[0]!.withOwnDomainCitation=0;d.result.cells[0]!.selectionCoverage={numerator:1,denominator:3};d.result.cells[0]!.observedMentionRate={numerator:0,denominator:1};d.result.cells[0]!.observedOwnDomainCitationRate={numerator:0,denominator:1};d.result.metric={ruleId:'M-V1',verdict:'NO_DATA',reason:'NO_REPEATED_KNOWN_CELL',qualifyingCells:[],eligibleSourceImportIds:[],complete:false};
+  mockEndpoints(geoEndpoint(d));const noData=await loadGeoDashboard();expect(selectedGeo(noData)!.metric.verdict).toBe('NO_DATA');expect(findings(noData,geoCatalog)[0]!.status).toBe('NO_DATA');
+  const variants:[DashboardLive|null,ImportRun|null,CanonryImport|null,OpenSeoImport|null,ElmoImport|null][]=[[live,null,null,null,null],[null,null,canonry,null,null],[null,null,null,openseo,elmo],[liveFamilies('live-http-audit-v3'),null,null,null,null],[liveFamilies('live-http-audit-v4'),null,null,null,null],[liveFamilies('live-http-audit-v5'),null,null,null,null],[liveFamilies('live-http-audit-v6'),provider,canonry,openseo,elmo]];
+  for(const [l,pr,ca,op,el] of variants){const fetch=mockEndpoints(oldEndpoints(l,true)),snap=await loadDashboard(w,p,geoCatalog,l?r:null,pr?i:null,signal,ca?canonryId:null,op?openId:null,el?elmoId:null,null,null,null);expect(selectedGeo(snap)).toBeNull();expect(snap).not.toHaveProperty('geo');expect(exportDashboard(snap)).toBe(exportDashboard(assembleDashboard(p,geoCatalog,l,pr,snap.assembledAt,ca,op,el)));expect(fetch.mock.calls.some(x=>String(x[0]).includes('geo-samples'))).toBe(false)}
+  const f=oldStored(),fetch=mockEndpoints(storedEndpoints(f)),snap=await loadDashboard(w,p,geoCatalog,null,null,signal,null,null,null,storedRunId,null,null);expect(snap.schemaVersion).toBe('adops-dashboard-v8');expect(snap).not.toHaveProperty('geo');expect(exportDashboard(snap)).toBe(JSON.stringify(snap,null,2));expect(fetch.mock.calls).toHaveLength(4)
  })
 });

@@ -6,6 +6,9 @@ import {getImport as getCanonryImport,parseImport as parseCanonryImport,type Imp
 
 import {getImport as getOpenSeoImport,parseImport as parseOpenSeoImport,type ImportRun as OpenSeoImport,type Issue as OpenSeoIssue} from './openseo';
 import {getImport as getElmoImport,parseImport as parseElmoImport,type ImportRun as ElmoImport,type Observation as ElmoObservation} from './elmo';
+import {fetchDetail,parseSummary,type Summary as GeoSummary,type Detail as GeoDetail} from './geoSample';
+import type {Result as GeoResult,CellResult as GeoCell,Selected as GeoSelected} from './geoSampleResult';
+import {ticks as geoTicks} from './geoSampleCore';
 import {loadStored,type StoredRun,type StoredPlan,type StoredRule,type StoredEvidence,type StoredSnapshot,type SourceSnapshot,type EvaluatorRevision} from './storedImport';
 
 export type DashboardLive={run:LiveRun;rules:LiveRule[];evidence:LiveEvidence[]};
@@ -24,14 +27,21 @@ export type DashboardStoredRule=Pick<StoredRule,'ruleId'|'status'|'verdict'|'com
 export type DashboardStoredEvidence=Pick<StoredEvidence,'evidenceId'|'source'|'importId'|'normalizedSha256'|'kind'|'ordinal'>&{sourceTrust:'OWNER_UPLOADED_UNVERIFIED'|null};
 export type DashboardStored={run:StoredRun;plan:DashboardStoredPlan;rules:DashboardStoredRule[];evidence:DashboardStoredEvidence[]};
 export type DashboardSnapshotV8=Omit<DashboardSnapshotV7,'schemaVersion'>&{schemaVersion:'adops-dashboard-v8';stored:DashboardStored};
-export type DashboardSnapshot=LegacyDashboardSnapshot|DashboardSnapshotV8;
-export const selectedStored=(snapshot:DashboardSnapshot):DashboardStored|null=>snapshot.schemaVersion==='adops-dashboard-v8'?snapshot.stored:null;
+export type DashboardGeoBinding=Pick<GeoResult['binding'],'configVersionId'|'catalogVersionId'|'bindingRevision'>;
+export type DashboardGeoRef=Pick<GeoSelected,'importId'|'normalizedSha256'|'observedAt'|'fetchedAt'|'answerState'|'eligible'|'reportedBrandMentioned'|'withOwnDomainCitation'>;
+export type DashboardGeoCell=Omit<GeoCell,'selected'>&{selected:DashboardGeoRef[]};
+export type DashboardGeo=Pick<GeoSummary,'sampleId'|'planId'|'planSha256'|'resultSha256'|'createdAt'>&Pick<GeoResult,'normalizerRevision'|'sourceTrust'|'authorizesMetricPass'|'windowStart'|'windowEnd'|'plannedAt'|'declarationTrust'|'sampleCoverageKnown'|'historicalBrandDomainVerified'|'historicalPromptVersionVerified'|'historicalLanguageVerified'|'modelVersionVerified'|'metric'>&{binding:DashboardGeoBinding;cells:DashboardGeoCell[]};
+export type DashboardSnapshotV9=Omit<DashboardSnapshotV8,'schemaVersion'|'stored'>&{schemaVersion:'adops-dashboard-v9';stored:DashboardStored|null;geo:DashboardGeo};
+export type DashboardSnapshot=LegacyDashboardSnapshot|DashboardSnapshotV8|DashboardSnapshotV9;
+export const selectedGeo=(snapshot:DashboardSnapshot):DashboardGeo|null=>snapshot.schemaVersion==='adops-dashboard-v9'?snapshot.geo:null;
+export const selectedStored=(snapshot:DashboardSnapshot):DashboardStored|null=>(snapshot.schemaVersion==='adops-dashboard-v8'||snapshot.schemaVersion==='adops-dashboard-v9')?snapshot.stored:null;
 export const selectedCanonry=(snapshot:DashboardSnapshot)=>snapshot.schemaVersion==='adops-dashboard-v1'?null:snapshot.canonry?.import??null;
-export const selectedOpenSeo=(snapshot:DashboardSnapshot)=>(snapshot.schemaVersion==='adops-dashboard-v3'||snapshot.schemaVersion==='adops-dashboard-v4'||snapshot.schemaVersion==='adops-dashboard-v5'||snapshot.schemaVersion==='adops-dashboard-v6'||snapshot.schemaVersion==='adops-dashboard-v7'||snapshot.schemaVersion==='adops-dashboard-v8')?snapshot.openseo?.import??null:null;
-export const selectedElmo=(snapshot:DashboardSnapshot)=>(snapshot.schemaVersion==='adops-dashboard-v3'||snapshot.schemaVersion==='adops-dashboard-v4'||snapshot.schemaVersion==='adops-dashboard-v5'||snapshot.schemaVersion==='adops-dashboard-v6'||snapshot.schemaVersion==='adops-dashboard-v7'||snapshot.schemaVersion==='adops-dashboard-v8')?snapshot.elmo?.import??null:null;
+export const selectedOpenSeo=(snapshot:DashboardSnapshot)=>(snapshot.schemaVersion==='adops-dashboard-v3'||snapshot.schemaVersion==='adops-dashboard-v4'||snapshot.schemaVersion==='adops-dashboard-v5'||snapshot.schemaVersion==='adops-dashboard-v6'||snapshot.schemaVersion==='adops-dashboard-v7'||snapshot.schemaVersion==='adops-dashboard-v8'||snapshot.schemaVersion==='adops-dashboard-v9')?snapshot.openseo?.import??null:null;
+export const selectedElmo=(snapshot:DashboardSnapshot)=>(snapshot.schemaVersion==='adops-dashboard-v3'||snapshot.schemaVersion==='adops-dashboard-v4'||snapshot.schemaVersion==='adops-dashboard-v5'||snapshot.schemaVersion==='adops-dashboard-v6'||snapshot.schemaVersion==='adops-dashboard-v7'||snapshot.schemaVersion==='adops-dashboard-v8'||snapshot.schemaVersion==='adops-dashboard-v9')?snapshot.elmo?.import??null:null;
 export type Finding=
  {id:string;source:'LIVE_HTTP_ONLY';ruleId:string;title:string;level:string;status:string;complete:boolean|null;reasonCodes:string[];missingSources:string[];evidenceIds:string[]}|
  {id:string;source:'STORED_IMPORT_ONLY';ruleId:string;title:string;level:string;status:StoredRule['verdict'];complete:false;reasonCodes:string[];missingSources:string[];evidenceIds:string[];executionStatus:StoredRule['status'];matchedEvidenceCount:number;omittedEvidenceCount:number;authorizesMetricPass?:false}|
+ {id:string;source:'STORED_GEO_SAMPLE_ONLY';ruleId:'M-V1';title:string;level:string;status:GeoResult['metric']['verdict'];complete:false;authorizesMetricPass:false;metric:DashboardGeo['metric']}|
  {id:string;source:'CRAWLSEO';issue:Issue;title:string;level:string;status:string;ordinal:number}|
  {id:string;source:'CANONRY';issue:CanonryIssue;title:string;level:string;status:string}|
  {id:string;source:'OPENSEO';issue:OpenSeoIssue;title:string;level:string;status:string;ordinal:number}|
@@ -100,16 +110,47 @@ function attachStored(legacy:LegacyDashboardSnapshot,verified:StoredSnapshot,sel
  const stored:DashboardStored={run:{...run,executionCounts:{...run.executionCounts},verdictCounts:{...run.verdictCounts},coverage:{...run.coverage}},plan:projectedPlan,rules:projectedRules,evidence:evidence.map(ref=>({evidenceId:ref.evidenceId,source:ref.source,importId:ref.importId,normalizedSha256:ref.normalizedSha256,kind:ref.kind,ordinal:ref.ordinal,sourceTrust:ref.sourceTrust??null}))};
  return freeze<DashboardSnapshotV8>({schemaVersion:'adops-dashboard-v8',projectId:legacy.projectId,assembledAt:legacy.assembledAt,live:legacy.live,crawlseo:legacy.crawlseo,catalogVersion:legacy.catalogVersion,comparison,canonry:canonry?{import:canonry}:null,openseo:openseo?{import:openseo}:null,elmo:elmo?{import:elmo}:null,stored})
 }
+/** Only actual fetchDetail output reaches this private masked projection.
+ * The server preserves original PostgreSQL commitments; this index does not rehash JSONB or authenticate historical labels. */
+function attachGeo(snapshot:LegacyDashboardSnapshot|DashboardSnapshotV8,detail:GeoDetail,w:string,selectedId:string,expected:GeoSummary|null,known:readonly string[]):DashboardSnapshotV9{
+ const r=detail.result,b=r.binding,m=r.metric;
+ if(detail.sampleId!==selectedId||b.workspaceId!==w||b.projectId!==snapshot.projectId||b.catalogVersionId!==snapshot.catalogVersion||
+    !exactStoredId(b.configVersionId)||!known.includes('M-V1')||m.ruleId!=='M-V1'||m.complete!==false||geoTicks(detail.createdAt)<geoTicks(r.plannedAt)||
+    detail.sourceTrust!==r.sourceTrust||detail.authorizesMetricPass!==false||r.authorizesMetricPass!==false)throw bad();
+ if(expected&&(detail.sampleId!==expected.sampleId||detail.planId!==expected.planId||detail.planSha256!==expected.planSha256||
+    detail.resultSha256!==expected.resultSha256||detail.createdAt!==expected.createdAt||detail.sourceTrust!==expected.sourceTrust||detail.authorizesMetricPass!==expected.authorizesMetricPass))throw bad();
+ const canonry=selectedCanonry(snapshot),openseo=selectedOpenSeo(snapshot),elmo=selectedElmo(snapshot),stored=selectedStored(snapshot);
+ const configs=[snapshot.live?.run.configVersionId,snapshot.crawlseo?.import.configVersionId,canonry?.configVersionId,openseo?.configVersionId,elmo?.configVersionId,stored?.run.configVersionId,b.configVersionId].filter((v):v is string=>v!==undefined);
+ const comparison:Comparison=configs.length===1?'SINGLE_SOURCE':new Set(configs).size===1?'SAME_CONFIG':'DIFFERENT_CONFIG';
+ const geo:DashboardGeo={sampleId:detail.sampleId,planId:detail.planId,planSha256:detail.planSha256,resultSha256:detail.resultSha256,createdAt:detail.createdAt,
+  normalizerRevision:r.normalizerRevision,sourceTrust:r.sourceTrust,authorizesMetricPass:r.authorizesMetricPass,binding:{configVersionId:b.configVersionId,catalogVersionId:b.catalogVersionId,bindingRevision:b.bindingRevision},
+  windowStart:r.windowStart,windowEnd:r.windowEnd,plannedAt:r.plannedAt,declarationTrust:r.declarationTrust,sampleCoverageKnown:r.sampleCoverageKnown,historicalBrandDomainVerified:r.historicalBrandDomainVerified,
+  historicalPromptVersionVerified:r.historicalPromptVersionVerified,historicalLanguageVerified:r.historicalLanguageVerified,modelVersionVerified:r.modelVersionVerified,
+  cells:r.cells.map(c=>({key:{...c.key},expectedCount:c.expectedCount,selectedCount:c.selectedCount,eligibleCount:c.eligibleCount,noExtractedTextCount:c.noExtractedTextCount,
+    unselectedExpectedCount:c.unselectedExpectedCount,reportedBrandMentions:c.reportedBrandMentions,withOwnDomainCitation:c.withOwnDomainCitation,selectionCoverage:{...c.selectionCoverage},
+    observedMentionRate:c.observedMentionRate?{...c.observedMentionRate}:null,observedOwnDomainCitationRate:c.observedOwnDomainCitationRate?{...c.observedOwnDomainCitationRate}:null,
+    selected:c.selected.map(ref=>({importId:ref.importId,normalizedSha256:ref.normalizedSha256,observedAt:ref.observedAt,fetchedAt:ref.fetchedAt,answerState:ref.answerState,eligible:ref.eligible,reportedBrandMentioned:ref.reportedBrandMentioned,withOwnDomainCitation:ref.withOwnDomainCitation}))})),
+  metric:{ruleId:m.ruleId,verdict:m.verdict,reason:m.reason,qualifyingCells:m.qualifyingCells.map(k=>({...k})),eligibleSourceImportIds:[...m.eligibleSourceImportIds],complete:m.complete}};
+ return freeze<DashboardSnapshotV9>({schemaVersion:'adops-dashboard-v9',projectId:snapshot.projectId,assembledAt:snapshot.assembledAt,live:snapshot.live,crawlseo:snapshot.crawlseo,catalogVersion:snapshot.catalogVersion,
+  comparison,canonry:canonry?{import:canonry}:null,openseo:openseo?{import:openseo}:null,elmo:elmo?{import:elmo}:null,stored,geo})
+}
 const exactStoredId=(id:string)=>typeof id==='string'&&id.length===36&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
-export async function loadDashboard(w:string,p:string,rules:Rule[],liveRunId:string|null,crawlseoImportId:string|null,signal:AbortSignal,canonryImportId:string|null=null,openseoImportId:string|null=null,elmoImportId:string|null=null,storedRunId:string|null=null):Promise<DashboardSnapshot>{
+export async function loadDashboard(w:string,p:string,rules:Rule[],liveRunId:string|null,crawlseoImportId:string|null,signal:AbortSignal,canonryImportId:string|null=null,openseoImportId:string|null=null,elmoImportId:string|null=null,storedRunId:string|null=null,geoSampleId:string|null=null,geoExpectedSummary:GeoSummary|null=null):Promise<DashboardSnapshot>{
  if(liveRunId)validId(liveRunId);if(crawlseoImportId)validId(crawlseoImportId);if(canonryImportId)validId(canonryImportId);if(openseoImportId)validId(openseoImportId);if(elmoImportId)validId(elmoImportId);
  const known=rules.map(r=>r.id);
- if(storedRunId!==null){if(!exactStoredId(storedRunId)||known.length!==expectedRuleCount||new Set(known).size!==known.length||known.some(id=>typeof id!=='string'||id.length<1||id.length>64||/[^A-Za-z0-9_-]/.test(id)))throw bad();signal.throwIfAborted()}
- const [live,provider,canonry,openseo,elmo,stored]=await Promise.all([liveRunId?loadLiveRun(w,p,liveRunId,rules.map(r=>r.id),signal):Promise.resolve(null),crawlseoImportId?getImport(w,p,crawlseoImportId,signal):Promise.resolve(null),canonryImportId?getCanonryImport(w,p,canonryImportId,signal):Promise.resolve(null),openseoImportId?getOpenSeoImport(w,p,openseoImportId,signal):Promise.resolve(null),elmoImportId?getElmoImport(w,p,elmoImportId,signal):Promise.resolve(null),storedRunId!==null?loadStored(w,p,storedRunId,known,signal):Promise.resolve(null)]);
+ if(geoSampleId===null&&geoExpectedSummary!==null)throw bad();
+ const expected=geoExpectedSummary===null?null:parseSummary(geoExpectedSummary);
+ if(geoSampleId!==null&&(!exactStoredId(geoSampleId)||!known.includes('M-V1')||expected&&expected.sampleId!==geoSampleId))throw bad();
+ if(storedRunId!==null||geoSampleId!==null){if(storedRunId!==null&&!exactStoredId(storedRunId)||known.length!==expectedRuleCount||new Set(known).size!==known.length||known.some(id=>typeof id!=='string'||id.length<1||id.length>64||/[^A-Za-z0-9_-]/.test(id)))throw bad();signal.throwIfAborted()}
+ const [live,provider,canonry,openseo,elmo,stored,geo]=await Promise.all([liveRunId?loadLiveRun(w,p,liveRunId,rules.map(r=>r.id),signal):Promise.resolve(null),crawlseoImportId?getImport(w,p,crawlseoImportId,signal):Promise.resolve(null),canonryImportId?getCanonryImport(w,p,canonryImportId,signal):Promise.resolve(null),openseoImportId?getOpenSeoImport(w,p,openseoImportId,signal):Promise.resolve(null),elmoImportId?getElmoImport(w,p,elmoImportId,signal):Promise.resolve(null),storedRunId!==null?loadStored(w,p,storedRunId,known,signal):Promise.resolve(null),geoSampleId!==null?fetchDetail(w,p,geoSampleId,signal):Promise.resolve(null)]);
  if(live&&(!terminalLive(live.run.status)||live.run.runId!==liveRunId||live.evidence===null)||provider&&(provider.importId!==crawlseoImportId||provider.status!=='COMPLETED'||provider.result===null)||canonry&&(canonry.importId!==canonryImportId||canonry.status!=='COMPLETED'||canonry.result===null)||openseo&&(openseo.importId!==openseoImportId||openseo.status!=='COMPLETED'||openseo.result===null)||elmo&&(elmo.importId!==elmoImportId||elmo.status!=='COMPLETED'||elmo.result===null))throw bad();
  const legacy=assembleDashboard(p,rules,live?{run:live.run,rules:live.rules,evidence:live.evidence!}:null,provider,new Date().toISOString(),canonry,openseo,elmo);
- if(storedRunId===null)return legacy;
- signal.throwIfAborted();if(!stored)throw bad();return attachStored(legacy,stored,storedRunId,known)
+ if(storedRunId===null&&geoSampleId===null)return legacy;
+ signal.throwIfAborted();
+ let snapshot:LegacyDashboardSnapshot|DashboardSnapshotV8=legacy;
+ if(storedRunId!==null){if(!stored)throw bad();snapshot=attachStored(legacy,stored,storedRunId,known)}
+ if(geoSampleId===null)return snapshot;
+ if(!geo)throw bad();return attachGeo(snapshot,geo,w,geoSampleId,expected,known)
 }
 export function findings(snapshot:DashboardSnapshot,catalog:readonly Rule[]):Finding[]{
  const names=new Map(catalog.map(r=>[r.id,r]));
@@ -122,7 +163,9 @@ export function findings(snapshot:DashboardSnapshot,catalog:readonly Rule[]):Fin
  const elmoRow:Finding[]=elmo?.result?[{id:'elmo:'+elmo.importId+':'+elmo.providerRunId,source:'ELMO',observation:elmo.result.observation,title:'Историческое наблюдение Elmo',level:'UNCLASSIFIED',status:'OBSERVATION'}]:[];
  const stored=selectedStored(snapshot);
  const storedRows:Finding[]=stored?stored.rules.map(r=>{const rule=names.get(r.ruleId);if(!rule)throw bad();return {id:'stored:'+stored.run.runId+':'+r.ruleId,source:'STORED_IMPORT_ONLY',ruleId:r.ruleId,title:rule.title,level:rule.level||'UNCLASSIFIED',status:r.verdict,complete:r.complete,reasonCodes:[...r.reasonCodes],missingSources:[...r.missingSources],evidenceIds:[...r.evidenceIds],executionStatus:r.status,matchedEvidenceCount:r.matchedEvidenceCount,omittedEvidenceCount:r.omittedEvidenceCount,...(r.authorizesMetricPass===false?{authorizesMetricPass:false as const}:{})}}):[];
- return [...live,...provider,...other,...openRows,...elmoRow,...storedRows]
+ const geo=selectedGeo(snapshot),geoRows:Finding[]=[];
+ if(geo){const rule=names.get(geo.metric.ruleId);if(!rule)throw bad();geoRows.push({id:'geo:'+geo.sampleId+':M-V1',source:'STORED_GEO_SAMPLE_ONLY',ruleId:geo.metric.ruleId,title:rule.title,level:rule.level||'UNCLASSIFIED',status:geo.metric.verdict,complete:false,authorizesMetricPass:false,metric:geo.metric})}
+ return [...live,...provider,...other,...openRows,...elmoRow,...storedRows,...geoRows]
 }
 export function liveMetrics(live:DashboardLive){
  const run=live.run,verdicts=run.verdictCounts;
@@ -142,7 +185,7 @@ export function ageMs(assembledAt:string,observedAt:string){return Date.parse(ti
 // intact for exact validation; historical v1–v6 serialized shapes are unchanged.
 function withoutTargetUrl<T extends {targetUrl:string}>(facts:T):Omit<T,'targetUrl'>{const {targetUrl:_targetUrl,...masked}=facts;return masked}
 export function exportDashboard(snapshot:DashboardSnapshot):string{
- if((snapshot.schemaVersion!=='adops-dashboard-v7'&&snapshot.schemaVersion!=='adops-dashboard-v8')||!snapshot.live)return JSON.stringify(snapshot,null,2);
+ if((snapshot.schemaVersion!=='adops-dashboard-v7'&&snapshot.schemaVersion!=='adops-dashboard-v8'&&snapshot.schemaVersion!=='adops-dashboard-v9')||!snapshot.live)return JSON.stringify(snapshot,null,2);
  const evidence=snapshot.live.evidence.map(e=>{const {staticFacts,contentFacts,structureFacts,...common}=e;return {...common,...(staticFacts?{staticFacts:withoutTargetUrl(staticFacts)}:{}),...(contentFacts?{contentFacts:withoutTargetUrl(contentFacts)}:{}),...(structureFacts?{structureFacts:withoutTargetUrl(structureFacts)}:{})}});
  return JSON.stringify({...snapshot,live:{...snapshot.live,evidence}},null,2)
 }

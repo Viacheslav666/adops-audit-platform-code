@@ -339,6 +339,10 @@ jobs:
         env:
           ADOPS_GEO_SAMPLE_UI_MOCK: fixture
         run: python scripts/browser_smoke_s6f_geo_sample.py
+      - name: S5d unified dashboard with saved GEO sample (synthetic fixture only)
+        env:
+          ADOPS_DASHBOARD_GEO_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s5d_dashboard_geo.py
       - name: S5a dev session logout and expiry browser smoke
         run: python scripts/browser_smoke_s5a_session.py
       - name: Remove isolated fixture stack and data
