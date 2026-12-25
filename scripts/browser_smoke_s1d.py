@@ -160,7 +160,7 @@ with sync_playwright() as pw:
                 expect(item.get_by_text(re.compile(r"SHA-256: [a-f0-9]{64}"))).to_be_visible()
                 expect(item.get_by_text("JSON", exact=False)).to_be_visible()
             expect(evidence.locator("li").filter(has_text="M-05")).to_have_count(0)
-            expect(page.get_by_text("Реализован путь оценки: 75 из 184", exact=True)).to_be_visible(timeout=20000)
+            expect(page.get_by_text("Реализован путь оценки: 76 из 184", exact=True)).to_be_visible(timeout=20000)
             page.set_viewport_size({"width":390,"height":844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Horizontal page overflow"
             assert not blocked, f"Unexpected origins: {blocked}"

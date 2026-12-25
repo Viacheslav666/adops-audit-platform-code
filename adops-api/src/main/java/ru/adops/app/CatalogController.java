@@ -46,7 +46,7 @@ class CatalogController {
                              StoredGeoSamplePaths storedGeoSample,boolean fullRuleCompletionAssumed){}
     @GetMapping("/api/v1/catalog/versions/current/evaluation-paths/v2")
     EvaluationPathsV2 evaluationPathsV2() {
-        return evaluationPathsV2(store.readCurrent(),LiveV6Policy.SUPPORTED,StoredImportRepository.SUPPORTED_V9.stream().sorted().toList());
+        return evaluationPathsV2(store.readCurrent(),LiveV6Policy.SUPPORTED,StoredImportRepository.SUPPORTED_V10.stream().sorted().toList());
     }
     static EvaluationPathsV2 evaluationPathsV2(CatalogSnapshot catalog,List<String> liveRuleIds,List<String> storedRuleIds) {
         var v1=evaluationPaths(catalog,liveRuleIds,storedRuleIds);
@@ -55,7 +55,7 @@ class CatalogController {
             throw new IllegalStateException("GEO evaluation paths outside current catalog");
         var union=new TreeSet<String>(v1.supportedEvaluationPaths());union.addAll(geo);
         return new EvaluationPathsV2(EVALUATION_PATHS_V2,v1.catalogVersionId(),v1.totalRules(),List.copyOf(union),union.size(),
-            new LiveHttpPaths(LiveV6Policy.REVISION,v1.liveHttp().ruleIds(),true),new StoredImportPaths(StoredImportEvaluator.REVISION_V9,v1.storedImport().ruleIds(),true),new StoredGeoSamplePaths(ElmoLocalGeoSample.REVISION,geo,true,false),false);
+            new LiveHttpPaths(LiveV6Policy.REVISION,v1.liveHttp().ruleIds(),true),new StoredImportPaths(StoredImportEvaluator.REVISION_V10,v1.storedImport().ruleIds(),true),new StoredGeoSamplePaths(ElmoLocalGeoSample.REVISION,geo,true,false),false);
     }
     @GetMapping("/api/v1/me")
     Map<String,Object> me(Authentication auth) {

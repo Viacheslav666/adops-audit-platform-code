@@ -17,7 +17,10 @@ final class StoredImportService {
     StoredImportService(StoredImportRepository repo){this.repo=repo;}
     record PlanView(UUID planId,String planHash,UUID projectId,UUID configVersionId,String catalogVersionId,
         Instant createdAt,Instant expiresAt,String mode,List<String> ruleIds,List<? extends SourceProjection> sources,
-        int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,@JsonInclude(JsonInclude.Include.NON_NULL) String evaluatorRevision,@JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> graphPolicies,@JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> jointPolicies){
+        int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,@JsonInclude(JsonInclude.Include.NON_NULL) String evaluatorRevision,@JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> graphPolicies,@JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> jointPolicies,@JsonInclude(JsonInclude.Include.NON_NULL) ElmoLeaderStoredEvaluator.Policy elmoLeaderPolicy){
+        PlanView(UUID planId,String planHash,UUID projectId,UUID configVersionId,String catalogVersionId,
+        Instant createdAt,Instant expiresAt,String mode,List<String> ruleIds,List<? extends SourceProjection> sources,
+        int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,@JsonInclude(JsonInclude.Include.NON_NULL) String evaluatorRevision,@JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> graphPolicies,@JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> jointPolicies){this(planId,planHash,projectId,configVersionId,catalogVersionId,createdAt,expiresAt,mode,ruleIds,sources,maxAgeDays,importantUrlSha256,supportedRuleIds,unsupportedRuleIds,evaluatorRevision,graphPolicies,jointPolicies,null);}
         PlanView(UUID planId,String planHash,UUID projectId,UUID configVersionId,String catalogVersionId,
         Instant createdAt,Instant expiresAt,String mode,List<String> ruleIds,List<? extends SourceProjection> sources,
         int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,@JsonInclude(JsonInclude.Include.NON_NULL) String evaluatorRevision,@JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> graphPolicies){this(planId,planHash,projectId,configVersionId,catalogVersionId,createdAt,expiresAt,mode,ruleIds,sources,maxAgeDays,importantUrlSha256,supportedRuleIds,unsupportedRuleIds,evaluatorRevision,graphPolicies,null);}
@@ -64,12 +67,16 @@ final class StoredImportService {
         Instant createdAt,Instant finishedAt,int selected,Map<String,Integer> executionCounts,Map<String,Integer> verdictCounts,
         Coverage coverage,int informative,Double quality,@JsonInclude(JsonInclude.Include.NON_NULL) String evaluatorRevision){}
     PlanView create(UUID ws,UUID project,String actor,JsonNode raw){
-        boolean hasGraphPolicies=raw!=null&&raw.has("graphPolicies"),hasJointPolicies=raw!=null&&raw.has("jointPolicies");
+        boolean hasGraphPolicies=raw!=null&&raw.has("graphPolicies"),hasJointPolicies=raw!=null&&raw.has("jointPolicies"),hasLeader=raw!=null&&raw.has("elmoLeaderPolicy");
         var fields=new ArrayList<>(List.of("configVersionId","catalogVersionId","ruleIds","sourceImports","maxAgeDays","importantUrlSha256"));
-        if(hasGraphPolicies)fields.add("graphPolicies");if(hasJointPolicies)fields.add("jointPolicies");
+        if(hasGraphPolicies)fields.add("graphPolicies");if(hasJointPolicies)fields.add("jointPolicies");if(hasLeader)fields.add("elmoLeaderPolicy");
         exact(raw,fields.toArray(String[]::new));
         UUID config=uuid(raw,"configVersionId");String catalog=str(raw,"catalogVersionId",128);
         List<String> rules=PlanOnlyValidation.ids(strings(raw,"ruleIds",184,64));
+        boolean v10=rules.contains(ElmoLeaderStoredEvaluator.RULE);
+        if(v10!=hasLeader)throw bad();
+        ElmoLeaderStoredEvaluator.Policy leader=null;
+        if(v10)try{leader=ElmoLeaderStoredEvaluator.policy(raw.get("elmoLeaderPolicy"),false);}catch(IllegalArgumentException ex){throw bad();}
         boolean v9=rules.contains(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE);
         boolean v8=rules.stream().anyMatch(LighthouseStoredEvaluator.SUPPORTED::contains);
         boolean v7=rules.stream().anyMatch(GscJointStoredEvaluator.SUPPORTED::contains);
@@ -79,7 +86,7 @@ final class StoredImportService {
         for(var s:input){exact(s,"source","importId");String source=str(s,"source",32);
             if(!SOURCES.contains(source)||!seen.add(source)||!v8&&LighthouseStoredEvaluator.SOURCE.equals(source)||!v9&&Ga4AiReferralStoredEvaluator.SOURCE.equals(source))throw bad();if(!v7&&GscJointStoredEvaluator.SOURCE.equals(source))throw invalidJoint();
             UUID id=uuid(s,"importId");if(source.startsWith("GA4_")&&!ga4Ids.add(id))throw bad();sources.add(new SourceSelection(source,id));}
-        if(v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,sources))throw bad();
+        if(v10&&!StoredImportEvaluator.v10SelectionsAllowed(rules,sources)||v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,sources))throw bad();
         boolean v6=rules.stream().anyMatch(CanonryWitnessEvaluator.SUPPORTED::contains);
         boolean v5=seen.contains("CANONRY_GRAPH")||rules.stream().anyMatch(CanonryGraphEvaluator.SUPPORTED::contains);
         if(!v5&&!v6&&(hasGraphPolicies||sources.stream().filter(x->!GscJointStoredEvaluator.SOURCE.equals(x.source())&&!LighthouseStoredEvaluator.SOURCE.equals(x.source())&&!Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source())).count()>8))throw bad();
@@ -90,6 +97,7 @@ final class StoredImportService {
         if(hashes.stream().anyMatch(x->!x.matches("[a-f0-9]{64}"))||new HashSet<>(hashes).size()!=hashes.size())throw bad();
         var orderedSources=sources.stream().sorted(Comparator.comparing(SourceSelection::source)).toList();
         var orderedHashes=hashes.stream().sorted().toList();
+        if(v10)return plan(repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added(),v7?(hasJointPolicies?parseJointPoliciesArray(raw.get("jointPolicies"),rules):List.of()):null,leader));
         if(v7)return plan(repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added(),hasJointPolicies?parseJointPoliciesArray(raw.get("jointPolicies"),rules):List.of()));
         return plan(v6?repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added()):v5?repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies):
             repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes));
@@ -143,7 +151,7 @@ final class StoredImportService {
         return new PlanView(p.planId(),p.planHash(),p.projectId(),p.configVersionId(),p.catalogVersionId(),p.createdAt(),p.expiresAt(),MODE,
             p.ruleIds(),p.sources().stream().map(StoredImportService::source).toList(),p.maxAgeDays(),p.importantUrlSha256(),p.supportedRuleIds(),p.unsupportedRuleIds(),revision(p.evaluatorRevision()),
             StoredImportEvaluator.REVISION_V6.equals(graphRevision)?graphPolicyViewsV6(p):StoredImportEvaluator.REVISION_V5.equals(graphRevision)?p.graphPolicies().stream().map(StoredImportService::graphPolicyView).toList():null,
-            v7?jointPolicyRows(p.jointPolicies()):null);
+            v7?jointPolicyRows(p.jointPolicies()):null,p.elmoLeaderPolicy());
     }
     private static RunView run(Run r){
         return new RunView(r.runId(),r.projectId(),r.planId(),MODE,r.status(),r.configVersionId(),r.catalogVersionId(),r.createdAt(),r.finishedAt(),
@@ -244,7 +252,7 @@ final class StoredImportService {
             default->throw new IllegalStateException("Unknown stored graph policy");
         };
     }
-    private static String revision(String r){return StoredImportEvaluator.REVISION_V2.equals(r)||StoredImportEvaluator.REVISION_V3.equals(r)||StoredImportEvaluator.REVISION_V4.equals(r)||StoredImportEvaluator.REVISION_V5.equals(r)||StoredImportEvaluator.REVISION_V6.equals(r)||StoredImportEvaluator.REVISION_V7.equals(r)||StoredImportEvaluator.REVISION_V8.equals(r)||StoredImportEvaluator.REVISION_V9.equals(r)?r:null;}
+    private static String revision(String r){return StoredImportEvaluator.REVISION_V2.equals(r)||StoredImportEvaluator.REVISION_V3.equals(r)||StoredImportEvaluator.REVISION_V4.equals(r)||StoredImportEvaluator.REVISION_V5.equals(r)||StoredImportEvaluator.REVISION_V6.equals(r)||StoredImportEvaluator.REVISION_V7.equals(r)||StoredImportEvaluator.REVISION_V8.equals(r)||StoredImportEvaluator.REVISION_V9.equals(r)||StoredImportEvaluator.REVISION_V10.equals(r)?r:null;}
     private static SourceProjection source(SourceSnapshot s){
         Object projection=snapshotProjection(s);
         if(projection instanceof LighthouseStoredEvaluator.Snapshot lighthouse)return new LighthouseSourceView(lighthouse);

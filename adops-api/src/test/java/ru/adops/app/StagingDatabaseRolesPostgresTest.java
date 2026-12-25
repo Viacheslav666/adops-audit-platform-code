@@ -56,7 +56,7 @@ class StagingDatabaseRolesPostgresTest {
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("18").load().migrate();
         owner.update("INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('2026-12-23-v1',?,184)",HASH);
         owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1','M-08',8,'AUTO','UNIMPLEMENTED','{\"id\":\"M-08\",\"mode\":\"AUTO\",\"readiness\":\"UNIMPLEMENTED\"}')");
-        for(String rule:List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46"))owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1',?,?,'AUTO','UNIMPLEMENTED',jsonb_build_object('id',?,'mode','AUTO','readiness','UNIMPLEMENTED'))",rule,100+List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46").indexOf(rule),rule);
+        for(String rule:List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17"))owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1',?,?,'AUTO','UNIMPLEMENTED',jsonb_build_object('id',?,'mode','AUTO','readiness','UNIMPLEMENTED'))",rule,100+List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17").indexOf(rule),rule);
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         seedV1BeforeV019(ownerSource);
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("19").load().migrate();
@@ -110,6 +110,8 @@ class StagingDatabaseRolesPostgresTest {
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("38").load().migrate();
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("39").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("40").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
@@ -167,7 +169,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(38,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(39,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -227,10 +229,14 @@ class StagingDatabaseRolesPostgresTest {
         var queued=repo.create(b,HASH,principal,ru.adops.app.connector.elmo.ElmoWorkflowFixture.runId(),UUID.randomUUID().toString(),config,b.providerOrganizationId(),b.providerBrandId(),b.providerPromptId(),b.expectedDomain(),HASH);
         var claim=repo.claim(b,HASH).orElseThrow();
         // Internal test fixture only, no staging gate activation/network. Durable repository runs under exact restricted runtime role.
+        var providerObserved=java.time.Instant.now().minusSeconds(10).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).plusNanos(123456789L);
         var connector=new ru.adops.app.connector.elmo.ElmoConnector(b,request->{
             var intent=repo.reserveRead(claim,b,HASH,request);assertTrue(intent.allowed());assertTrue(intent.newlyIssued());
             var original=ru.adops.app.connector.elmo.ElmoWorkflowFixture.response(request);
-            var reply=new ru.adops.app.connector.elmo.ElmoConnector.Reply(original.status(),original.mediaType(),original.contentEncoding(),original.body(),halfMicroFixture(original.fetchedAt()));
+            byte[] body=original.body();
+            if(request.endpoint()==ru.adops.app.connector.elmo.ElmoConnector.Endpoint.RUN)
+                body=new String(body,StandardCharsets.UTF_8).replace("2026-12-22T12:00:00Z",providerObserved.toString()).getBytes(StandardCharsets.UTF_8);
+            var reply=new ru.adops.app.connector.elmo.ElmoConnector.Reply(original.status(),original.mediaType(),original.contentEncoding(),body,halfMicroFixture(original.fetchedAt()));
             assertTrue(repo.completeRead(claim,intent.intentId(),b,HASH,"COMPLETE",FixtureRegistry.sha(reply.body()),reply.body().length,reply.fetchedAt()));
             assertEquals(reply.fetchedAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS),in(ws1,()->runtime.queryForObject("SELECT observed_at FROM s3_elmo_response WHERE intent_id=?",java.time.OffsetDateTime.class,intent.intentId()).toInstant()));return reply;
         },java.time.Clock.systemUTC());
@@ -239,6 +245,80 @@ class StagingDatabaseRolesPostgresTest {
         var stored=new StoredImportRepository(runtime,new ObjectMapper().findAndRegisterModules(),manager);
         var plan=stored.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-05"),List.of(new StoredImportRepository.SourceSelection("ELMO",queued.id())),90,List.of());
         assertEquals("ELMO_RUN",plan.sources().getFirst().ageBasis());assertNotNull(plan.sources().getFirst().observationAt());
+        assertEquals(providerObserved,receipt.observation().observedAt());
+        assertEquals(123456789,receipt.observation().observedAt().getNano());
+        assertEquals(123457000,plan.sources().getFirst().observationAt().getNano());
+        // V040 uses the same durable receipt, not any new provider call or mutable connector gate.
+        var leader=receipt.observation().competitorsMentionedSha256().getFirst();
+        var policy="{\"ruleId\":\"F-17\",\"leaderNameSha256\":[\""+leader+"\"]}";
+        var selected="[{\"source\":\"ELMO\",\"importId\":\""+queued.id()+"\"}]";
+        var v10Plan=UUID.randomUUID();
+        var planSql="INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,elmo_leader_policy,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,?::jsonb,?::jsonb,90,'[]',?::jsonb,clock_timestamp(),?) RETURNING plan_hash";
+        var v10Hash=in(ws1,()->runtime.queryForObject(planSql,String.class,ws1,project,v10Plan,config,principal,"[\"F-17\",\"M-V3\"]",selected,policy,HASH));
+        assertEquals("stored-import-evaluator-v10",in(ws1,()->runtime.queryForObject("SELECT evaluator_revision FROM s6_stored_plan WHERE id=?",String.class,v10Plan)));
+        assertEquals("stored-import-evaluator-v4",in(ws1,()->runtime.queryForObject("SELECT s6l_prior_revision(p) FROM s6_stored_plan p WHERE id=?",String.class,v10Plan)));
+        var expected=in(ws1,()->runtime.queryForMap("SELECT s6l_expected(p,'F-17')->>'verdict' AS verdict,s6l_expected(p,'F-17')->>'matched' AS matched FROM s6_stored_plan p WHERE id=?",v10Plan));
+        assertEquals("PARTIAL",expected.get("verdict"));assertEquals("1",expected.get("matched"));
+        assertEquals("PARTIAL",in(ws1,()->runtime.queryForObject("SELECT s6d_expected(p,'M-V3')->>'verdict' FROM s6_stored_plan p WHERE id=?",String.class,v10Plan)));
+        for(String invalid:List.of("null","{}",policy.replace(leader,leader+"x"),policy.replace(leader,leader+"\",\""+leader))){
+            assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(planSql,String.class,ws1,project,UUID.randomUUID(),config,principal,"[\"F-17\"]",selected,invalid,HASH)));
+        }
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(planSql,String.class,ws1,project,UUID.randomUUID(),config,principal,"[\"M-V3\"]",selected,policy,HASH)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(planSql,String.class,ws1,project,UUID.randomUUID(),config,principal,"[\"F-17\"]",selected,null,HASH)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(planSql,String.class,ws1,project,UUID.randomUUID(),config,principal,"[\"F-17\"]","[]",policy,HASH)));
+        assertThrows(DataAccessException.class,()->in(ws2,()->runtime.queryForObject("SELECT s6l_elmo_source_data(?,?,?,?,clock_timestamp(),90,false)::text",String.class,ws1,project,config,queued.id())));
+        var resultSql="INSERT INTO s6_stored_rule_result(workspace_id,project_id,run_id,rule_id,catalog_version,status,verdict,complete,reason_codes,missing_sources,evidence_ids,matched_evidence_count,omitted_evidence_count) SELECT ?,?,?,?,'2026-12-23-v1','COMPLETED',q->>'verdict',false,q->'reasonCodes',q->'missingSources',jsonb_build_array(?::text),(q->>'matched')::int,(q->>'omitted')::int FROM (SELECT CASE WHEN ?='F-17' THEN s6l_expected(p,'F-17') ELSE s6d_expected(p,'M-V3') END AS q FROM s6_stored_plan p WHERE id=?) t";
+        var runSql="INSERT INTO s6_stored_run(workspace_id,project_id,id,plan_id,created_by,plan_hash,idem_key,request_sha256,finished_at) VALUES(?,?,?,?,?,?,?,?,clock_timestamp())";
+        var runId=UUID.randomUUID();var evId=UUID.randomUUID();
+        assertThrows(DataAccessException.class,()->in(ws1,()->{
+            runtime.update(runSql,ws1,project,runId,v10Plan,principal,v10Hash,UUID.randomUUID().toString(),HASH);
+            runtime.update("INSERT INTO s6_stored_rule_result(workspace_id,project_id,run_id,rule_id,catalog_version,status,verdict,complete,reason_codes,missing_sources,evidence_ids,matched_evidence_count,omitted_evidence_count) VALUES(?,?,?,'F-17','2026-12-23-v1','COMPLETED','NO_DATA',false,'[\"NO_ELIGIBLE_RETAINED_CO_OCCURRENCE\"]','[]','[]',0,0)",ws1,project,runId);
+            return true;
+        }));
+        in(ws1,()->{
+            runtime.update(runSql,ws1,project,runId,v10Plan,principal,v10Hash,UUID.randomUUID().toString(),HASH);
+            runtime.update("INSERT INTO s6_stored_evidence(workspace_id,project_id,run_id,id,source,import_id,normalized_sha256,kind,ordinal) SELECT ?,?,?,?,'ELMO',?,sources->0->>'normalizedSha256','OBSERVATION',NULL FROM s6_stored_plan WHERE id=?",ws1,project,runId,evId,queued.id(),v10Plan);
+            assertEquals(1,runtime.update(resultSql,ws1,project,runId,"F-17",evId.toString(),"F-17",v10Plan));
+            assertEquals(1,runtime.update(resultSql,ws1,project,runId,"M-V3",evId.toString(),"M-V3",v10Plan));
+            return true;
+        });
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,runId)));
+        assertEquals(2,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_rule_result WHERE run_id=? AND jsonb_exists(evidence_ids,?::text)",Integer.class,runId,evId.toString())));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s6_stored_plan SET elmo_leader_policy='null' WHERE id=?",v10Plan)));
+        // New config cannot admit an old source, but historical proof still binds exact old config/receipt.
+        UUID nextConfig=UUID.randomUUID();
+        in(ws1,()->{
+            runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,nextConfig);
+            runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",nextConfig,ws1,project);return true;
+        });
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(planSql,String.class,ws1,project,UUID.randomUUID(),nextConfig,principal,"[\"F-17\"]",selected,policy,HASH)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("SELECT s6l_elmo_source_data(?,?,?,?,clock_timestamp(),90,true)::text",String.class,ws1,project,config,queued.id())));
+        assertEquals("PARTIAL",in(ws1,()->runtime.queryForObject("SELECT s6l_expected(p,'F-17')->>'verdict' FROM s6_stored_plan p WHERE id=?",String.class,v10Plan)));
+        // Inject impossible *rehashed* receipts inside a disposable owner transaction.
+        // On expected rejection the entire DDL/data mutation is rolled back; original frozen receipt remains.
+        var ownerTx=new TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(owner.getDataSource())));
+        var futureNs=receipt.sources().get(2).fetchedAt().plusNanos(1).toString();
+        for(var bad:List.of(Map.entry("observedAt",futureNs),Map.entry("answerSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"))){
+            var invalid=assertThrows(DataAccessException.class,()->ownerTx.executeWithoutResult(st->{
+                owner.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,ws1.toString());
+                owner.execute("ALTER TABLE s3_elmo_result DISABLE TRIGGER s3d_immutable");
+                assertEquals(1,owner.update("""
+                    WITH changed AS (
+                      SELECT jsonb_set(jsonb_set(receipt,ARRAY['observation',?],to_jsonb(?::text)),
+                         '{observation,ageSeconds}',CASE WHEN ?='observedAt' THEN '0'::jsonb ELSE receipt#>'{observation,ageSeconds}' END) AS q,binding_sha256
+                      FROM s3_elmo_result WHERE workspace_id=? AND import_id=?
+                    )
+                    UPDATE s3_elmo_result r SET receipt=x.q,normalized_sha256=encode(sha256(convert_to(jsonb_build_object('bindingSha256',x.binding_sha256,'receipt',x.q,'authorizesMetricPass',false)::text,'UTF8')),'hex')
+                    FROM changed x WHERE r.workspace_id=? AND r.import_id=?
+                    """,bad.getKey(),bad.getValue(),bad.getKey(),ws1,queued.id(),ws1,queued.id()));
+                owner.queryForObject("SELECT s6l_elmo_source_data(?,?,?,?,clock_timestamp(),90,false)::text",String.class,ws1,project,config,queued.id());
+            }));
+            assertTrue(invalid.getMostSpecificCause().getMessage().contains("INVALID_STORED_SOURCE"));
+        }
+        assertEquals("PARTIAL",in(ws1,()->runtime.queryForObject("SELECT s6l_expected(p,'F-17')->>'verdict' FROM s6_stored_plan p WHERE id=?",String.class,v10Plan)));
+
+
+
 
         assertEquals(4,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_intent WHERE import_id=?",Integer.class,queued.id())));
         assertEquals(4,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_response WHERE import_id=?",Integer.class,queued.id())));
@@ -907,6 +987,16 @@ class StagingDatabaseRolesPostgresTest {
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(normalized_sha256) ON s6_stored_evidence FROM adops_runtime");}
         owner.execute("REVOKE EXECUTE ON FUNCTION s6j_expected(s6_stored_plan,text) FROM adops_runtime");
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s6j_expected(s6_stored_plan,text) TO adops_runtime");}
+        guard.verify();
+    }
+    @Test void v040ElmoWitnessRoleAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT EXECUTE ON FUNCTION s6l_elmo_source_data(uuid,uuid,uuid,uuid,timestamptz,int,boolean) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6l_elmo_source_data(uuid,uuid,uuid,uuid,timestamptz,int,boolean) FROM adops_gsc_fixture_worker");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s6l_expected(s6_stored_plan,text) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s6l_expected(s6_stored_plan,text) TO adops_runtime");}
+        owner.execute("GRANT UPDATE(elmo_leader_policy) ON s6_stored_plan TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(elmo_leader_policy) ON s6_stored_plan FROM adops_runtime");}
         guard.verify();
     }
     @Test void v038Ga4AiReferralRoleAclDriftRejected(){

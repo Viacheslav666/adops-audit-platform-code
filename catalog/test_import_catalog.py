@@ -60,8 +60,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual((BASE / "ci-fixture.csv").read_bytes(), csv_text().encode("utf-8"))
         self.assertEqual((BASE / "rules.json").read_bytes(), json_text().encode("utf-8"))
         self.assertEqual([r["id"] for r in self.catalog["rules"]], IDS)
-        self.assertEqual(len(CODE_IDS), 76)
-        self.assertEqual(len(FILLER_IDS), 108)
+        self.assertEqual(len(CODE_IDS), 77)
+        self.assertEqual(len(FILLER_IDS), 107)
         for r in self.catalog["rules"]:
             self.assertEqual(r["section"], MARKER)
             self.assertIn(MARKER, r["title"])

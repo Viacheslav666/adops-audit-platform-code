@@ -1,0 +1,764 @@
+-- V040 S6l: owner-declared exact leader hash witness in one immutable stored Elmo response.
+-- No new sources, grants, worker traffic or changes to V016.
+ALTER TABLE s6_stored_plan ADD COLUMN elmo_leader_policy jsonb;
+ALTER TABLE s6_stored_plan DROP CONSTRAINT s6_stored_plan_graph_policies_check;
+ALTER TABLE s6_stored_plan ADD CONSTRAINT s6_stored_plan_graph_policies_check CHECK(jsonb_typeof(graph_policies)='array' AND jsonb_array_length(graph_policies)<=CASE WHEN evaluator_revision IN ('stored-import-evaluator-v6','stored-import-evaluator-v7','stored-import-evaluator-v8','stored-import-evaluator-v9','stored-import-evaluator-v10') THEN 5 ELSE 3 END);
+ALTER TABLE s6_stored_plan DROP CONSTRAINT s6_stored_plan_evaluator_revision_check;
+ALTER TABLE s6_stored_plan ADD CONSTRAINT s6_stored_plan_evaluator_revision_check CHECK(evaluator_revision IN ('stored-import-evaluator-v1','stored-import-evaluator-v2','stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5','stored-import-evaluator-v6','stored-import-evaluator-v7','stored-import-evaluator-v8','stored-import-evaluator-v9','stored-import-evaluator-v10') AND (evaluator_revision IN ('stored-import-evaluator-v5','stored-import-evaluator-v6','stored-import-evaluator-v7','stored-import-evaluator-v8','stored-import-evaluator-v9','stored-import-evaluator-v10') OR graph_policies='[]'::jsonb));
+ALTER TABLE s6_stored_plan DROP CONSTRAINT s6_stored_plan_joint_revision_check;
+ALTER TABLE s6_stored_plan ADD CONSTRAINT s6_stored_plan_joint_revision_check CHECK((evaluator_revision='stored-import-evaluator-v7' OR (evaluator_revision IN ('stored-import-evaluator-v8','stored-import-evaluator-v9','stored-import-evaluator-v10') AND rule_ids ?| ARRAY['N-05','F-08']))=(joint_policies IS NOT NULL));
+ALTER TABLE s6_stored_plan ADD CONSTRAINT s6l_elmo_policy_revision CHECK((evaluator_revision='stored-import-evaluator-v10')=(elmo_leader_policy IS NOT NULL));
+CREATE FUNCTION s6l_prior_revision(p s6_stored_plan) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
+ SELECT CASE WHEN p.evaluator_revision<>'stored-import-evaluator-v10' THEN p.evaluator_revision
+ WHEN p.rule_ids ? 'M-V7' THEN 'stored-import-evaluator-v9'
+ WHEN EXISTS(SELECT 1 FROM jsonb_array_elements_text(p.rule_ids) j WHERE s6j_new_rule(j)) THEN 'stored-import-evaluator-v8'
+ WHEN EXISTS(SELECT 1 FROM jsonb_array_elements_text(p.rule_ids) j WHERE s6i_new_rule(j)) THEN 'stored-import-evaluator-v7'
+ ELSE s6k_legacy_revision(p.rule_ids-'F-17',p.sources,false,false,true) END
+$$;
+CREATE FUNCTION s6l_policy(j jsonb) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE hashes jsonb;
+BEGIN
+ IF j IS NULL OR NOT s3d_shape(j,ARRAY['ruleId','leaderNameSha256']) OR j->'ruleId' IS DISTINCT FROM '"F-17"'::jsonb OR jsonb_typeof(j->'leaderNameSha256') IS DISTINCT FROM 'array' OR jsonb_array_length(j->'leaderNameSha256') NOT BETWEEN 1 AND 10 THEN RAISE EXCEPTION 'S6l invalid Elmo leader policy';END IF;
+ PERFORM s3d_hash_array(j->'leaderNameSha256',10);
+ IF (SELECT count(DISTINCT value) FROM jsonb_array_elements_text(j->'leaderNameSha256'))<>jsonb_array_length(j->'leaderNameSha256') THEN RAISE EXCEPTION 'S6l duplicate leader hashes';END IF;
+ SELECT jsonb_agg(value ORDER BY value COLLATE "C") INTO hashes FROM jsonb_array_elements_text(j->'leaderNameSha256');
+ RETURN jsonb_build_object('ruleId','F-17','leaderNameSha256',hashes);
+END $$;
+CREATE FUNCTION s6l_elmo_source_data(w uuid,p uuid,c uuid,i uuid,at_time timestamptz,max_age int,strict_current boolean) RETURNS jsonb
+LANGUAGE plpgsql STABLE AS $$
+DECLARE a s3_elmo_import%ROWTYPE;DECLARE r s3_elmo_result%ROWTYPE;DECLARE q jsonb;DECLARE obs jsonb;DECLARE row jsonb;DECLARE src jsonb;DECLARE actual record;DECLARE idx int:=0;DECLARE run_fetched timestamptz;DECLARE at timestamptz;DECLARE t text;DECLARE n bigint;DECLARE prior bigint:=-1;DECLARE seen text[]:='{}';DECLARE meta jsonb;
+BEGIN
+ IF strict_current IS NULL OR at_time IS NULL OR NOT isfinite(at_time) OR max_age IS NULL OR max_age NOT BETWEEN 1 AND 90 THEN RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='INVALID_STORED_SOURCE';END IF;
+ SELECT * INTO a FROM s3_elmo_import WHERE (workspace_id,project_id,id,config_version_id)=(w,p,i,c) AND status='COMPLETED';
+ IF NOT FOUND OR (strict_current AND NOT EXISTS(SELECT 1 FROM s1_project WHERE (workspace_id,id,current_config_id)=(w,p,c))) THEN RAISE EXCEPTION USING ERRCODE='P0002',MESSAGE='SOURCE_IMPORT_UNAVAILABLE';END IF;
+ BEGIN
+ SELECT * INTO r FROM s3_elmo_result WHERE (workspace_id,project_id,import_id)=(w,p,i);
+ IF NOT FOUND OR a.attempt<>1 OR r.attempt<>1 OR a.binding_sha256!~'^[0-9a-f]{64}$' OR r.binding_sha256 IS DISTINCT FROM a.binding_sha256 OR r.connector_id IS DISTINCT FROM a.connector_id
+ OR a.source_version<>'v0.8.2' OR r.authorizes_metric_pass IS DISTINCT FROM false
+ OR a.request_sha256 IS DISTINCT FROM s3_elmo_request_digest(a) OR a.expected_domain IS DISTINCT FROM (SELECT substring(payload->>'siteUrl' FROM '^https?://([^/:?#]+)') FROM s1_config WHERE (workspace_id,project_id,id)=(w,p,c))
+ OR a.finished_at IS NULL OR NOT isfinite(a.finished_at) OR NOT isfinite(r.recorded_at) OR r.recorded_at>a.finished_at OR a.finished_at>at_time
+ OR NOT EXISTS(SELECT 1 FROM s3_elmo_event e WHERE (e.workspace_id,e.project_id,e.import_id,e.event,e.attempt)=(w,p,i,'COMPLETED',1))
+ THEN RAISE EXCEPTION 'S6l retained import identity';END IF;
+ q:=r.receipt;
+ IF NOT s3d_shape(q,ARRAY['workspaceId','projectId','connectorId','runId','sourceVersion','revision','providerOrganizationId','providerBrandId','providerPromptId','observation','sources'])
+ OR EXISTS(SELECT 1 FROM jsonb_each(q) kv WHERE kv.key NOT IN ('observation','sources') AND jsonb_typeof(kv.value) IS DISTINCT FROM 'string')
+ OR ROW(q->>'workspaceId',q->>'projectId',q->>'connectorId',q->>'runId',q->>'sourceVersion',q->>'revision',q->>'providerOrganizationId',q->>'providerBrandId',q->>'providerPromptId')
+ IS DISTINCT FROM ROW(w::text,p::text,a.connector_id::text,i::text,a.source_version::text,'elmo-run-v2-relative-sha',a.provider_organization_id::text,a.provider_brand_id::text,a.provider_prompt_id::text)
+ OR r.normalized_sha256 IS DISTINCT FROM encode(sha256(convert_to(jsonb_build_object('bindingSha256',r.binding_sha256,'receipt',q,'authorizesMetricPass',false)::text,'UTF8')),'hex')
+ OR octet_length(convert_to(jsonb_build_object('bindingSha256',r.binding_sha256,'receipt',q,'authorizesMetricPass',false)::text,'UTF8'))>1048576
+ THEN RAISE EXCEPTION 'S6l retained receipt identity';END IF;
+ IF jsonb_typeof(q->'sources') IS DISTINCT FROM 'array' OR jsonb_array_length(q->'sources')<>4 THEN RAISE EXCEPTION 'S6l exact four sources';END IF;
+ FOR actual IN SELECT j.sequence,j.endpoint,j.attempt,j.connector_id,j.binding_sha256,j.request_sha256,j.method,j.issued_at,j.deadline_at,j.reserved_body_bytes,
+     v.outcome,v.raw_response_sha256,v.raw_response_bytes,v.observed_at,v.recorded_at FROM s3_elmo_intent j LEFT JOIN s3_elmo_response v ON (v.workspace_id,v.project_id,v.import_id,v.intent_id)=(j.workspace_id,j.project_id,j.import_id,j.id)
+     WHERE (j.workspace_id,j.project_id,j.import_id)=(w,p,i) ORDER BY j.sequence LOOP
+   src:=q->'sources'->idx;idx:=idx+1;
+   IF actual.sequence<>idx OR actual.endpoint IS DISTINCT FROM (ARRAY['ME','BRAND','RUN','BRAND_RECHECK'])[idx] OR actual.attempt<>1 OR actual.connector_id IS DISTINCT FROM a.connector_id OR actual.binding_sha256 IS DISTINCT FROM a.binding_sha256 OR actual.method<>'GET'
+    OR actual.request_sha256 IS DISTINCT FROM encode(sha256(convert_to('GET '||(CASE actual.endpoint WHEN 'ME' THEN '/api/v1/me' WHEN 'RUN' THEN '/api/v1/prompts/'||a.provider_prompt_id::text||'/runs/'||a.provider_run_id::text ELSE '/api/v1/brands/'||a.provider_brand_id END),'UTF8')),'hex')
+    OR NOT s3d_shape(src,ARRAY['endpoint','requestSha256','rawResponseSha256','rawResponseBytes','fetchedAt']) OR actual.outcome IS DISTINCT FROM 'COMPLETE'
+    OR ROW(src->>'endpoint',s3d_sha(src,'requestSha256'),s3d_sha(src,'rawResponseSha256'),s3d_count(src,'rawResponseBytes'),s3d_time(src,'fetchedAt'))
+    IS DISTINCT FROM ROW(actual.endpoint::text,actual.request_sha256::text,actual.raw_response_sha256::text,actual.raw_response_bytes::bigint,actual.observed_at)
+    OR s6_geo_epoch_ns(src->>'fetchedAt') IS DISTINCT FROM extract(epoch FROM actual.observed_at)*1000000000
+    OR actual.raw_response_bytes>actual.reserved_body_bytes OR actual.observed_at<actual.issued_at OR actual.observed_at>actual.deadline_at OR actual.observed_at>actual.recorded_at OR actual.recorded_at>r.recorded_at
+    THEN RAISE EXCEPTION 'S6l retained source proof';END IF;
+    IF actual.endpoint='RUN' THEN run_fetched:=actual.observed_at;END IF;
+ END LOOP;
+ IF idx<>4 OR run_fetched IS NULL THEN RAISE EXCEPTION 'S6l missing retained response';END IF;
+obs=q->'observation';IF NOT s3d_shape(obs,ARRAY['providerRunId','observedAt','ageSeconds','model','modelSha256','provider','providerSha256','webSearchEnabled','country','brandMentioned','competitorsMentionedSha256','judgeState','brandAssessment','competitorAssessments','answerState','answerSha256','answerChars','webQueriesSha256','citations']) OR obs->>'providerRunId' IS DISTINCT FROM a.provider_run_id::text THEN RAISE EXCEPTION 'S3d observation shape/identity'; END IF;
+ at:=s3d_time(obs,'observedAt');IF s6_geo_epoch_ns(obs->>'observedAt')>s6_geo_epoch_ns(q#>>'{sources,2,fetchedAt}') OR abs(floor((s6_geo_epoch_ns(q#>>'{sources,2,fetchedAt}')-s6_geo_epoch_ns(obs->>'observedAt'))/1000000000)-s3d_count(obs,'ageSeconds'))>1 THEN RAISE EXCEPTION 'S6l exact observation age';END IF;
+ t:=s3d_token(obs,'model',128,true);PERFORM s3d_sha(obs,'modelSha256');IF t IS NOT NULL AND (t NOT IN ('chatgpt','claude','google-ai-mode','google-ai-overview','gemini','copilot','bing-ai-mode','perplexity','grok','mistral','deepseek','kimi','qwen','glm','meta') OR s3d_sha(obs,'modelSha256')<>encode(sha256(convert_to(t,'UTF8')),'hex')) THEN RAISE EXCEPTION 'S3d known model mismatch'; END IF;
+ t:=s3d_token(obs,'provider',128,true);PERFORM s3d_sha(obs,'providerSha256',true);IF t IS NOT NULL AND (t NOT IN ('searchapi','olostep','brightdata','oxylabs','cloro','openai-api','anthropic-api','mistral-api','gemini-api','zai-api','dataforseo','openrouter','stub') OR s3d_sha(obs,'providerSha256',true) IS DISTINCT FROM encode(sha256(convert_to(t,'UTF8')),'hex')) THEN RAISE EXCEPTION 'S3d known provider mismatch'; END IF;
+ PERFORM s3d_bool(obs,'webSearchEnabled');t:=s3d_token(obs,'country',2,true);IF t IS NOT NULL AND t!~'^[A-Z]{2}$' THEN RAISE EXCEPTION 'S3d invalid country'; END IF;
+ PERFORM s3d_bool(obs,'brandMentioned');PERFORM s3d_hash_array(obs->'competitorsMentionedSha256',500);PERFORM s3d_hash_array(obs->'webQueriesSha256',500);
+ t:=s3d_token(obs,'judgeState',32);IF t NOT IN ('UNAVAILABLE_LEGACY','RETAINED_EXPERIMENTAL') OR jsonb_typeof(obs->'competitorAssessments') IS DISTINCT FROM 'array' OR jsonb_array_length(obs->'competitorAssessments')>500 OR (t='UNAVAILABLE_LEGACY' AND (obs->'brandAssessment' IS DISTINCT FROM 'null'::jsonb OR jsonb_array_length(obs->'competitorAssessments')<>0)) THEN RAISE EXCEPTION 'S3d judge state';END IF;
+ IF obs->'brandAssessment' IS DISTINCT FROM 'null'::jsonb THEN PERFORM s3d_assessment(obs->'brandAssessment');END IF;
+ FOR row IN SELECT value FROM jsonb_array_elements(obs->'competitorAssessments') LOOP
+ IF NOT s3d_shape(row,ARRAY['nameSha256','assessment']) THEN RAISE EXCEPTION 'S3d competitor assessment'; END IF;
+ t:=s3d_sha(row,'nameSha256');IF t=ANY(seen) THEN RAISE EXCEPTION 'S3d duplicate competitor assessment'; END IF;seen=array_append(seen,t);PERFORM s3d_assessment(row->'assessment');
+ END LOOP;
+ t:=s3d_token(obs,'answerState',32);n:=s3d_count(obs,'answerChars',true);IF t NOT IN ('TEXT_RETAINED','NO_EXTRACTED_TEXT') OR (t='TEXT_RETAINED' AND (n IS NULL OR n>524288 OR s3d_sha(obs,'answerSha256',true) IS NULL OR ((n=0) IS DISTINCT FROM (obs->>'answerSha256'='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')))) OR (t='NO_EXTRACTED_TEXT' AND (n IS NOT NULL OR obs->'answerSha256' IS DISTINCT FROM 'null'::jsonb)) THEN RAISE EXCEPTION 'S3d answer state'; END IF;
+ IF jsonb_typeof(obs->'citations') IS DISTINCT FROM 'array' OR jsonb_array_length(obs->'citations')>1000 THEN RAISE EXCEPTION 'S3d citation cap'; END IF;
+ FOR row IN SELECT value FROM jsonb_array_elements(obs->'citations') LOOP
+ IF NOT s3d_shape(row,ARRAY['urlSha256','domainSha256','sameDomain','citationIndex','titlePresent']) THEN RAISE EXCEPTION 'S3d citation shape'; END IF;
+ PERFORM s3d_sha(row,'urlSha256');PERFORM s3d_sha(row,'domainSha256');PERFORM s3d_bool(row,'sameDomain');PERFORM s3d_bool(row,'titlePresent');n:=s3d_count(row,'citationIndex');IF n<prior OR n>1000000 THEN RAISE EXCEPTION 'S3d citation order'; END IF;prior=n;
+ END LOOP;
+ 
+ meta:=s6_source_data(w,p,c,'ELMO',i,at_time,max_age,true);
+ IF meta->'receipt' IS DISTINCT FROM q OR meta#>>'{source,ageBasis}' IS DISTINCT FROM 'ELMO_RUN' OR meta#>>'{source,freshness}' NOT IN ('FRESH','STALE')
+ OR (meta#>>'{source,observationAt}')::timestamptz IS DISTINCT FROM at OR (meta#>>'{source,importedAt}')::timestamptz IS DISTINCT FROM a.finished_at OR meta#>>'{source,normalizedSha256}' IS DISTINCT FROM r.normalized_sha256 OR meta#>>'{source,bindingRevision}' IS DISTINCT FROM a.binding_sha256 THEN RAISE EXCEPTION 'S6l invalid legacy source projection';END IF;
+ RETURN meta;
+ EXCEPTION WHEN OTHERS THEN RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='INVALID_STORED_SOURCE';END;
+END $$;
+CREATE FUNCTION s6l_expected(p s6_stored_plan,rid text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+DECLARE actual s6_stored_plan%ROWTYPE;src jsonb;data jsonb;obs jsonb;refs jsonb:='[]';missing text[];reason text;total int:=0;
+BEGIN
+ SELECT * INTO actual FROM s6_stored_plan WHERE (workspace_id,project_id,id)=(p.workspace_id,p.project_id,p.id);
+ IF NOT FOUND OR actual IS DISTINCT FROM p OR p.evaluator_revision<>'stored-import-evaluator-v10' OR rid<>'F-17' OR NOT p.rule_ids ? rid OR p.elmo_leader_policy IS DISTINCT FROM s6l_policy(p.elmo_leader_policy) THEN RAISE EXCEPTION 'S6l plan/rule binding';END IF;
+ missing:=ARRAY['COMPETITOR_LEADERSHIP_VERIFICATION','HISTORICAL_PROMPT_INTENT','HISTORICAL_PROMPT_LANGUAGE_VERSION','MANUAL_CY_ARCHIVE','REPEATED_COMPARABLE_RESPONSES','RESPONSE_TEXT_CONTEXT','VERIFIED_ENTITY_DISAMBIGUATION'];
+ SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='ELMO';
+ IF src IS NOT NULL THEN
+  data:=s6l_elmo_source_data(p.workspace_id,p.project_id,p.config_version_id,(src->>'importId')::uuid,p.created_at,p.max_age_days,false);
+  IF data->'source' IS DISTINCT FROM src THEN RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='INVALID_STORED_SOURCE';END IF;
+  obs:=data#>'{receipt,observation}';
+  IF src->>'freshness'='FRESH' AND obs->>'answerState'='TEXT_RETAINED' AND (obs->>'answerChars')::int>0 AND obs->'brandMentioned'='true'::jsonb AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(obs->'competitorsMentionedSha256') h WHERE (p.elmo_leader_policy->'leaderNameSha256') ? h) THEN
+   total:=1;refs:=jsonb_build_array(jsonb_build_object('source','ELMO','importId',src->>'importId','kind','OBSERVATION','ordinal',NULL));
+  END IF;
+ END IF;
+ IF total=1 THEN reason:='OWNER_DECLARED_LEADER_SAME_RESPONSE_PROVIDER_LABEL_CANDIDATE';
+ ELSE reason:='NO_ELIGIBLE_RETAINED_CO_OCCURRENCE';missing:=array_append(missing,'FRESH_COMPATIBLE_POSITIVE_OBSERVATION');END IF;
+ RETURN jsonb_build_object('verdict',CASE WHEN total=0 THEN 'NO_DATA' ELSE 'PARTIAL' END,'reasonCodes',jsonb_build_array(reason),'missingSources',(SELECT jsonb_agg(v ORDER BY v COLLATE "C") FROM unnest(missing) v),'matched',total,'omitted',0,'refs',refs);
+END $$;
+
+CREATE OR REPLACE FUNCTION s6k_expected(p s6_stored_plan,rid text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+DECLARE actual s6_stored_plan%ROWTYPE;src jsonb;data jsonb;refs jsonb:='[]';missing text[];reason text;total int:=0;
+BEGIN
+ SELECT * INTO actual FROM s6_stored_plan WHERE (workspace_id,project_id,id)=(p.workspace_id,p.project_id,p.id);
+ IF NOT FOUND OR actual IS DISTINCT FROM p OR s6l_prior_revision(p)<>'stored-import-evaluator-v9' OR NOT p.rule_ids ? rid OR s6k_new_rule(rid) IS DISTINCT FROM true THEN RAISE EXCEPTION 'S6k plan/rule binding';END IF;
+ missing:=ARRAY['CAMPAIGN_PROVENANCE','COMPARABLE_PERIOD_TOTALS','FULL_SESSION_SCOPE_COVERAGE','KEY_EVENTS_AND_REVENUE','SUBDOMAIN_AND_QUERY_GRANULARITY','VERIFIED_PROVIDER_ATTRIBUTION'];
+ SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='GA4_AI_REFERRAL_CSV';
+ IF src IS NOT NULL THEN
+  data:=s6k_ga4_ai_referral_source_data(p.workspace_id,p.project_id,p.config_version_id,(src->>'importId')::uuid,p.created_at,p.max_age_days,false);
+  IF data->'source' IS DISTINCT FROM src THEN RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='INVALID_STORED_SOURCE';END IF;
+ END IF;
+ IF src IS NULL OR src->>'freshness'<>'FRESH' THEN
+  reason:='SOURCE_MISSING_OR_STALE';missing:=array_append(missing,'FRESH_COMPATIBLE_IMPORT');
+ ELSE
+  WITH positive AS MATERIALIZED(SELECT (j->>'ordinal')::int AS ord FROM jsonb_array_elements(data#>'{receipt,rows}') j
+   WHERE j->>'classification'='KNOWN_REFERRAL_PATH' AND j->>'sessionsState'='POSITIVE' AND (j->>'reportedSessions')::numeric>0),
+   retained AS(SELECT ord FROM positive ORDER BY ord LIMIT 100)
+  SELECT (SELECT count(*)::int FROM positive),coalesce(jsonb_agg(jsonb_build_object('source','GA4_AI_REFERRAL_CSV','importId',src->>'importId','kind','GA4_AI_REFERRAL_ROW','ordinal',ord) ORDER BY ord),'[]'::jsonb)
+   INTO total,refs FROM retained;
+  reason:=CASE WHEN total>0 THEN 'REPORTED_AI_HOST_REFERRAL_SESSION_ROW' ELSE 'NO_RETAINED_POSITIVE_REPORTED_REFERRAL_ROW' END;
+ END IF;
+ RETURN jsonb_build_object('verdict',CASE WHEN total=0 THEN 'NO_DATA' ELSE 'PARTIAL' END,'reasonCodes',jsonb_build_array(reason),
+  'missingSources',(SELECT jsonb_agg(v ORDER BY v COLLATE "C") FROM unnest(missing) v),'matched',total,'omitted',total-jsonb_array_length(refs),'refs',refs);
+END $$;
+
+CREATE OR REPLACE FUNCTION s6j_expected(p s6_stored_plan,rid text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+DECLARE actual s6_stored_plan%ROWTYPE;src jsonb;data jsonb;audits jsonb;audit_row jsonb;refs jsonb:='[]';missing text[];reason text;audit_order int;total int;
+BEGIN
+ SELECT * INTO actual FROM s6_stored_plan WHERE (workspace_id,project_id,id)=(p.workspace_id,p.project_id,p.id);
+ IF NOT FOUND OR actual IS DISTINCT FROM p OR NOT (s6l_prior_revision(p)='stored-import-evaluator-v8' OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,true,true,true)='stored-import-evaluator-v8')) OR NOT p.rule_ids ? rid OR s6j_new_rule(rid) IS DISTINCT FROM true THEN RAISE EXCEPTION 'S6j plan/rule binding';END IF;
+ missing:=CASE rid
+  WHEN 'M-13' THEN ARRAY['ACTUAL_TRANSFER_BYTES','INTERACTION_COVERAGE','TEMPLATE_BUDGET']
+  WHEN 'M-14' THEN ARRAY['ACTUAL_TRANSFER_BYTES','INTERACTION_COVERAGE','RENDER_BLOCKING_DIAGNOSTICS','TEMPLATE_BUDGET']
+  WHEN 'M-17' THEN ARRAY['ACTUAL_DISPLAYED_IMAGE_DIMENSIONS','ACTUAL_IMAGE_FORMAT','ACTUAL_NATURAL_IMAGE_DIMENSIONS','GALLERY_VIEWPORT_REVIEW','IMAGE_QUALITY_REVIEW']
+  ELSE ARRAY['EXPECTED_TEMPLATE_DEVICE_INVENTORY','INDEPENDENT_TRANSFER_VALIDATION','UNCOVERED_TEMPLATE_DEVICE_MEASUREMENTS'] END;
+ SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='LIGHTHOUSE_REPORT';
+ IF src IS NOT NULL THEN
+  data:=s6j_lighthouse_source_data(p.workspace_id,p.project_id,p.config_version_id,(src->>'importId')::uuid,p.created_at,p.max_age_days,false);
+  IF data->'source' IS DISTINCT FROM src THEN RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='INVALID_STORED_SOURCE';END IF;
+  audits:=data#>'{receipt,audits}';
+ END IF;
+ IF src IS NULL OR src->>'freshness'<>'FRESH' THEN
+  reason:='FRESH_COMPATIBLE_LIGHTHOUSE_REQUIRED';missing:=array_append(missing,'FRESH_COMPATIBLE_IMPORT');
+ ELSIF rid='S-04' THEN
+  IF EXISTS(SELECT 1 FROM jsonb_array_elements(audits) j WHERE j->>'state'<>'MEASURED') THEN reason:='LIGHTHOUSE_DIAGNOSTIC_UNAVAILABLE';
+  ELSE
+   reason:='RETAINED_LIGHTHOUSE_DIAGNOSTIC_AVAILABILITY';
+   SELECT jsonb_agg(jsonb_build_object('source','LIGHTHOUSE_REPORT','importId',src->>'importId','kind','LIGHTHOUSE_AUDIT','ordinal',ord) ORDER BY ord) INTO refs FROM generate_series(1,3) ord;
+  END IF;
+ ELSE
+  audit_order:=CASE rid WHEN 'M-13' THEN 1 WHEN 'M-14' THEN 2 ELSE 3 END;
+  audit_row:=audits->(audit_order-1);
+  IF audit_row->>'state'<>'MEASURED' THEN reason:='LIGHTHOUSE_DIAGNOSTIC_UNAVAILABLE';
+  ELSIF jsonb_array_length(audit_row->'items')=0 THEN reason:='NO_RETAINED_LIGHTHOUSE_RESOURCE';
+  ELSE
+   reason:=CASE rid WHEN 'M-13' THEN 'RETAINED_UNUSED_JS_DIAGNOSTIC_CANDIDATE' WHEN 'M-14' THEN 'RETAINED_UNUSED_CSS_DIAGNOSTIC_CANDIDATE' ELSE 'RETAINED_RESPONSIVE_IMAGE_SIZE_CANDIDATE' END;
+   SELECT jsonb_agg(jsonb_build_object('source','LIGHTHOUSE_REPORT','importId',src->>'importId','kind','LIGHTHOUSE_RESOURCE','ordinal',(audit_order-1)*500+(j->>'ordinal')::int) ORDER BY (j->>'ordinal')::int)
+     INTO refs FROM jsonb_array_elements(audit_row->'items') j;
+  END IF;
+ END IF;
+ total:=jsonb_array_length(refs);
+ RETURN jsonb_build_object('verdict',CASE WHEN total=0 THEN 'NO_DATA' ELSE 'PARTIAL' END,'reasonCodes',jsonb_build_array(reason),'missingSources',(SELECT jsonb_agg(v ORDER BY v COLLATE "C") FROM unnest(missing) v),'matched',total,'omitted',0,'refs',refs);
+END $$;
+
+CREATE OR REPLACE FUNCTION s6h_legacy_revision(p s6_stored_plan) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
+ SELECT CASE WHEN s6l_prior_revision(p)='stored-import-evaluator-v9' THEN s6k_legacy_revision(p.rule_ids,p.sources,false,false,false)
+ WHEN s6l_prior_revision(p)='stored-import-evaluator-v8' THEN s6j_legacy_revision(p.rule_ids,p.sources,false,false)
+ WHEN s6l_prior_revision(p)='stored-import-evaluator-v7' THEN s6i_legacy_revision(p.rule_ids,p.sources,false)
+ WHEN s6l_prior_revision(p)<>'stored-import-evaluator-v6' THEN s6l_prior_revision(p)
+ WHEN EXISTS(SELECT 1 FROM jsonb_array_elements_text(p.rule_ids) j WHERE s6e_new_rule(j)) OR EXISTS(SELECT 1 FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='CANONRY_GRAPH') THEN 'stored-import-evaluator-v5'
+ WHEN EXISTS(SELECT 1 FROM jsonb_array_elements_text(p.rule_ids) j WHERE s6d_new_rule(j)) THEN 'stored-import-evaluator-v4'
+ WHEN EXISTS(SELECT 1 FROM jsonb_array_elements(p.sources) j WHERE j->>'source' IN ('GSC_QUERY_CSV','GA4_LANDING_CURRENT_CSV','GA4_LANDING_BASELINE_CSV')) THEN 'stored-import-evaluator-v3'
+ WHEN EXISTS(SELECT 1 FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='GSC_PAGE_CSV') THEN 'stored-import-evaluator-v2' ELSE 'stored-import-evaluator-v1' END
+$$;
+
+CREATE OR REPLACE FUNCTION s6i_expected(p s6_stored_plan,rid text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+DECLARE actual s6_stored_plan%ROWTYPE; pol jsonb;src jsonb;source_data jsonb;rows_data jsonb;urls jsonb; item jsonb; row_a jsonb;row_b jsonb;
+DECLARE witness_list jsonb:='[]';week_list jsonb;refs jsonb:='[]';ordinals int[]:='{}';pair_ordinals int[];missing text[];reason text;eligible_inventory int:=0;
+DECLARE wk int;start_day date;lo date;hi date;ordinal_a int;ordinal_b int;
+BEGIN
+ SELECT * INTO actual FROM s6_stored_plan WHERE (workspace_id,project_id,id)=(p.workspace_id,p.project_id,p.id);
+ IF NOT FOUND OR actual IS DISTINCT FROM p OR NOT (s6l_prior_revision(p)='stored-import-evaluator-v7' OR (s6l_prior_revision(p)='stored-import-evaluator-v8' AND s6j_legacy_revision(p.rule_ids,p.sources,true,true)='stored-import-evaluator-v7') OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,false,true,true)='stored-import-evaluator-v7')) OR NOT p.rule_ids ? rid OR s6i_new_rule(rid) IS DISTINCT FROM true THEN RAISE EXCEPTION 'S6i plan/rule binding';END IF;
+ missing:=CASE rid WHEN 'N-05' THEN ARRAY['SEMANTIC_CLUSTER_MAP_VALIDATION','FULL_QUERY_PAGE_COVERAGE','INTENT_REVIEW'] ELSE ARRAY['FULL_QUERY_PAGE_COVERAGE','TOPIC_INTENT_MAP','SITE_MIGRATION_HISTORY','LANGUAGE_REVIEW'] END;
+ SELECT j INTO pol FROM jsonb_array_elements(p.joint_policies) j WHERE j->>'ruleId'=rid;
+ IF pol IS NULL THEN reason:='JOINT_POLICY_REQUIRED';
+ ELSE
+  SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='GSC_QUERY_PAGE_DAY_CSV';
+  IF src IS NULL OR src->>'freshness'<>'FRESH' THEN reason:='FRESH_COMPATIBLE_JOINT_REQUIRED';missing:=array_append(missing,'FRESH_COMPATIBLE_IMPORT');
+  ELSE
+   source_data:=s6_source_data(p.workspace_id,p.project_id,p.config_version_id,'GSC_QUERY_PAGE_DAY_CSV',(src->>'importId')::uuid,p.created_at,p.max_age_days,false);
+   IF source_data->'source' IS DISTINCT FROM src THEN RAISE EXCEPTION 'S6i immutable joint snapshot mismatch';END IF;
+   rows_data:=source_data#>'{receipt,rows}';start_day:=(source_data#>>'{receipt,dateStart}')::date;
+   SELECT coalesce(jsonb_object_agg(j->>'urlSha256',true),'{}'::jsonb) INTO urls FROM jsonb_array_elements(rows_data) j;
+   IF rid='N-05' THEN
+    FOR item IN SELECT j FROM jsonb_array_elements(pol->'mappings') j LOOP
+     IF NOT urls ? (item->>'expectedUrlSha256') OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(item->'allowedAlternativeUrlSha256') a(h) WHERE NOT urls ? a.h) THEN CONTINUE;END IF;
+     eligible_inventory:=eligible_inventory+1;
+     SELECT j INTO row_a FROM jsonb_array_elements(rows_data) j WHERE j->>'querySha256'=item->>'querySha256' AND j->>'country'=item->>'country' AND j->>'device'=item->>'device'
+      AND (j->>'impressions')::numeric>0 AND j->>'urlSha256'<>item->>'expectedUrlSha256' AND NOT (item->'allowedAlternativeUrlSha256') ? (j->>'urlSha256')
+      ORDER BY (j->>'date') COLLATE "C",(j->>'urlSha256') COLLATE "C",(j->>'ordinal')::int LIMIT 1;
+     IF FOUND THEN
+      ordinal_a:=(row_a->>'ordinal')::int;
+      witness_list:=witness_list||jsonb_build_array(item||jsonb_build_object('actualUrlSha256',row_a->>'urlSha256','refs',jsonb_build_array(jsonb_build_object('kind','QUERY_PAGE_DAY','ordinal',ordinal_a))));
+      ordinals:=array_append(ordinals,ordinal_a);
+     END IF;
+    END LOOP;
+   ELSE
+    FOR item IN SELECT j FROM jsonb_array_elements(pol->'pairs') j LOOP
+     IF NOT urls ? (item->>'urlASha256') OR NOT urls ? (item->>'urlBSha256') THEN CONTINUE;END IF;
+     eligible_inventory:=eligible_inventory+1;week_list:='[]';pair_ordinals:='{}';
+     FOR wk IN 0..7 LOOP
+      lo:=start_day+7*wk;hi:=lo+6;
+      SELECT j INTO row_a FROM jsonb_array_elements(rows_data) j WHERE j->>'querySha256'=item->>'querySha256' AND j->>'country'=item->>'country' AND j->>'device'=item->>'device'
+       AND (j->>'impressions')::numeric>0 AND j->>'urlSha256'=item->>'urlASha256' AND (j->>'date')::date BETWEEN lo AND hi
+       ORDER BY (j->>'date') COLLATE "C",(j->>'ordinal')::int LIMIT 1;
+      IF NOT FOUND THEN CONTINUE;END IF;
+      SELECT j INTO row_b FROM jsonb_array_elements(rows_data) j WHERE j->>'querySha256'=item->>'querySha256' AND j->>'country'=item->>'country' AND j->>'device'=item->>'device'
+       AND (j->>'impressions')::numeric>0 AND j->>'urlSha256'=item->>'urlBSha256' AND (j->>'date')::date BETWEEN lo AND hi
+       ORDER BY (j->>'date') COLLATE "C",(j->>'ordinal')::int LIMIT 1;
+      IF NOT FOUND THEN CONTINUE;END IF;
+      ordinal_a:=(row_a->>'ordinal')::int;ordinal_b:=(row_b->>'ordinal')::int;
+      week_list:=week_list||jsonb_build_array(jsonb_build_object('weekIndex',wk,'refs',jsonb_build_array(jsonb_build_object('kind','QUERY_PAGE_DAY','ordinal',ordinal_a),jsonb_build_object('kind','QUERY_PAGE_DAY','ordinal',ordinal_b))));
+      pair_ordinals:=pair_ordinals||ARRAY[ordinal_a,ordinal_b];
+      EXIT WHEN jsonb_array_length(week_list)=3;
+     END LOOP;
+     IF jsonb_array_length(week_list)=3 THEN witness_list:=witness_list||jsonb_build_array(item||jsonb_build_object('weeks',week_list));ordinals:=ordinals||pair_ordinals;END IF;
+    END LOOP;
+   END IF;
+   reason:=CASE WHEN eligible_inventory=0 THEN 'JOINT_POLICY_INVENTORY_UNAVAILABLE' WHEN jsonb_array_length(witness_list)=0 THEN 'NO_RETAINED_JOINT_WITNESS'
+     WHEN rid='N-05' THEN 'RETAINED_QUERY_PAGE_PLAN_MISMATCH_CANDIDATE' ELSE 'RETAINED_QUERY_MULTI_PAGE_REPEATED_VISIBILITY_CANDIDATE' END;
+  END IF;
+ END IF;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('source','GSC_QUERY_PAGE_DAY_CSV','importId',src->>'importId','kind','QUERY_PAGE_DAY','ordinal',n) ORDER BY n),'[]'::jsonb) INTO refs FROM (SELECT DISTINCT x.n FROM unnest(ordinals) x(n)) q;
+ RETURN jsonb_build_object('verdict',CASE WHEN jsonb_array_length(witness_list)>0 THEN 'PARTIAL' ELSE 'NO_DATA' END,'reasonCodes',jsonb_build_array(reason),
+  'missingSources',(SELECT jsonb_agg(s ORDER BY s COLLATE "C") FROM unnest(missing) m(s)),'matched',jsonb_array_length(refs),'refs',refs,'jointWitnessGroups',witness_list);
+END $$;
+
+CREATE OR REPLACE FUNCTION s6h_expected(p s6_stored_plan,rid text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+DECLARE actual s6_stored_plan%ROWTYPE;DECLARE pol jsonb;DECLARE src jsonb;DECLARE source_snapshot jsonb;DECLARE data jsonb;
+DECLARE urls jsonb;DECLARE nodes jsonb;DECLARE links jsonb;DECLARE adjacency jsonb;
+DECLARE item jsonb;DECLARE link jsonb;DECLARE forward_link jsonb;DECLARE reverse_link jsonb;DECLARE target int;DECLARE hub_page int;DECLARE child_page int;DECLARE root_page int;
+DECLARE witness_list jsonb:='[]';DECLARE chain jsonb;DECLARE refs jsonb:='[]';DECLARE reason text;DECLARE missing text[];DECLARE no_data text;
+DECLARE visited boolean[];DECLARE previous_page int[];DECLARE previous_edge int[];DECLARE distances int[];
+DECLARE queue int[];DECLARE head int;DECLARE here int;DECLARE next_page int;DECLARE examined int;DECLARE found_target boolean;
+DECLARE cursor_page int;DECLARE total int;
+BEGIN
+ SELECT * INTO actual FROM s6_stored_plan WHERE (workspace_id,project_id,id)=(p.workspace_id,p.project_id,p.id);
+ IF NOT FOUND OR actual IS DISTINCT FROM p OR NOT (s6l_prior_revision(p)='stored-import-evaluator-v6' OR (s6l_prior_revision(p)='stored-import-evaluator-v7' AND s6i_legacy_revision(p.rule_ids,p.sources,true)='stored-import-evaluator-v6') OR (s6l_prior_revision(p)='stored-import-evaluator-v8' AND s6j_legacy_revision(p.rule_ids,p.sources,false,true)='stored-import-evaluator-v6') OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,false,false,true)='stored-import-evaluator-v6')) OR NOT p.rule_ids ? rid OR s6h_new_rule(rid) IS DISTINCT FROM true THEN RAISE EXCEPTION 'S6h plan/rule binding';END IF;
+ missing:=CASE rid WHEN 'N-17' THEN ARRAY['COMPETITOR_NAVIGATION','TASK_MAPPING','NAVIGATION_LABELS_EDITOR_REVIEW'] ELSE ARRAY['TOPIC_MAP','CMS_FACT_FRESHNESS','EDITOR_REVIEW'] END;
+ SELECT j INTO pol FROM jsonb_array_elements(p.graph_policies) j WHERE j->>'ruleId'=rid;
+ IF pol IS NULL THEN no_data:='GRAPH_POLICY_REQUIRED';
+ ELSE
+  SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='CANONRY_GRAPH' AND j->>'freshness'='FRESH' AND j->>'ageBasis'='SELECTED_RUN_CREATED_AT';
+  IF src IS NULL THEN no_data:='FRESH_COMPATIBLE_GRAPH_REQUIRED';
+  ELSE
+   source_snapshot:=s6_source_data(p.workspace_id,p.project_id,p.config_version_id,'CANONRY_GRAPH',(src->>'importId')::uuid,p.created_at,p.max_age_days,true);
+   data:=source_snapshot->'receipt';
+   IF source_snapshot->'source' IS DISTINCT FROM src OR data IS NULL OR data->>'runStatus' NOT IN ('COMPLETED','PARTIAL')
+   -- S3i stores microsecond-normalized Instant strings. Compare exact epoch nanoseconds, not PG rounding,
+   -- against the existing frozen snapshot clock as the Java decoder does.
+   OR s6_geo_epoch_ns(data->>'observedAt') IS DISTINCT FROM extract(epoch FROM (src->>'observationAt')::timestamptz)*1000000000
+   OR s6_geo_epoch_ns(data->>'observedAt')>s6_geo_epoch_ns(data->>'fetchedAt')
+   OR s6_geo_epoch_ns(data->>'fetchedAt')>extract(epoch FROM (src->>'importedAt')::timestamptz)*1000000000
+   OR s6_geo_epoch_ns(data->>'fetchedAt')>extract(epoch FROM p.created_at)*1000000000
+   OR NOT EXISTS(SELECT 1 FROM s3_canonry_graph_import a JOIN s3_canonry_graph_result v ON (a.workspace_id,a.project_id,a.id)=(v.workspace_id,v.project_id,v.import_id)
+     JOIN s3_canonry_graph_event e ON (e.workspace_id,e.project_id,e.import_id,e.event,e.attempt)=(a.workspace_id,a.project_id,a.id,'COMPLETED',1)
+     WHERE (a.workspace_id,a.project_id,a.id,a.config_version_id)=(p.workspace_id,p.project_id,(src->>'importId')::uuid,p.config_version_id)
+      AND a.status='COMPLETED' AND a.attempt=1 AND v.attempt=1 AND a.source_version='v7.200.0' AND v.receipt->>'revision'='canonry-stored-graph-v1'
+      AND a.request_sha256=s3_canonry_graph_request_digest(a) AND a.binding_sha256=src->>'bindingRevision' AND v.binding_sha256=a.binding_sha256 AND v.normalized_sha256=src->>'normalizedSha256'
+      AND v.connector_id=a.connector_id AND NOT v.authorizes_metric_pass AND v.recorded_at<=a.finished_at AND a.finished_at<=p.created_at)
+   THEN no_data:='FRESH_COMPATIBLE_GRAPH_REQUIRED';END IF;
+  END IF;
+ END IF;
+ IF no_data IS NULL THEN
+  -- Same S6e positive edge qualification; only exact unique retained URL + node match.
+  WITH unique_urls AS (SELECT row->>'urlSha256' AS h,min(ord)::int AS ordinal FROM jsonb_array_elements(data->'pages') WITH ORDINALITY t(row,ord) GROUP BY row->>'urlSha256' HAVING count(*)=1)
+  SELECT coalesce(jsonb_object_agg(h,ordinal),'{}'::jsonb) INTO urls FROM unique_urls;
+  SELECT coalesce(jsonb_object_agg(row->>'nodeKeySha256',ord),'{}'::jsonb) INTO nodes FROM jsonb_array_elements(data->'pages') WITH ORDINALITY t(row,ord)
+   WHERE urls ? (row->>'urlSha256');
+  SELECT coalesce(jsonb_agg(jsonb_build_object('a',nodes->(row->>'sourceNodeKeySha256'),'b',nodes->(row->>'targetNodeKeySha256'),'e',ord) ORDER BY ord),'[]'::jsonb) INTO links
+   FROM jsonb_array_elements(data->'edges') WITH ORDINALITY t(row,ord)
+   WHERE row->>'relation'='ANCHOR' AND row->'internal'='true'::jsonb AND row->'followable'='true'::jsonb
+    AND (row->>'followableOccurrences')::bigint>0 AND (row->>'occurrences')::bigint>=(row->>'followableOccurrences')::bigint
+    AND row->>'sourceNodeKeySha256'<>row->>'targetNodeKeySha256'
+    AND nodes ? (row->>'sourceNodeKeySha256') AND nodes ? (row->>'targetNodeKeySha256')
+    AND (urls->>(row->>'sourceUrlSha256'))::int=(nodes->>(row->>'sourceNodeKeySha256'))::int
+    AND (urls->>(row->>'targetUrlSha256'))::int=(nodes->>(row->>'targetNodeKeySha256'))::int;
+  SELECT coalesce(jsonb_object_agg(a,arr),'{}'::jsonb) INTO adjacency FROM (SELECT j->>'a' AS a,jsonb_agg(j ORDER BY (j->>'e')::int) AS arr FROM jsonb_array_elements(links) j GROUP BY j->>'a') t;
+  IF rid='N-17' THEN
+   root_page:=(urls->>(data#>>'{crawl,rootUrlSha256}'))::int;
+   IF root_page IS NOT NULL AND data->'pages'->(root_page-1)->>'nodeKeySha256' IS DISTINCT FROM data#>>'{crawl,rootNodeSha256}' THEN root_page:=NULL;END IF;
+   FOR item IN SELECT j FROM jsonb_array_elements(pol->'ownTargetUrlSha256') j LOOP
+    target:=(urls->>(item#>>'{}'))::int;IF target IS NULL OR root_page IS NULL OR root_page=target THEN CONTINUE;END IF;
+    visited:=array_fill(false,ARRAY[500]);previous_page:=array_fill(NULL::int,ARRAY[500]);previous_edge:=array_fill(NULL::int,ARRAY[500]);distances:=array_fill(0,ARRAY[500]);
+    queue:=ARRAY[root_page];visited[root_page]:=true;head:=1;examined:=0;found_target:=false;
+    <<own_bfs>> WHILE head<=cardinality(queue) LOOP
+     here:=queue[head];head:=head+1;
+     IF distances[here]>=8 THEN CONTINUE;END IF;
+     FOR link IN SELECT j FROM jsonb_array_elements(coalesce(adjacency->(here::text),'[]')) j LOOP
+      examined:=examined+1;IF examined>1000 THEN EXIT own_bfs;END IF;
+      next_page:=(link->>'b')::int;IF visited[next_page] THEN CONTINUE;END IF;
+      IF cardinality(queue)>=500 THEN EXIT own_bfs;END IF;
+      visited[next_page]:=true;previous_page[next_page]:=here;previous_edge[next_page]:=(link->>'e')::int;distances[next_page]:=distances[here]+1;
+      IF next_page=target THEN found_target:=true;EXIT own_bfs;END IF;
+      queue:=array_append(queue,next_page);
+     END LOOP;
+    END LOOP own_bfs;
+    IF found_target THEN
+     chain:=jsonb_build_array(jsonb_build_object('kind','PAGE','ordinal',target));cursor_page:=target;
+     WHILE cursor_page<>root_page LOOP
+      chain:=jsonb_build_array(jsonb_build_object('kind','PAGE','ordinal',previous_page[cursor_page]),jsonb_build_object('kind','EDGE','ordinal',previous_edge[cursor_page]))||chain;
+      cursor_page:=previous_page[cursor_page];
+     END LOOP;
+     witness_list:=witness_list||jsonb_build_array(jsonb_build_object('targetUrlSha256',item#>>'{}','refs',chain));
+    END IF;
+   END LOOP;
+   reason:='RETAINED_OWN_NAVIGATION_PATH';
+  ELSE
+   FOR item IN SELECT j FROM jsonb_array_elements(pol->'pairs') j LOOP
+    hub_page:=(urls->>(item->>'hubUrlSha256'))::int;child_page:=(urls->>(item->>'childUrlSha256'))::int;
+    IF hub_page IS NULL OR child_page IS NULL OR hub_page=child_page THEN CONTINUE;END IF;
+    SELECT j INTO forward_link FROM jsonb_array_elements(coalesce(adjacency->(hub_page::text),'[]')) j WHERE (j->>'b')::int=child_page ORDER BY (j->>'e')::int LIMIT 1;
+    IF NOT FOUND THEN CONTINUE;END IF;
+    SELECT j INTO reverse_link FROM jsonb_array_elements(coalesce(adjacency->(child_page::text),'[]')) j WHERE (j->>'b')::int=hub_page ORDER BY (j->>'e')::int LIMIT 1;
+    IF NOT FOUND THEN CONTINUE;END IF;
+    chain:=jsonb_build_array(jsonb_build_object('kind','PAGE','ordinal',hub_page),jsonb_build_object('kind','EDGE','ordinal',forward_link->'e'),jsonb_build_object('kind','PAGE','ordinal',child_page),jsonb_build_object('kind','EDGE','ordinal',reverse_link->'e'));
+    witness_list:=witness_list||jsonb_build_array(jsonb_build_object('hubUrlSha256',item->>'hubUrlSha256','childUrlSha256',item->>'childUrlSha256','refs',chain));
+   END LOOP;
+   reason:='RETAINED_RECIPROCAL_ANCHOR_PAIR';
+  END IF;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source','CANONRY_GRAPH','importId',src->>'importId','kind',kind,'ordinal',ordinal) ORDER BY kind COLLATE "C",ordinal),'[]'::jsonb)
+   INTO refs FROM (SELECT DISTINCT r->>'kind' AS kind,(r->>'ordinal')::int AS ordinal FROM jsonb_array_elements(witness_list) g CROSS JOIN LATERAL jsonb_array_elements(g->'refs') r) distinct_refs;
+  IF jsonb_array_length(refs)=0 THEN no_data:='NO_RETAINED_GRAPH_WITNESS';END IF;
+ END IF;
+ IF no_data IS NOT NULL THEN reason:=no_data;IF no_data='FRESH_COMPATIBLE_GRAPH_REQUIRED' THEN missing:=array_append(missing,'FRESH_COMPATIBLE_IMPORT');END IF;END IF;
+ total:=jsonb_array_length(refs);IF total>(CASE WHEN rid='N-17' THEN 85 ELSE 80 END) THEN RAISE EXCEPTION 'S6h whole witness cap';END IF;
+ RETURN jsonb_build_object('verdict',CASE WHEN total=0 THEN 'NO_DATA' ELSE 'PARTIAL' END,'reasonCodes',jsonb_build_array(reason),'missingSources',(SELECT jsonb_agg(v ORDER BY v COLLATE "C") FROM unnest(missing) v),'matched',total,'omitted',0,'refs',refs,'witnessGroups',witness_list);
+END $$;
+
+CREATE OR REPLACE FUNCTION s6_plan_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE item jsonb;DECLARE snapshots jsonb:='[]';DECLARE rule text;DECLARE n int;DECLARE v7 boolean;DECLARE old_revision text;DECLARE joint_source jsonb;DECLARE old_count int;DECLARE v8 boolean;DECLARE effective_revision text;DECLARE policy_rules jsonb;DECLARE legacy_count int;DECLARE v9 boolean;DECLARE old_source_count int;DECLARE v10 boolean;DECLARE prior_revision text;DECLARE base_revision text;DECLARE base_count int;
+BEGIN
+ PERFORM s2_lock_project(NEW.workspace_id,NEW.project_id,NEW.created_by,true);
+ IF NEW.catalog_version<>'2026-12-23-v1' OR NEW.config_version_id IS DISTINCT FROM (SELECT current_config_id FROM s1_project WHERE (workspace_id,id)=(NEW.workspace_id,NEW.project_id)) THEN RAISE EXCEPTION 'S6 stale config';END IF;
+ IF (SELECT count(*) FROM s6_stored_plan WHERE (workspace_id,project_id)=(NEW.workspace_id,NEW.project_id))>=1000 THEN RAISE EXCEPTION 'S6 plan capacity';END IF;
+ IF jsonb_typeof(NEW.rule_ids)<>'array' OR jsonb_array_length(NEW.rule_ids) NOT BETWEEN 1 AND 184 OR jsonb_typeof(NEW.sources)<>'array' OR jsonb_array_length(NEW.sources) NOT BETWEEN 1 AND 12 OR jsonb_typeof(NEW.important_url_sha256)<>'array' OR jsonb_array_length(NEW.important_url_sha256)>100 THEN RAISE EXCEPTION 'S6 invalid plan shape'; END IF;
+ v10:=NEW.rule_ids ? 'F-17';
+ IF v10 THEN NEW.elmo_leader_policy:=s6l_policy(NEW.elmo_leader_policy);
+ ELSIF NEW.elmo_leader_policy IS NOT NULL THEN RAISE EXCEPTION 'S6l unexpected Elmo leader policy';END IF;
+ v9:=EXISTS(SELECT 1 FROM jsonb_array_elements_text(NEW.rule_ids) j WHERE s6k_new_rule(j));
+ SELECT count(*)::int INTO old_source_count FROM jsonb_array_elements(NEW.sources) j WHERE j->>'source'<>'GA4_AI_REFERRAL_CSV';
+ IF (NOT v9 AND (jsonb_array_length(NEW.sources)>11 OR EXISTS(SELECT 1 FROM jsonb_array_elements(NEW.sources) j WHERE j->>'source'='GA4_AI_REFERRAL_CSV'))) OR old_source_count>11 THEN RAISE EXCEPTION 'S6k GA4 session-source requires selected new rule';END IF;
+ IF v9 AND (SELECT count(DISTINCT (j->>'importId')::uuid) FROM jsonb_array_elements(NEW.sources) j)<>jsonb_array_length(NEW.sources) THEN RAISE EXCEPTION 'S6k duplicate selected import';END IF;
+ v8:=EXISTS(SELECT 1 FROM jsonb_array_elements_text(NEW.rule_ids) j WHERE s6j_new_rule(j));
+ v7:=EXISTS(SELECT 1 FROM jsonb_array_elements_text(NEW.rule_ids) j WHERE s6i_new_rule(j));
+ IF NOT v8 AND (old_source_count>10 OR EXISTS(SELECT 1 FROM jsonb_array_elements(NEW.sources) j WHERE j->>'source'='LIGHTHOUSE_REPORT')) THEN RAISE EXCEPTION 'S6j Lighthouse source requires selected new rule';END IF;
+ SELECT count(*)::int INTO legacy_count FROM jsonb_array_elements(NEW.sources) j WHERE j->>'source' NOT IN ('LIGHTHOUSE_REPORT','GA4_AI_REFERRAL_CSV');
+ IF NOT v7 AND (NEW.joint_policies IS NOT NULL OR legacy_count>9 OR EXISTS(SELECT 1 FROM jsonb_array_elements(NEW.sources) j WHERE j->>'source'='GSC_QUERY_PAGE_DAY_CSV')) THEN RAISE EXCEPTION 'S6i joint source/policy requires selected new rule';END IF;
+ IF v7 AND legacy_count>10 THEN RAISE EXCEPTION 'S6i too many sources';END IF;
+ IF (SELECT count(DISTINCT value) FROM jsonb_array_elements_text(NEW.rule_ids))<>jsonb_array_length(NEW.rule_ids) OR EXISTS(SELECT 1 FROM jsonb_array_elements(NEW.rule_ids) j WHERE jsonb_typeof(j)<>'string' OR NOT EXISTS(SELECT 1 FROM catalog_rule WHERE version=NEW.catalog_version AND rule_id=j#>>'{}')) THEN RAISE EXCEPTION 'S6 invalid catalog rules';END IF;
+ IF (SELECT count(DISTINCT value) FROM jsonb_array_elements_text(NEW.important_url_sha256))<>jsonb_array_length(NEW.important_url_sha256) OR EXISTS(SELECT 1 FROM jsonb_array_elements(NEW.important_url_sha256) j WHERE jsonb_typeof(j)<>'string' OR j#>>'{}' !~ '^[0-9a-f]{64}$') THEN RAISE EXCEPTION 'S6 invalid important URL hash';END IF;
+ IF (SELECT count(DISTINCT j->>'source') FROM jsonb_array_elements(NEW.sources) j)<>jsonb_array_length(NEW.sources) THEN RAISE EXCEPTION 'S6 duplicate source';END IF;
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(NEW.sources) a JOIN jsonb_array_elements(NEW.sources) b ON (a->>'importId')::uuid=(b->>'importId')::uuid WHERE a->>'source'='GA4_LANDING_CURRENT_CSV' AND b->>'source'='GA4_LANDING_BASELINE_CSV') THEN RAISE EXCEPTION 'S6c distinct GA4 imports required';END IF;
+ NEW.created_at:=clock_timestamp();NEW.expires_at:=NEW.created_at+interval '15 minutes';
+ FOR item IN SELECT j FROM jsonb_array_elements(NEW.sources) j ORDER BY j->>'source' LOOP
+  IF jsonb_typeof(item)<>'object' OR (SELECT count(*) FROM jsonb_object_keys(item))<>2 OR NOT item ?& ARRAY['source','importId'] OR jsonb_typeof(item->'source')<>'string' OR jsonb_typeof(item->'importId')<>'string' THEN RAISE EXCEPTION 'S6 invalid source selection';END IF;
+  IF v10 AND item->>'source'='ELMO' THEN
+   snapshots:=snapshots||jsonb_build_array(s6l_elmo_source_data(NEW.workspace_id,NEW.project_id,NEW.config_version_id,(item->>'importId')::uuid,NEW.created_at,NEW.max_age_days,true)->'source');
+  ELSIF item->>'source' IN ('LIGHTHOUSE_REPORT','GA4_AI_REFERRAL_CSV') THEN
+   snapshots:=snapshots||jsonb_build_array(s6_source_data(NEW.workspace_id,NEW.project_id,NEW.config_version_id,item->>'source',(item->>'importId')::uuid,NEW.created_at,NEW.max_age_days,true)->'source');
+  ELSIF item->>'source'='GSC_QUERY_PAGE_DAY_CSV' THEN
+   joint_source:=s6_source_data(NEW.workspace_id,NEW.project_id,NEW.config_version_id,item->>'source',(item->>'importId')::uuid,NEW.created_at,NEW.max_age_days,true)->'source';
+   snapshots:=snapshots||jsonb_build_array(joint_source);
+  ELSE
+   snapshots:=snapshots||jsonb_build_array(s6_source_data(NEW.workspace_id,NEW.project_id,NEW.config_version_id,item->>'source',(item->>'importId')::uuid,NEW.created_at,NEW.max_age_days)->'source');
+  END IF;
+ END LOOP;
+ NEW.sources:=snapshots;
+ effective_revision:=CASE WHEN v9 THEN s6k_legacy_revision(NEW.rule_ids,NEW.sources,false,true,true) WHEN v8 THEN s6j_legacy_revision(NEW.rule_ids,NEW.sources,true,true) WHEN v7 THEN 'stored-import-evaluator-v7' WHEN EXISTS(SELECT 1 FROM jsonb_array_elements_text(NEW.rule_ids) j WHERE s6h_new_rule(j)) THEN 'stored-import-evaluator-v6' WHEN EXISTS(SELECT 1 FROM jsonb_array_elements_text(NEW.rule_ids) j WHERE s6e_new_rule(j)) OR EXISTS(SELECT 1 FROM jsonb_array_elements(snapshots) j WHERE j->>'source'='CANONRY_GRAPH') THEN 'stored-import-evaluator-v5' WHEN EXISTS(SELECT 1 FROM jsonb_array_elements_text(NEW.rule_ids) j WHERE s6d_new_rule(j)) THEN 'stored-import-evaluator-v4' WHEN EXISTS(SELECT 1 FROM jsonb_array_elements(snapshots) j WHERE j->>'source' IN ('GSC_QUERY_CSV','GA4_LANDING_CURRENT_CSV','GA4_LANDING_BASELINE_CSV')) THEN 'stored-import-evaluator-v3' WHEN EXISTS(SELECT 1 FROM jsonb_array_elements(snapshots) j WHERE j->>'source'='GSC_PAGE_CSV') THEN 'stored-import-evaluator-v2' ELSE 'stored-import-evaluator-v1' END;
+ IF v10 THEN
+   prior_revision:=CASE WHEN v9 THEN 'stored-import-evaluator-v9' WHEN v8 THEN 'stored-import-evaluator-v8' ELSE effective_revision END;
+   base_revision:=s6k_legacy_revision(NEW.rule_ids-'F-17',NEW.sources,false,false,false);
+   SELECT count(*)::int INTO base_count FROM jsonb_array_elements(NEW.sources) j WHERE j->>'source' NOT IN ('GA4_AI_REFERRAL_CSV','LIGHTHOUSE_REPORT','GSC_QUERY_PAGE_DAY_CSV','CANONRY_GRAPH');
+   IF jsonb_array_length(NEW.sources)>(CASE prior_revision WHEN 'stored-import-evaluator-v9' THEN 12 WHEN 'stored-import-evaluator-v8' THEN 11 WHEN 'stored-import-evaluator-v7' THEN 10 WHEN 'stored-import-evaluator-v6' THEN 9 WHEN 'stored-import-evaluator-v5' THEN 9 WHEN 'stored-import-evaluator-v4' THEN 8 WHEN 'stored-import-evaluator-v3' THEN 8 WHEN 'stored-import-evaluator-v2' THEN 5 ELSE 4 END)
+    OR base_count>(CASE base_revision WHEN 'stored-import-evaluator-v5' THEN 8 WHEN 'stored-import-evaluator-v4' THEN 8 WHEN 'stored-import-evaluator-v3' THEN 8 WHEN 'stored-import-evaluator-v2' THEN 5 ELSE 4 END) THEN RAISE EXCEPTION 'S6l legacy source cap';END IF;
+ END IF;
+ NEW.evaluator_revision:=CASE WHEN v10 THEN 'stored-import-evaluator-v10' WHEN v9 THEN 'stored-import-evaluator-v9' WHEN v8 THEN 'stored-import-evaluator-v8' ELSE effective_revision END;
+ SELECT jsonb_agg(j ORDER BY j#>>'{}') INTO NEW.rule_ids FROM jsonb_array_elements(NEW.rule_ids) j;
+ SELECT coalesce(jsonb_agg(j),'[]'::jsonb) INTO policy_rules FROM jsonb_array_elements(NEW.rule_ids) j WHERE NOT ((v8 AND s6j_new_rule(j#>>'{}')) OR (v9 AND s6k_new_rule(j#>>'{}')) OR (v10 AND j#>>'{}'='F-17'));
+ SELECT coalesce(jsonb_agg(j ORDER BY j#>>'{}'),'[]') INTO NEW.important_url_sha256 FROM jsonb_array_elements(NEW.important_url_sha256) j;
+ IF v7 THEN
+  old_revision:=CASE WHEN v9 THEN s6k_legacy_revision(NEW.rule_ids,NEW.sources,false,false,true) WHEN v8 THEN s6j_legacy_revision(NEW.rule_ids,NEW.sources,false,true) ELSE s6i_legacy_revision(NEW.rule_ids,NEW.sources,true) END;
+  SELECT count(*)::int INTO old_count FROM jsonb_array_elements(NEW.sources) j WHERE j->>'source' NOT IN ('GSC_QUERY_PAGE_DAY_CSV','LIGHTHOUSE_REPORT','GA4_AI_REFERRAL_CSV');
+  IF old_revision='stored-import-evaluator-v6' THEN NEW.graph_policies:=s6h_policies(NEW.graph_policies,policy_rules);
+  ELSIF old_revision='stored-import-evaluator-v5' THEN NEW.graph_policies:=s6e_policies(NEW.graph_policies,policy_rules);
+  ELSIF NEW.graph_policies<>'[]'::jsonb OR old_count>8 THEN RAISE EXCEPTION 'S6e graph-only policy revision required';END IF;
+  IF old_count>9 THEN RAISE EXCEPTION 'S6i too many legacy sources';END IF;
+  NEW.joint_policies:=s6i_policies(coalesce(NEW.joint_policies,'[]'::jsonb),policy_rules,joint_source);
+ ELSIF effective_revision='stored-import-evaluator-v6' THEN NEW.graph_policies:=s6h_policies(NEW.graph_policies,policy_rules);
+ ELSIF effective_revision='stored-import-evaluator-v5' THEN NEW.graph_policies:=s6e_policies(NEW.graph_policies,policy_rules);
+ ELSIF NEW.graph_policies<>'[]'::jsonb OR legacy_count>8 THEN RAISE EXCEPTION 'S6e graph-only policy revision required';END IF;
+ NEW.plan_hash:=encode(sha256(convert_to((jsonb_build_object('mode','STORED_IMPORT_ONLY','evaluatorRevision',NEW.evaluator_revision,'workspaceId',NEW.workspace_id,'projectId',NEW.project_id,'planId',NEW.id,'createdBy',NEW.created_by,'configVersionId',NEW.config_version_id,'catalogVersionId',NEW.catalog_version,'createdEpoch',extract(epoch FROM NEW.created_at),'expiresEpoch',extract(epoch FROM NEW.expires_at),'ruleIds',NEW.rule_ids,'sources',NEW.sources,'maxAgeDays',NEW.max_age_days,'importantUrlSha256',NEW.important_url_sha256)||CASE WHEN (NOT (v8 OR v9) OR jsonb_array_length(policy_rules)>0) AND (effective_revision IN ('stored-import-evaluator-v5','stored-import-evaluator-v6') OR (v7 AND old_revision IN ('stored-import-evaluator-v5','stored-import-evaluator-v6'))) THEN jsonb_build_object('graphPolicies',NEW.graph_policies) ELSE '{}'::jsonb END||CASE WHEN v7 THEN jsonb_build_object('jointPolicies',NEW.joint_policies) ELSE '{}'::jsonb END||CASE WHEN v10 THEN jsonb_build_object('elmoLeaderPolicy',NEW.elmo_leader_policy) ELSE '{}'::jsonb END)::text,'UTF8')),'hex');
+ RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6_run_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE p s6_stored_plan%ROWTYPE;DECLARE src jsonb;
+BEGIN
+ PERFORM s2_lock_project(NEW.workspace_id,NEW.project_id,NEW.created_by,true);
+ SELECT * INTO p FROM s6_stored_plan WHERE (workspace_id,project_id,id)=(NEW.workspace_id,NEW.project_id,NEW.plan_id);
+ IF NOT FOUND OR s6l_prior_revision(p) NOT IN ('stored-import-evaluator-v1','stored-import-evaluator-v2','stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5','stored-import-evaluator-v6','stored-import-evaluator-v7','stored-import-evaluator-v8','stored-import-evaluator-v9') OR NEW.created_by<>p.created_by OR NEW.plan_hash<>p.plan_hash OR p.expires_at<=clock_timestamp() OR p.config_version_id IS DISTINCT FROM (SELECT current_config_id FROM s1_project WHERE (workspace_id,id)=(NEW.workspace_id,NEW.project_id)) THEN RAISE EXCEPTION 'S6 stale/unapproved plan';END IF;
+ IF p.evaluator_revision='stored-import-evaluator-v10' OR s6l_prior_revision(p) IN ('stored-import-evaluator-v5','stored-import-evaluator-v6','stored-import-evaluator-v7','stored-import-evaluator-v8','stored-import-evaluator-v9') THEN
+  FOR src IN SELECT j FROM jsonb_array_elements(p.sources) j LOOP
+   IF p.evaluator_revision='stored-import-evaluator-v10' AND src->>'source'='ELMO' THEN
+    IF s6l_elmo_source_data(p.workspace_id,p.project_id,p.config_version_id,(src->>'importId')::uuid,p.created_at,p.max_age_days,true)->'source' IS DISTINCT FROM src THEN RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='INVALID_STORED_SOURCE';END IF;
+   ELSIF src->>'source'='GA4_AI_REFERRAL_CSV' THEN
+    IF s6l_prior_revision(p)<>'stored-import-evaluator-v9' OR s6_source_data(p.workspace_id,p.project_id,p.config_version_id,src->>'source',(src->>'importId')::uuid,p.created_at,p.max_age_days,true)->'source' IS DISTINCT FROM src THEN RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='INVALID_STORED_SOURCE';END IF;
+   ELSIF src->>'source'='LIGHTHOUSE_REPORT' THEN
+    IF NOT (s6l_prior_revision(p)='stored-import-evaluator-v8' OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,true,true,true)='stored-import-evaluator-v8')) OR s6_source_data(p.workspace_id,p.project_id,p.config_version_id,src->>'source',(src->>'importId')::uuid,p.created_at,p.max_age_days,true)->'source' IS DISTINCT FROM src THEN RAISE EXCEPTION 'S6j immutable Lighthouse source mismatch';END IF;
+   ELSIF src->>'source'='GSC_QUERY_PAGE_DAY_CSV' THEN
+    IF NOT (s6l_prior_revision(p)='stored-import-evaluator-v7' OR (s6l_prior_revision(p)='stored-import-evaluator-v8' AND s6j_legacy_revision(p.rule_ids,p.sources,true,true)='stored-import-evaluator-v7') OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,false,true,true)='stored-import-evaluator-v7')) OR s6_source_data(p.workspace_id,p.project_id,p.config_version_id,src->>'source',(src->>'importId')::uuid,p.created_at,p.max_age_days,true)->'source' IS DISTINCT FROM src THEN RAISE EXCEPTION 'S6i immutable joint source mismatch';END IF;
+   ELSIF s6_source_data(p.workspace_id,p.project_id,p.config_version_id,src->>'source',(src->>'importId')::uuid,p.created_at,p.max_age_days)->'source' IS DISTINCT FROM src THEN RAISE EXCEPTION 'S6e immutable source mismatch';END IF;
+  END LOOP;
+ END IF;
+ NEW.created_at:=clock_timestamp();NEW.finished_at:=NEW.created_at;NEW.creation_txid:=pg_current_xact_id();
+ NEW.request_sha256:=encode(sha256(convert_to(jsonb_build_object('planId',p.id,'planHash',p.plan_hash)::text,'UTF8')),'hex');RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6_evidence_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE p s6_stored_plan%ROWTYPE;DECLARE s jsonb;DECLARE payload jsonb;DECLARE arr jsonb;DECLARE joint_row jsonb;DECLARE audit_row jsonb;DECLARE audit_order int;DECLARE original_ordinal int;
+BEGIN
+ p:=s6_child_plan(NEW.workspace_id,NEW.project_id,NEW.run_id);
+ SELECT j INTO s FROM jsonb_array_elements(p.sources) j WHERE j->>'source'=NEW.source AND (j->>'importId')::uuid=NEW.import_id;
+ IF NOT FOUND OR NEW.normalized_sha256<>s->>'normalizedSha256' THEN RAISE EXCEPTION 'S6 unbound evidence';END IF;
+ IF NEW.source='GA4_AI_REFERRAL_CSV' THEN
+  IF s6l_prior_revision(p)<>'stored-import-evaluator-v9' OR NOT p.rule_ids ? 'M-V7' OR s->>'freshness'<>'FRESH' OR NEW.kind<>'GA4_AI_REFERRAL_ROW' OR NEW.ordinal IS NULL OR NEW.ordinal NOT BETWEEN 1 AND 1000 THEN RAISE EXCEPTION 'S6k invalid GA4 session-source evidence';END IF;
+  -- Same-transaction run guard independently revalidated whole immutable receipt and envelope.
+  SELECT pr.receipt INTO payload
+   FROM s3_ga4_ai_referral_import imp JOIN s3_ga4_ai_referral_preview pr ON
+    (pr.workspace_id,pr.project_id,pr.id,pr.config_version_id,pr.catalog_version,pr.raw_file_sha256,pr.declaration_sha256,pr.preview_hash,pr.created_by)=
+    (imp.workspace_id,imp.project_id,imp.preview_id,imp.config_version_id,imp.catalog_version,imp.raw_file_sha256,imp.declaration_sha256,imp.preview_hash,imp.created_by)
+   WHERE (imp.workspace_id,imp.project_id,imp.id,imp.config_version_id)=(NEW.workspace_id,NEW.project_id,NEW.import_id,p.config_version_id)
+    AND imp.confirm_owner_upload AND imp.status='COMMITTED' AND pr.receipt->>'normalizedSha256'=NEW.normalized_sha256 AND imp.created_at<=p.created_at;
+  IF NOT FOUND OR payload#>>ARRAY['rows',(NEW.ordinal-1)::text,'ordinal'] IS DISTINCT FROM NEW.ordinal::text
+   OR payload#>>ARRAY['rows',(NEW.ordinal-1)::text,'classification'] IS DISTINCT FROM 'KNOWN_REFERRAL_PATH'
+   OR payload#>>ARRAY['rows',(NEW.ordinal-1)::text,'sessionsState'] IS DISTINCT FROM 'POSITIVE'
+   OR coalesce((payload#>>ARRAY['rows',(NEW.ordinal-1)::text,'reportedSessions'])::numeric,0)<=0
+   OR (SELECT count(*) FROM jsonb_array_elements(payload->'rows') j WHERE j->>'classification'='KNOWN_REFERRAL_PATH' AND j->>'sessionsState'='POSITIVE' AND (j->>'ordinal')::int<=NEW.ordinal)>100
+  THEN RAISE EXCEPTION 'S6k invalid retained GA4 session-source ordinal';END IF;
+  RETURN NEW;
+ END IF;
+ IF NEW.source='LIGHTHOUSE_REPORT' THEN
+  IF NOT (s6l_prior_revision(p)='stored-import-evaluator-v8' OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,true,true,true)='stored-import-evaluator-v8')) OR s->>'freshness'<>'FRESH' OR NEW.ordinal IS NULL THEN RAISE EXCEPTION 'S6j invalid Lighthouse evidence';END IF;
+  -- Same-transaction run guard has revalidated the complete receipt and digest.
+  SELECT pr.receipt INTO payload
+   FROM s3_lighthouse_report_import imp JOIN s3_lighthouse_report_preview pr ON (pr.workspace_id,pr.project_id,pr.id,pr.config_version_id,pr.raw_file_sha256)=(imp.workspace_id,imp.project_id,imp.preview_id,imp.config_version_id,imp.raw_file_sha256)
+   WHERE (imp.workspace_id,imp.project_id,imp.id,imp.config_version_id)=(NEW.workspace_id,NEW.project_id,NEW.import_id,p.config_version_id)
+    AND imp.confirm_owner_upload AND pr.confirm_existing_owner_report AND imp.created_by=pr.created_by
+    AND imp.preview_hash=pr.preview_hash AND imp.preview_hash=NEW.normalized_sha256 AND imp.created_at<=p.created_at;
+  IF NOT FOUND THEN RAISE EXCEPTION 'S6j invalid Lighthouse evidence snapshot';END IF;
+  IF NEW.kind='LIGHTHOUSE_RESOURCE' AND NEW.ordinal BETWEEN 1 AND 1500 THEN
+   audit_order:=(NEW.ordinal-1)/500+1;original_ordinal:=(NEW.ordinal-1)%500+1;
+   audit_row:=payload->'audits'->(audit_order-1);
+   IF audit_row->>'state' IS DISTINCT FROM 'MEASURED' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(audit_row->'items') j WHERE (j->>'ordinal')::int=original_ordinal AND (j->>'wastedBytes')::numeric>0) THEN RAISE EXCEPTION 'S6j invalid Lighthouse resource ordinal';END IF;
+  ELSIF NEW.kind='LIGHTHOUSE_AUDIT' AND NEW.ordinal BETWEEN 1 AND 3 THEN
+   IF payload->'audits'->(NEW.ordinal-1)->>'state' IS DISTINCT FROM 'MEASURED' THEN RAISE EXCEPTION 'S6j invalid Lighthouse audit ordinal';END IF;
+  ELSE RAISE EXCEPTION 'S6j invalid Lighthouse evidence kind';END IF;
+  RETURN NEW;
+ END IF;
+ IF NEW.source='GSC_QUERY_PAGE_DAY_CSV' THEN
+  IF NOT (s6l_prior_revision(p)='stored-import-evaluator-v7' OR (s6l_prior_revision(p)='stored-import-evaluator-v8' AND s6j_legacy_revision(p.rule_ids,p.sources,true,true)='stored-import-evaluator-v7') OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,false,true,true)='stored-import-evaluator-v7')) OR s->>'freshness'<>'FRESH' OR NEW.kind<>'QUERY_PAGE_DAY' OR NEW.ordinal IS NULL THEN RAISE EXCEPTION 'S6i invalid joint evidence';END IF;
+  -- The run insertion in this same transaction independently verified the whole receipt/digest.
+  -- Re-read only the exact immutable selected row here; result guard re-derives entire groups independently.
+  SELECT pr.receipt->'rows'->(NEW.ordinal-1) INTO joint_row
+   FROM s3_gsc_joint_import imp JOIN s3_gsc_joint_preview pr ON (pr.workspace_id,pr.project_id,pr.id)=(imp.workspace_id,imp.project_id,imp.preview_id)
+   WHERE (imp.workspace_id,imp.project_id,imp.id,pr.config_version_id)=(NEW.workspace_id,NEW.project_id,NEW.import_id,p.config_version_id)
+    AND imp.confirm_owner_upload AND imp.preview_hash=pr.preview_hash AND imp.preview_hash=NEW.normalized_sha256 AND imp.created_at<=p.created_at;
+  IF NOT FOUND OR NEW.ordinal<1 OR (joint_row->>'ordinal')::int IS DISTINCT FROM NEW.ordinal OR coalesce((joint_row->>'impressions')::numeric,0)<=0
+  THEN RAISE EXCEPTION 'S6i invalid joint evidence ordinal or snapshot';END IF;
+  RETURN NEW;
+ END IF;
+ payload:=s6_source_data(NEW.workspace_id,NEW.project_id,p.config_version_id,NEW.source,NEW.import_id,p.created_at,p.max_age_days,false)->'receipt';
+ IF NEW.source='CANONRY_GRAPH' THEN
+  IF s6h_legacy_revision(p)<>'stored-import-evaluator-v5' OR s->>'freshness'<>'FRESH' OR NEW.kind NOT IN ('PAGE','EDGE') THEN RAISE EXCEPTION 'S6e invalid graph evidence';END IF;
+  arr:=CASE NEW.kind WHEN 'PAGE' THEN payload->'pages' ELSE payload->'edges' END;
+ ELSIF NEW.source='GSC_PAGE_CSV' THEN
+  IF s6h_legacy_revision(p) NOT IN ('stored-import-evaluator-v2','stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5') THEN RAISE EXCEPTION 'S6b manual evidence requires v2';END IF;
+  IF NEW.kind='SUMMARY' AND NEW.ordinal IS NULL THEN RETURN NEW;
+  ELSIF NEW.kind='PAGE' THEN arr:=payload->'rows';
+  ELSE RAISE EXCEPTION 'S6b invalid manual evidence kind';END IF;
+ ELSIF NEW.source IN ('GSC_QUERY_CSV','GA4_LANDING_CURRENT_CSV','GA4_LANDING_BASELINE_CSV') THEN
+  IF s6h_legacy_revision(p) NOT IN ('stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5') THEN RAISE EXCEPTION 'S6c manual evidence requires v3';END IF;
+  IF NEW.kind='SUMMARY' AND NEW.ordinal IS NULL THEN RETURN NEW;
+  ELSIF (NEW.source='GSC_QUERY_CSV' AND NEW.kind='QUERY') OR (NEW.source IN ('GA4_LANDING_CURRENT_CSV','GA4_LANDING_BASELINE_CSV') AND NEW.kind='LANDING') THEN arr:=payload->'rows';
+  ELSE RAISE EXCEPTION 'S6c invalid manual evidence kind';END IF;
+ ELSIF NEW.kind='PAGE' THEN arr:=payload->'pages';ELSIF NEW.kind='ISSUE' THEN arr:=payload->'issues';ELSIF NEW.kind='SUMMARY' AND NEW.source='OPENSEO' THEN arr:=payload->'summary';
+ ELSIF NEW.kind='CRAWL' AND NEW.source IN ('CRAWLSEO','CANONRY','OPENSEO') AND NEW.ordinal IS NULL THEN RETURN NEW;
+ ELSIF NEW.kind='OBSERVATION' AND NEW.source='ELMO' AND jsonb_typeof(payload->'observation')='object' AND NEW.ordinal IS NULL THEN RETURN NEW;
+ ELSIF NEW.kind='SUMMARY' AND NEW.ordinal IS NULL THEN RETURN NEW;
+ ELSE RAISE EXCEPTION 'S6 unsupported evidence kind';END IF;
+ IF NEW.ordinal IS NULL OR jsonb_typeof(arr) IS DISTINCT FROM 'array' OR NEW.ordinal>jsonb_array_length(arr) THEN RAISE EXCEPTION 'S6 invalid evidence ordinal';END IF;
+ RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6_result_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE p s6_stored_plan%ROWTYPE;DECLARE ev jsonb;DECLARE n int;DECLARE e s6_stored_evidence%ROWTYPE;DECLARE src jsonb;DECLARE data jsonb;DECLARE row_data jsonb;DECLARE page_hashes text[]:='{}';DECLARE issue_hashes text[]:='{}';DECLARE witnessed boolean:=false;DECLARE manual_hashes text[]:='{}';DECLARE candidate_hashes text[]:='{}';DECLARE manual_present boolean:=false;DECLARE current_rows jsonb:='{}';DECLARE baseline_rows jsonb:='{}';DECLARE curr jsonb;DECLARE base jsonb;DECLARE k text;DECLARE lower_found boolean:=false;DECLARE query_present boolean:=false;DECLARE eligible_count int:=0;DECLARE lower_count int:=0;DECLARE kept_lower_count int:=0;DECLARE current_payload jsonb;DECLARE baseline_payload jsonb;DECLARE compatible boolean:=false;DECLARE expected jsonb;DECLARE actual_refs jsonb;DECLARE legacy_revision text;
+BEGIN
+ p:=s6_child_plan(NEW.workspace_id,NEW.project_id,NEW.run_id);legacy_revision:=s6h_legacy_revision(p);
+ IF NEW.catalog_version<>p.catalog_version OR NOT p.rule_ids ? NEW.rule_id THEN RAISE EXCEPTION 'S6 rule not selected';END IF;
+ IF NOT s1_fixture_code_list_valid(NEW.reason_codes,1,32,'^[A-Z0-9_]{1,64}$') OR NOT s1_fixture_code_list_valid(NEW.missing_sources,0,32,'^[A-Z0-9_.-]{1,64}$') OR jsonb_array_length(NEW.reason_codes)<1 OR jsonb_typeof(NEW.evidence_ids)<>'array' OR jsonb_array_length(NEW.evidence_ids)>100 OR (SELECT count(DISTINCT value) FROM jsonb_array_elements_text(NEW.evidence_ids))<>jsonb_array_length(NEW.evidence_ids) OR NEW.matched_evidence_count<>jsonb_array_length(NEW.evidence_ids)+NEW.omitted_evidence_count THEN RAISE EXCEPTION 'S6 invalid result shape';END IF;
+ n:=jsonb_array_length(NEW.evidence_ids);
+ IF p.evaluator_revision='stored-import-evaluator-v10' AND NEW.rule_id='F-17' THEN
+  expected:=s6l_expected(p,NEW.rule_id);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source',row_ref.source,'importId',row_ref.import_id,'kind',row_ref.kind,'ordinal',row_ref.ordinal) ORDER BY ids.ordinality),'[]'::jsonb) INTO actual_refs
+   FROM jsonb_array_elements_text(NEW.evidence_ids) WITH ORDINALITY ids(id,ordinality)
+    JOIN s6_stored_evidence row_ref ON (row_ref.workspace_id,row_ref.project_id,row_ref.run_id,row_ref.id)=(NEW.workspace_id,NEW.project_id,NEW.run_id,ids.id::uuid);
+  IF NEW.status<>'COMPLETED' OR NEW.complete OR NEW.verdict IS DISTINCT FROM expected->>'verdict'
+   OR NEW.reason_codes IS DISTINCT FROM expected->'reasonCodes' OR NEW.missing_sources IS DISTINCT FROM expected->'missingSources'
+   OR NEW.matched_evidence_count<>(expected->>'matched')::int OR NEW.omitted_evidence_count<>(expected->>'omitted')::int
+   OR actual_refs IS DISTINCT FROM expected->'refs' OR jsonb_array_length(actual_refs)<>n
+   OR NEW.witness_groups IS NOT NULL OR NEW.joint_witness_groups IS NOT NULL
+   THEN RAISE EXCEPTION 'S6l exact retained Elmo same-response witness required';END IF;
+  RETURN NEW;
+ END IF;
+ IF s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_new_rule(NEW.rule_id) THEN
+  expected:=s6k_expected(p,NEW.rule_id);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source',row_ref.source,'importId',row_ref.import_id,'kind',row_ref.kind,'ordinal',row_ref.ordinal) ORDER BY ids.ordinality),'[]'::jsonb) INTO actual_refs
+   FROM jsonb_array_elements_text(NEW.evidence_ids) WITH ORDINALITY ids(id,ordinality)
+    JOIN s6_stored_evidence row_ref ON (row_ref.workspace_id,row_ref.project_id,row_ref.run_id,row_ref.id)=(NEW.workspace_id,NEW.project_id,NEW.run_id,ids.id::uuid);
+  IF NEW.status<>'COMPLETED' OR NEW.complete OR NEW.verdict IS DISTINCT FROM expected->>'verdict'
+   OR NEW.reason_codes IS DISTINCT FROM expected->'reasonCodes' OR NEW.missing_sources IS DISTINCT FROM expected->'missingSources'
+   OR NEW.matched_evidence_count<>(expected->>'matched')::int OR NEW.omitted_evidence_count<>(expected->>'omitted')::int
+   OR actual_refs IS DISTINCT FROM expected->'refs' OR jsonb_array_length(actual_refs)<>n
+   OR NEW.witness_groups IS NOT NULL OR NEW.joint_witness_groups IS NOT NULL
+   THEN RAISE EXCEPTION 'S6k exact retained GA4 session-source witness aggregate required';END IF;
+  RETURN NEW;
+ END IF;
+ IF (s6l_prior_revision(p)='stored-import-evaluator-v8' OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,true,true,true)='stored-import-evaluator-v8')) AND s6j_new_rule(NEW.rule_id) THEN
+  expected:=s6j_expected(p,NEW.rule_id);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source',row_ref.source,'importId',row_ref.import_id,'kind',row_ref.kind,'ordinal',row_ref.ordinal) ORDER BY ids.ordinality),'[]'::jsonb) INTO actual_refs
+   FROM jsonb_array_elements_text(NEW.evidence_ids) WITH ORDINALITY ids(id,ordinality)
+    JOIN s6_stored_evidence row_ref ON (row_ref.workspace_id,row_ref.project_id,row_ref.run_id,row_ref.id)=(NEW.workspace_id,NEW.project_id,NEW.run_id,ids.id::uuid);
+  IF NEW.status<>'COMPLETED' OR NEW.complete OR NEW.verdict IS DISTINCT FROM expected->>'verdict'
+   OR NEW.reason_codes IS DISTINCT FROM expected->'reasonCodes' OR NEW.missing_sources IS DISTINCT FROM expected->'missingSources'
+   OR NEW.matched_evidence_count<>(expected->>'matched')::int OR NEW.omitted_evidence_count<>0
+   OR actual_refs IS DISTINCT FROM expected->'refs' OR jsonb_array_length(actual_refs)<>n
+   OR NEW.witness_groups IS NOT NULL OR NEW.joint_witness_groups IS NOT NULL
+   THEN RAISE EXCEPTION 'S6j exact whole retained Lighthouse diagnostic required';END IF;
+  RETURN NEW;
+ END IF;
+ IF (s6l_prior_revision(p)='stored-import-evaluator-v7' OR (s6l_prior_revision(p)='stored-import-evaluator-v8' AND s6j_legacy_revision(p.rule_ids,p.sources,true,true)='stored-import-evaluator-v7') OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,false,true,true)='stored-import-evaluator-v7')) AND s6i_new_rule(NEW.rule_id) THEN
+  expected:=s6i_expected(p,NEW.rule_id);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source',row_ref.source,'importId',row_ref.import_id,'kind',row_ref.kind,'ordinal',row_ref.ordinal) ORDER BY ids.ordinality),'[]'::jsonb) INTO actual_refs
+   FROM jsonb_array_elements_text(NEW.evidence_ids) WITH ORDINALITY ids(id,ordinality)
+    JOIN s6_stored_evidence row_ref ON (row_ref.workspace_id,row_ref.project_id,row_ref.run_id,row_ref.id)=(NEW.workspace_id,NEW.project_id,NEW.run_id,ids.id::uuid);
+  IF NEW.status<>'COMPLETED' OR NEW.complete OR NEW.verdict IS DISTINCT FROM expected->>'verdict'
+   OR NEW.reason_codes IS DISTINCT FROM expected->'reasonCodes' OR NEW.missing_sources IS DISTINCT FROM expected->'missingSources'
+   OR NEW.matched_evidence_count<>(expected->>'matched')::int OR NEW.omitted_evidence_count<>0
+   OR actual_refs IS DISTINCT FROM expected->'refs' OR jsonb_array_length(actual_refs)<>n
+   OR NEW.joint_witness_groups IS DISTINCT FROM expected->'jointWitnessGroups' OR NEW.witness_groups IS NOT NULL
+   THEN RAISE EXCEPTION 'S6i exact whole retained joint witness aggregate required';END IF;
+  RETURN NEW;
+ END IF;
+ IF NEW.joint_witness_groups IS NOT NULL THEN RAISE EXCEPTION 'S6i joint witnesses only for new selected rules';END IF;
+ IF (s6l_prior_revision(p)='stored-import-evaluator-v6' OR (s6l_prior_revision(p)='stored-import-evaluator-v7' AND s6i_legacy_revision(p.rule_ids,p.sources,true)='stored-import-evaluator-v6') OR (s6l_prior_revision(p)='stored-import-evaluator-v8' AND s6j_legacy_revision(p.rule_ids,p.sources,false,true)='stored-import-evaluator-v6') OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND s6k_legacy_revision(p.rule_ids,p.sources,false,false,true)='stored-import-evaluator-v6')) AND s6h_new_rule(NEW.rule_id) THEN
+  expected:=s6h_expected(p,NEW.rule_id);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source',row_ref.source,'importId',row_ref.import_id,'kind',row_ref.kind,'ordinal',row_ref.ordinal) ORDER BY ids.ordinality),'[]'::jsonb) INTO actual_refs
+   FROM jsonb_array_elements_text(NEW.evidence_ids) WITH ORDINALITY ids(id,ordinality)
+    JOIN s6_stored_evidence row_ref ON (row_ref.workspace_id,row_ref.project_id,row_ref.run_id,row_ref.id)=(NEW.workspace_id,NEW.project_id,NEW.run_id,ids.id::uuid);
+  IF NEW.status<>'COMPLETED' OR NEW.complete OR NEW.verdict IS DISTINCT FROM expected->>'verdict'
+   OR NEW.reason_codes IS DISTINCT FROM expected->'reasonCodes' OR NEW.missing_sources IS DISTINCT FROM expected->'missingSources'
+   OR NEW.matched_evidence_count<>(expected->>'matched')::int OR NEW.omitted_evidence_count<>0
+   OR actual_refs IS DISTINCT FROM expected->'refs' OR jsonb_array_length(actual_refs)<>n
+   OR NEW.witness_groups IS DISTINCT FROM expected->'witnessGroups' THEN RAISE EXCEPTION 'S6h exact whole retained graph witness aggregate required';END IF;
+  RETURN NEW;
+ END IF;
+ IF NEW.witness_groups IS NOT NULL THEN RAISE EXCEPTION 'S6h witness witness_list only for new selected rules';END IF;
+ IF NOT (s6_supported_rule(NEW.rule_id) OR (legacy_revision IN ('stored-import-evaluator-v2','stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5') AND NEW.rule_id='M-X7') OR (legacy_revision IN ('stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5') AND NEW.rule_id IN ('N-07','N-11')) OR (legacy_revision IN ('stored-import-evaluator-v4','stored-import-evaluator-v5') AND s6d_new_rule(NEW.rule_id)) OR (legacy_revision='stored-import-evaluator-v5' AND s6e_new_rule(NEW.rule_id))) THEN
+  IF NEW.status<>'SKIPPED' OR NEW.verdict<>'NO_DATA' OR n<>0 OR NEW.matched_evidence_count<>0 THEN RAISE EXCEPTION 'S6 unsupported verdict';END IF;
+ ELSIF NEW.status<>'COMPLETED' THEN RAISE EXCEPTION 'S6 supported result status';END IF;
+ IF NEW.verdict IN ('FAIL','PARTIAL') AND n=0 OR NEW.verdict='NO_DATA' AND (n<>0 OR NEW.matched_evidence_count<>0) THEN RAISE EXCEPTION 'S6 evidence completeness';END IF;
+ IF legacy_revision='stored-import-evaluator-v5' AND s6e_new_rule(NEW.rule_id) THEN
+  expected:=s6e_expected(p,NEW.rule_id);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source',row_ref.source,'importId',row_ref.import_id,'kind',row_ref.kind,'ordinal',row_ref.ordinal) ORDER BY ids.ordinality),'[]'::jsonb) INTO actual_refs
+   FROM jsonb_array_elements_text(NEW.evidence_ids) WITH ORDINALITY ids(id,ordinality)
+    JOIN s6_stored_evidence row_ref ON (row_ref.workspace_id,row_ref.project_id,row_ref.run_id,row_ref.id)=(NEW.workspace_id,NEW.project_id,NEW.run_id,ids.id::uuid);
+  IF NEW.status<>'COMPLETED' OR NEW.complete OR NEW.verdict IS DISTINCT FROM expected->>'verdict'
+   OR NEW.reason_codes IS DISTINCT FROM expected->'reasonCodes' OR NEW.missing_sources IS DISTINCT FROM expected->'missingSources'
+   OR NEW.matched_evidence_count<>(expected->>'matched')::int OR NEW.omitted_evidence_count<>(expected->>'omitted')::int
+   OR actual_refs IS DISTINCT FROM expected->'refs' OR jsonb_array_length(actual_refs)<>n THEN RAISE EXCEPTION 'S6e exact retained graph witness aggregate required';END IF;
+  RETURN NEW;
+ END IF;
+ IF legacy_revision IN ('stored-import-evaluator-v4','stored-import-evaluator-v5') AND s6d_new_rule(NEW.rule_id) THEN
+  expected:=s6d_expected(p,NEW.rule_id);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source',row_ref.source,'importId',row_ref.import_id,'kind',row_ref.kind,'ordinal',row_ref.ordinal) ORDER BY ids.ordinality),'[]'::jsonb) INTO actual_refs
+   FROM jsonb_array_elements_text(NEW.evidence_ids) WITH ORDINALITY ids(id,ordinality)
+    JOIN s6_stored_evidence row_ref ON (row_ref.workspace_id,row_ref.project_id,row_ref.run_id,row_ref.id)=(NEW.workspace_id,NEW.project_id,NEW.run_id,ids.id::uuid);
+  IF NEW.status<>'COMPLETED' OR NEW.complete OR NEW.verdict IS DISTINCT FROM expected->>'verdict'
+   OR NEW.reason_codes IS DISTINCT FROM expected->'reasonCodes' OR NEW.missing_sources IS DISTINCT FROM expected->'missingSources'
+   OR NEW.matched_evidence_count<>(expected->>'matched')::int OR NEW.omitted_evidence_count<>(expected->>'omitted')::int
+   OR actual_refs IS DISTINCT FROM expected->'refs' OR jsonb_array_length(actual_refs)<>n THEN RAISE EXCEPTION 'S6d exact retained provider witness aggregate required';END IF;
+  RETURN NEW;
+ END IF;
+ FOR ev IN SELECT j FROM jsonb_array_elements(NEW.evidence_ids) j LOOP
+  SELECT * INTO e FROM s6_stored_evidence WHERE (workspace_id,project_id,run_id,id)=(NEW.workspace_id,NEW.project_id,NEW.run_id,(ev#>>'{}')::uuid);
+  IF NOT FOUND THEN RAISE EXCEPTION 'S6 cross-run evidence';END IF;
+  IF e.source='GA4_AI_REFERRAL_CSV' THEN RAISE EXCEPTION 'S6k GA4 session-source evidence isolated to selected rule';END IF;
+  IF e.source='LIGHTHOUSE_REPORT' THEN RAISE EXCEPTION 'S6j Lighthouse evidence isolated to selected diagnostic';END IF;
+  IF e.source='GSC_QUERY_PAGE_DAY_CSV' THEN RAISE EXCEPTION 'S6i joint evidence isolated to selected joint rule';END IF;
+  IF e.source='CANONRY_GRAPH' THEN RAISE EXCEPTION 'S6e graph evidence isolated to selected graph rule';END IF;
+  IF NEW.rule_id='N-07' AND e.source<>'GSC_QUERY_CSV' OR NEW.rule_id='N-11' AND e.source NOT IN ('GA4_LANDING_CURRENT_CSV','GA4_LANDING_BASELINE_CSV') THEN RAISE EXCEPTION 'S6c incompatible rule evidence';END IF;
+  IF e.source IN ('GSC_QUERY_CSV','GA4_LANDING_CURRENT_CSV','GA4_LANDING_BASELINE_CSV') THEN
+   IF legacy_revision NOT IN ('stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5') OR NEW.verdict<>'PARTIAL' OR NEW.rule_id NOT IN ('A-16','N-07','N-11') THEN RAISE EXCEPTION 'S6c unverified manual evidence cannot support this result';END IF;
+   SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'=e.source;
+   data:=s6_source_data(NEW.workspace_id,NEW.project_id,p.config_version_id,e.source,e.import_id,p.created_at,p.max_age_days,false)->'receipt';
+   row_data:=CASE WHEN e.kind IN ('QUERY','LANDING') THEN data->'rows'->(e.ordinal-1) ELSE NULL END;
+   IF NEW.rule_id='A-16' THEN
+    IF e.kind<>'SUMMARY' OR NOT (NEW.reason_codes ? CASE WHEN e.source='GA4_LANDING_BASELINE_CSV' THEN 'OWNER_DECLARED_BASELINE_PERIOD' WHEN src->>'freshness'='FRESH' THEN 'OWNER_DECLARED_REPORT_FRESH' WHEN src->>'freshness'='STALE' THEN 'OWNER_DECLARED_REPORT_STALE' ELSE 'OWNER_DECLARED_REPORT_UNVERIFIED' END) THEN RAISE EXCEPTION 'S6c report age reason mismatch';END IF;
+   ELSIF NEW.rule_id='N-07' THEN
+    IF e.source<>'GSC_QUERY_CSV' OR src->>'freshness'<>'FRESH' OR src->>'searchType'<>'WEB' OR src->>'scope'<>'OVERALL' OR src->'ownerDeclaredFinal' IS DISTINCT FROM 'true'::jsonb OR (src->>'endDate')::date-(src->>'startDate')::date<>27 THEN RAISE EXCEPTION 'S6c unsuitable query declaration';END IF;
+    IF e.kind='QUERY' THEN
+     IF row_data->'n07Candidate' IS DISTINCT FROM 'true'::jsonb OR coalesce((row_data->>'impressions')::numeric,0)<100 OR coalesce((row_data->>'position')::numeric,0) NOT BETWEEN 4 AND 20 OR NOT NEW.reason_codes ? 'OWNER_DECLARED_QUERY_OPPORTUNITY' OR NEW.reason_codes ? 'OWNER_DECLARED_QUERY_SAMPLE_ONLY' THEN RAISE EXCEPTION 'S6c invalid query candidate';END IF;
+    ELSIF e.kind='SUMMARY' THEN
+     IF NOT NEW.reason_codes ? 'OWNER_DECLARED_QUERY_SAMPLE_ONLY' OR NEW.reason_codes ? 'OWNER_DECLARED_QUERY_OPPORTUNITY' OR EXISTS(SELECT 1 FROM jsonb_array_elements(data->'rows') j WHERE j->'n07Candidate'='true'::jsonb AND coalesce((j->>'impressions')::numeric,0)>=100) THEN RAISE EXCEPTION 'S6c query sample contradicted';END IF;
+    ELSE RAISE EXCEPTION 'S6c query kind mismatch';END IF;
+    query_present:=true;
+   ELSE
+    IF e.source NOT IN ('GA4_LANDING_CURRENT_CSV','GA4_LANDING_BASELINE_CSV') OR e.kind<>'LANDING' OR row_data->>'landingKind' IS DISTINCT FROM 'PATH' OR coalesce((row_data->>'sessions')::numeric,0)<=0 OR NOT s3f_sha(row_data->'landingPathSha256') THEN RAISE EXCEPTION 'S6c invalid landing row';END IF;
+    k:=row_data->>'landingPathSha256';
+    IF e.source='GA4_LANDING_CURRENT_CSV' THEN current_rows:=current_rows||jsonb_build_object(k,row_data->'sessions');ELSE baseline_rows:=baseline_rows||jsonb_build_object(k,row_data->'sessions');END IF;
+   END IF;
+  ELSIF e.source='GSC_PAGE_CSV' THEN
+   IF legacy_revision NOT IN ('stored-import-evaluator-v2','stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5') OR NEW.verdict<>'PARTIAL' OR NEW.rule_id NOT IN ('M-X7','M-06','M-34','M-35','A-16') THEN RAISE EXCEPTION 'S6b unverified manual evidence cannot support this result';END IF;
+   manual_present:=true;
+   SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'=e.source;
+   data:=s6_source_data(NEW.workspace_id,NEW.project_id,p.config_version_id,e.source,e.import_id,p.created_at,p.max_age_days,false)->'receipt';
+   row_data:=CASE WHEN e.kind='PAGE' THEN data->'rows'->(e.ordinal-1) ELSE NULL END;
+   IF NEW.rule_id='A-16' THEN
+    IF e.kind<>'SUMMARY' OR NOT (NEW.reason_codes ? CASE src->>'freshness' WHEN 'FRESH' THEN 'OWNER_DECLARED_REPORT_FRESH' WHEN 'STALE' THEN 'OWNER_DECLARED_REPORT_STALE' ELSE 'OWNER_DECLARED_REPORT_UNVERIFIED' END) THEN RAISE EXCEPTION 'S6b manual age reason mismatch';END IF;
+   ELSIF NEW.rule_id='M-X7' AND e.kind='SUMMARY' THEN
+    IF src->>'freshness'<>'FRESH' OR src->>'searchType'<>'WEB' OR src->>'scope'<>'OVERALL' OR NOT NEW.reason_codes ? 'OWNER_DECLARED_SAMPLE_ONLY' THEN RAISE EXCEPTION 'S6b manual sample reason mismatch';END IF;
+   ELSE
+    IF e.kind<>'PAGE' OR src->>'freshness'<>'FRESH' OR src->>'searchType'<>'WEB' OR src->>'scope'<>'OVERALL' THEN RAISE EXCEPTION 'S6b unsuitable manual row';END IF;
+    IF NEW.rule_id='M-X7' AND (NOT NEW.reason_codes ? 'OWNER_DECLARED_PAGE_OPPORTUNITY' OR coalesce((row_data->>'impressions')::numeric,0)<100 OR coalesce((row_data->>'position')::numeric,0) NOT BETWEEN 4 AND 20) THEN RAISE EXCEPTION 'S6b unsupported opportunity';
+    ELSIF NEW.rule_id='M-06' AND (NOT NEW.reason_codes ? 'OWNER_DECLARED_HISTORICAL_LANDING' OR coalesce((row_data->>'clicks')::numeric,0)<=0) THEN RAISE EXCEPTION 'S6b unsupported landing';
+    ELSIF NEW.rule_id IN ('M-34','M-35') THEN
+     IF NOT NEW.reason_codes ? 'OWNER_DECLARED_IMPRESSION_CANDIDATE' OR coalesce((row_data->>'impressions')::numeric,0)<=0 THEN RAISE EXCEPTION 'S6b unsupported impression candidate';END IF;
+     manual_hashes:=array_append(manual_hashes,row_data->>'urlSha256');
+    END IF;
+   END IF;
+  ELSIF legacy_revision IN ('stored-import-evaluator-v2','stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5') AND NEW.verdict='PARTIAL' AND NEW.rule_id IN ('M-34','M-35') AND e.kind='ISSUE' AND e.source IN ('CRAWLSEO','OPENSEO') THEN
+   SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'=e.source;
+   data:=s6_source_data(NEW.workspace_id,NEW.project_id,p.config_version_id,e.source,e.import_id,p.created_at,p.max_age_days,false)->'receipt';
+   row_data:=data->'issues'->(e.ordinal-1);
+   IF src->>'freshness'='FRESH' AND row_data->>'sameDomain'='true' AND
+    ((e.source='CRAWLSEO' AND (CASE NEW.rule_id WHEN 'M-34' THEN row_data->>'type' IN ('MISSING_TITLE','DUPLICATE_TITLE') ELSE row_data->>'type' IN ('MISSING_DESCRIPTION','DUPLICATE_DESCRIPTION') END))
+    OR (e.source='OPENSEO' AND (CASE NEW.rule_id WHEN 'M-34' THEN row_data->>'issueType' IN ('missing-title','duplicate-title') ELSE row_data->>'issueType' IN ('missing-meta-description','duplicate-meta-description') END))) THEN candidate_hashes:=array_append(candidate_hashes,row_data->>'urlSha256');END IF;
+  END IF;
+  IF NEW.verdict='FAIL' THEN
+   SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'=e.source;
+   IF NEW.rule_id<>'A-16' AND src->>'freshness'<>'FRESH' THEN RAISE EXCEPTION 'S6 stale source failure';END IF;
+   data:=s6_source_data(NEW.workspace_id,NEW.project_id,p.config_version_id,e.source,e.import_id,p.created_at,p.max_age_days,false)->'receipt';
+   row_data:=CASE e.kind WHEN 'PAGE' THEN data->'pages'->(e.ordinal-1) WHEN 'ISSUE' THEN data->'issues'->(e.ordinal-1) ELSE NULL END;
+   IF NEW.rule_id='M-05' THEN
+    IF e.source<>'OPENSEO' OR e.kind<>'ISSUE' OR row_data->>'sameDomain'<>'true' OR row_data->>'issueType' NOT IN ('redirect-chain','redirect-loop') THEN RAISE EXCEPTION 'S6 missing redirect witness';END IF;
+    witnessed:=true;
+   ELSIF NEW.rule_id='M-06' THEN
+    IF e.source NOT IN ('CANONRY','OPENSEO') OR e.kind<>'PAGE' OR row_data->>'sameDomain'<>'true' OR NOT p.important_url_sha256 ? (row_data->>'urlSha256') OR NOT (coalesce((CASE e.source WHEN 'CANONRY' THEN row_data->>'httpStatus' ELSE row_data->>'statusCode' END)::int,0) IN (404,410,429) OR coalesce((CASE e.source WHEN 'CANONRY' THEN row_data->>'httpStatus' ELSE row_data->>'statusCode' END)::int,0) BETWEEN 500 AND 599) THEN RAISE EXCEPTION 'S6 missing important URL HTTP error witness';END IF;
+    witnessed:=true;
+   ELSIF NEW.rule_id='M-33' THEN
+    IF e.source<>'OPENSEO' OR row_data->>'sameDomain'<>'true' THEN RAISE EXCEPTION 'S6 missing H1 witness';END IF;
+    IF e.kind='PAGE' AND row_data->>'fetchClass'='OK' AND (row_data->>'statusCode')::int=200 AND (row_data->>'h1Count')::int=0 THEN page_hashes:=array_append(page_hashes,row_data->>'urlSha256');
+    ELSIF e.kind='ISSUE' AND row_data->>'issueType'='missing-h1' THEN issue_hashes:=array_append(issue_hashes,row_data->>'urlSha256');
+    ELSE RAISE EXCEPTION 'S6 invalid H1 witness';END IF;
+   ELSIF NEW.rule_id='M-77' THEN
+    IF e.source<>'CANONRY' OR e.kind<>'CRAWL' OR data#>>'{crawl,hasCrawlData}'<>'true' OR data#>>'{crawl,complete}'<>'false' THEN RAISE EXCEPTION 'S6 missing incomplete crawl witness';END IF;
+    witnessed:=true;
+   ELSIF NEW.rule_id='A-16' THEN
+    IF e.source NOT IN ('CRAWLSEO','CANONRY','OPENSEO') OR e.kind<>'CRAWL' THEN RAISE EXCEPTION 'S6 invalid source coverage witness';END IF;
+    IF (NEW.reason_codes ? 'SOURCE_STALE' AND src->>'freshness'='STALE') OR (NEW.reason_codes ? 'SOURCE_COVERAGE_LIMIT' AND
+      (CASE e.source WHEN 'CRAWLSEO' THEN data->>'coverage' IN ('PARTIAL_LIMIT','PARTIAL_INCONSISTENT_COUNTS')
+       WHEN 'OPENSEO' THEN jsonb_array_length(data->'crawlStopTypes')>0 OR data#>>'{pagesCoverage,state}'='PARTIAL_LIMIT' OR data#>>'{issuesCoverage,state}'='PARTIAL_LIMIT'
+       ELSE (data#>>'{crawl,hasCrawlData}'='true' AND data#>>'{crawl,complete}'='false') OR data#>>'{pageCoverage,state}'='PARTIAL_LIMIT' OR data#>>'{issueListCoverage,state}'='PARTIAL_LIMIT' END)) THEN witnessed:=true;
+    ELSE RAISE EXCEPTION 'S6 source not stale or limited';END IF;
+   END IF;
+  END IF;
+ END LOOP;
+ IF legacy_revision IN ('stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5') AND NEW.rule_id='N-07' THEN
+  SELECT j INTO src FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='GSC_QUERY_CSV';
+  compatible:=src IS NOT NULL AND src->>'freshness'='FRESH' AND src->>'searchType'='WEB' AND src->>'scope'='OVERALL'
+    AND src->'ownerDeclaredFinal'='true'::jsonb AND (src->>'endDate')::date-(src->>'startDate')::date=27;
+  IF compatible IS TRUE THEN
+   data:=s6_source_data(NEW.workspace_id,NEW.project_id,p.config_version_id,'GSC_QUERY_CSV',(src->>'importId')::uuid,p.created_at,p.max_age_days,false)->'receipt';
+   SELECT count(*)::int INTO eligible_count FROM jsonb_array_elements(data->'rows') j WHERE j->'n07Candidate'='true'::jsonb AND coalesce((j->>'impressions')::numeric,0)>=100;
+   IF NEW.verdict<>'PARTIAL' OR NOT query_present OR NEW.matched_evidence_count<>greatest(1,eligible_count) OR n<>least(100,greatest(1,eligible_count))
+    OR (eligible_count>0 AND NOT NEW.reason_codes ? 'OWNER_DECLARED_QUERY_OPPORTUNITY') OR (eligible_count=0 AND NOT NEW.reason_codes ? 'OWNER_DECLARED_QUERY_SAMPLE_ONLY') THEN
+    RAISE EXCEPTION 'S6c exact retained query aggregate required';END IF;
+  ELSIF NEW.verdict<>'NO_DATA' THEN RAISE EXCEPTION 'S6c query declaration is not eligible';END IF;
+ END IF;
+ IF legacy_revision IN ('stored-import-evaluator-v3','stored-import-evaluator-v4','stored-import-evaluator-v5') AND NEW.rule_id='N-11' THEN
+  SELECT j INTO curr FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='GA4_LANDING_CURRENT_CSV';
+  SELECT j INTO base FROM jsonb_array_elements(p.sources) j WHERE j->>'source'='GA4_LANDING_BASELINE_CSV';
+  compatible:=NOT (curr IS NULL OR base IS NULL OR curr->>'importId'=base->>'importId' OR curr->>'freshness'<>'FRESH' OR base->>'freshness' NOT IN ('FRESH','STALE')
+   OR (curr->>'endDate')::date-(curr->>'startDate')::date<>27 OR (base->>'endDate')::date-(base->>'startDate')::date<>27
+   OR (base->>'endDate')::date+1<>(curr->>'startDate')::date
+   OR curr->>'propertyIdSha256' IS DISTINCT FROM base->>'propertyIdSha256' OR curr->>'originSha256' IS DISTINCT FROM base->>'originSha256'
+   OR curr->>'expectedOrigin' IS DISTINCT FROM base->>'expectedOrigin' OR curr->>'propertyTimezone' IS DISTINCT FROM base->>'propertyTimezone'
+   OR curr->>'configVersionId' IS DISTINCT FROM base->>'configVersionId'
+   OR curr->>'thresholding' IS DISTINCT FROM 'NOT_APPLIED' OR curr->>'sampling' IS DISTINCT FROM 'NOT_APPLIED'
+   OR base->>'thresholding' IS DISTINCT FROM 'NOT_APPLIED' OR base->>'sampling' IS DISTINCT FROM 'NOT_APPLIED'
+   OR curr->>'sessionSource' IS DISTINCT FROM 'google' OR base->>'sessionSource' IS DISTINCT FROM 'google'
+   OR curr->>'sessionMedium' IS DISTINCT FROM 'organic' OR base->>'sessionMedium' IS DISTINCT FROM 'organic'
+   OR curr->'confirmSingleWebHostname' IS DISTINCT FROM 'true'::jsonb OR base->'confirmSingleWebHostname' IS DISTINCT FROM 'true'::jsonb
+   OR curr->'confirmOnlyDeclaredFilters' IS DISTINCT FROM 'true'::jsonb OR base->'confirmOnlyDeclaredFilters' IS DISTINCT FROM 'true'::jsonb);
+  IF compatible IS TRUE THEN
+   current_payload:=s6_source_data(NEW.workspace_id,NEW.project_id,p.config_version_id,'GA4_LANDING_CURRENT_CSV',(curr->>'importId')::uuid,p.created_at,p.max_age_days,false)->'receipt';
+   baseline_payload:=s6_source_data(NEW.workspace_id,NEW.project_id,p.config_version_id,'GA4_LANDING_BASELINE_CSV',(base->>'importId')::uuid,p.created_at,p.max_age_days,false)->'receipt';
+   -- Bounded exact intersection of retained positive PATH rows, not unseen report population.
+   SELECT count(*)::int,count(*) FILTER (WHERE (a.value->>'sessions')::numeric<(b.value->>'sessions')::numeric)::int INTO eligible_count,lower_count
+    FROM jsonb_array_elements(current_payload->'rows') a(value) JOIN jsonb_array_elements(baseline_payload->'rows') b(value)
+     ON a.value->>'landingPathSha256'=b.value->>'landingPathSha256'
+    WHERE a.value->>'landingKind'='PATH' AND b.value->>'landingKind'='PATH' AND (a.value->>'sessions')::numeric>0 AND (b.value->>'sessions')::numeric>0;
+  ELSE eligible_count:=0;END IF;
+  IF eligible_count=0 THEN
+   IF NEW.verdict<>'NO_DATA' THEN RAISE EXCEPTION 'S6c no compatible positive retained GA4 pairs';END IF;
+  ELSE
+   IF NEW.verdict<>'PARTIAL' OR current_rows='{}'::jsonb OR (SELECT array_agg(key ORDER BY key) FROM jsonb_each(current_rows)) IS DISTINCT FROM (SELECT array_agg(key ORDER BY key) FROM jsonb_each(baseline_rows))
+    OR NEW.matched_evidence_count<>2*eligible_count OR n<>least(100,2*eligible_count) THEN RAISE EXCEPTION 'S6c exact retained GA4 pair aggregate required';END IF;
+   FOR k IN SELECT key FROM jsonb_each(current_rows) LOOP
+    IF (current_rows->>k)::numeric<(baseline_rows->>k)::numeric THEN kept_lower_count:=kept_lower_count+1;END IF;
+   END LOOP;
+   IF kept_lower_count<>least(50,lower_count) THEN RAISE EXCEPTION 'S6c lower retained GA4 pairs must be prioritized';END IF;
+   IF lower_count>0 THEN
+    IF NOT NEW.reason_codes ? 'OWNER_DECLARED_GA4_LOWER_RETAINED_SESSIONS' OR NEW.reason_codes ? 'OWNER_DECLARED_GA4_COMPARABLE_RETAINED_SESSIONS' THEN RAISE EXCEPTION 'S6c lower retained mismatch';END IF;
+   ELSIF NOT NEW.reason_codes ? 'OWNER_DECLARED_GA4_COMPARABLE_RETAINED_SESSIONS' OR NEW.reason_codes ? 'OWNER_DECLARED_GA4_LOWER_RETAINED_SESSIONS' THEN RAISE EXCEPTION 'S6c comparable retained mismatch';END IF;
+  END IF;
+ END IF;
+ IF NEW.rule_id='M-X7' AND NEW.verdict='PARTIAL' AND NOT manual_present THEN RAISE EXCEPTION 'S6b opportunity requires manual evidence';END IF;
+ IF cardinality(manual_hashes)>0 AND NOT (manual_hashes<@candidate_hashes) THEN RAISE EXCEPTION 'S6b manual candidate requires matching retained issue';END IF;
+ IF NEW.rule_id='M-33' AND page_hashes&&issue_hashes THEN witnessed:=true;END IF;
+ IF NEW.verdict='FAIL' AND (NOT witnessed OR NOT ((NEW.rule_id='M-05' AND NEW.reason_codes ? 'REDIRECT_CHAIN_OR_LOOP') OR (NEW.rule_id='M-06' AND NEW.reason_codes ? 'IMPORTANT_URL_HTTP_ERROR') OR (NEW.rule_id='M-33' AND NEW.reason_codes ? 'MISSING_H1_ON_LOADED_PAGE') OR (NEW.rule_id='M-77' AND NEW.reason_codes ? 'CANONRY_CRAWL_INCOMPLETE') OR (NEW.rule_id='A-16' AND (NEW.reason_codes ? 'SOURCE_STALE' OR NEW.reason_codes ? 'SOURCE_COVERAGE_LIMIT')))) THEN RAISE EXCEPTION 'S6 unsupported failure reason';END IF;
+ RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6_run_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE p s6_stored_plan%ROWTYPE;
+BEGIN
+ SELECT * INTO p FROM s6_stored_plan WHERE (workspace_id,project_id,id)=(NEW.workspace_id,NEW.project_id,NEW.plan_id);
+ IF (SELECT count(*) FROM s6_stored_rule_result WHERE (workspace_id,project_id,run_id)=(NEW.workspace_id,NEW.project_id,NEW.id))<>jsonb_array_length(p.rule_ids)
+ OR EXISTS(SELECT 1 FROM s6_stored_evidence e WHERE (e.workspace_id,e.project_id,e.run_id)=(NEW.workspace_id,NEW.project_id,NEW.id) AND NOT EXISTS(SELECT 1 FROM s6_stored_rule_result rr WHERE (rr.workspace_id,rr.project_id,rr.run_id)=(e.workspace_id,e.project_id,e.run_id) AND rr.evidence_ids ? e.id::text))
+ OR (p.evaluator_revision='stored-import-evaluator-v10' AND s6l_prior_revision(p)<>'stored-import-evaluator-v9' AND (SELECT count(*) FROM s6_stored_evidence WHERE (workspace_id,project_id,run_id)=(NEW.workspace_id,NEW.project_id,NEW.id))>3500)
+ OR (s6l_prior_revision(p)='stored-import-evaluator-v9' AND (SELECT count(*) FROM s6_stored_evidence WHERE (workspace_id,project_id,run_id)=(NEW.workspace_id,NEW.project_id,NEW.id))>3600)
+ THEN RAISE EXCEPTION 'S6 incomplete atomic run';END IF;RETURN NULL;
+END $$;

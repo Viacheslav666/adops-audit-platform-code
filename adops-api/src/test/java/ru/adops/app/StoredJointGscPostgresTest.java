@@ -331,6 +331,39 @@ class StoredJointGscPostgresTest {
         }
         assertEquals(3,count(ws,"s6_stored_run"));assertEquals(0,count(ws2,"s6_stored_run"));
         assertEquals(v9Run.runId(),stored.launch(ws,p,OWNER,v9.planId(),v9.planHash(),v9Key,(a,b)->{throw new AssertionError("Replay must not reevaluate");}).runId());
+        // V10 reuses the actual V9/V8/V7/V6 source set; F17 has no ELMO source.
+        // Every legacy witness and its group remains byte-for-byte identical apart from allocated evidence IDs.
+        var v10Rules=new ArrayList<>(v9Rules);v10Rules.add("F-17");
+        var leaderPolicy=new ElmoLeaderStoredEvaluator.Policy("F-17",List.of("e".repeat(64),"d".repeat(64)));
+        var v10=stored.createPlan(ws,p,OWNER,cfg,CAT,v10Rules,v9Sources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v10",v10.evaluatorRevision());
+        assertEquals(v9.sources().stream().map(StoredImportRepository.SourceSnapshot::importId).toList(),v10.sources().stream().map(StoredImportRepository.SourceSnapshot::importId).toList());
+        assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v10.planId())));
+        var v10Forged=assertThrows(DataAccessException.class,()->stored.launch(ws,p,OWNER,v10.planId(),v10.planHash(),key(),(pl,src)->{
+            var results=new ArrayList<>(evaluator.evaluate(pl,src));int n=index(results,"F-17");var old=results.get(n);
+            results.set(n,new StoredImportRepository.Outcome(old.ruleId(),old.status(),old.verdict(),old.complete(),List.of("OWNER_DECLARED_LEADER_SAME_RESPONSE_PROVIDER_LABEL_CANDIDATE"),old.missingSources(),old.evidence(),old.matchedEvidenceCount(),old.omittedEvidenceCount()));return results;
+        }));
+        assertTrue(v10Forged.getMostSpecificCause().getMessage().contains("S6l exact retained Elmo same-response witness"));
+        String v10Key=key();var v10Run=stored.launch(ws,p,OWNER,v10.planId(),v10.planHash(),v10Key,evaluator::evaluate);
+        assertEquals("stored-import-evaluator-v10",v10Run.evaluatorRevision());
+        var v10Rows=rules(v10Run.runId());assertEquals(new HashSet<>(v10Rules),v10Rows.keySet());
+        for(String rule:v9Rules){
+            var before=v9Rows.get(rule);var after=v10Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.complete(),after.complete(),rule);assertEquals(before.reasonCodes(),after.reasonCodes(),rule);
+            assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);
+            assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);
+            assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var leader=v10Rows.get("F-17");assertEquals("NO_DATA",leader.verdict());assertEquals(List.of("NO_ELIGIBLE_RETAINED_CO_OCCURRENCE"),leader.reasonCodes());assertEquals(0,leader.matchedEvidenceCount());assertTrue(leader.evidenceIds().isEmpty());
+        var oldEvidence=v9Evidence.values().stream().map(e->{ObjectNode row=e.deepCopy();row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
+        var mixedEvidence=stored.evidence(ws,p,VIEWER,v10Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
+        assertEquals(oldEvidence,mixedEvidence);
+        assertEquals(v10Run.runId(),stored.launch(ws,p,OWNER,v10.planId(),v10.planHash(),v10Key,(a,b)->{throw new AssertionError("Replay must not reevaluate");}).runId());
+
         var absent=plan(v9Rules,mixedSources,90,List.of(graphPolicy),List.of(own,reciprocal),policies);
         var ar=stored.launch(ws,p,OWNER,absent.planId(),absent.planHash(),key(),evaluator::evaluate);
         var no=rules(ar.runId()).get("M-V7");assertEquals("NO_DATA",no.verdict());assertEquals(List.of("SOURCE_MISSING_OR_STALE"),no.reasonCodes());assertEquals(0,no.matchedEvidenceCount());

@@ -24,8 +24,8 @@ class StoredImportRepository {
     static final Set<String> SUPPORTED_V2=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2","M-X7");
     static final Set<String> SUPPORTED_V3=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2","M-X7","N-07","N-11");
     static final Set<String> SUPPORTED=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2","M-X7","N-07","N-11","M-12","M-16","M-X2","F-03","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09");
-    static final Set<String> SUPPORTED_V5,SUPPORTED_V6,SUPPORTED_V7,SUPPORTED_V8,SUPPORTED_V9;
-    static {var all=new HashSet<>(SUPPORTED);all.addAll(CanonryGraphEvaluator.SUPPORTED);SUPPORTED_V5=Set.copyOf(all);all.addAll(CanonryWitnessEvaluator.SUPPORTED);SUPPORTED_V6=Set.copyOf(all);all.addAll(GscJointStoredEvaluator.SUPPORTED);SUPPORTED_V7=Set.copyOf(all);all.addAll(LighthouseStoredEvaluator.SUPPORTED);SUPPORTED_V8=Set.copyOf(all);all.add(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE);SUPPORTED_V9=Set.copyOf(all);}
+    static final Set<String> SUPPORTED_V5,SUPPORTED_V6,SUPPORTED_V7,SUPPORTED_V8,SUPPORTED_V9,SUPPORTED_V10;
+    static {var all=new HashSet<>(SUPPORTED);all.addAll(CanonryGraphEvaluator.SUPPORTED);SUPPORTED_V5=Set.copyOf(all);all.addAll(CanonryWitnessEvaluator.SUPPORTED);SUPPORTED_V6=Set.copyOf(all);all.addAll(GscJointStoredEvaluator.SUPPORTED);SUPPORTED_V7=Set.copyOf(all);all.addAll(LighthouseStoredEvaluator.SUPPORTED);SUPPORTED_V8=Set.copyOf(all);all.add(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE);SUPPORTED_V9=Set.copyOf(all);all.add(ElmoLeaderStoredEvaluator.RULE);SUPPORTED_V10=Set.copyOf(all);}
     static final Set<String> SOURCES=Set.of("CRAWLSEO","CANONRY","OPENSEO","ELMO","GSC_PAGE_CSV","GSC_QUERY_CSV","GA4_LANDING_CURRENT_CSV","GA4_LANDING_BASELINE_CSV","CANONRY_GRAPH",GscJointStoredEvaluator.SOURCE,LighthouseStoredEvaluator.SOURCE,Ga4AiReferralStoredEvaluator.SOURCE);
     record SourceSelection(String source,UUID importId){}
     record SourceSnapshot(String source,UUID importId,UUID configVersionId,String sourceVersion,String normalizerRevision,String bindingRevision,String normalizedSha256,Instant importedAt,Instant observationAt,String ageBasis,String freshness,String sourceTrust,String propertySha256,String expectedDomain,String searchType,String scope,LocalDate startDate,LocalDate endDate,Boolean ownerDeclaredFinal,String propertyKind,String country,String device,String attribution,String propertyIdSha256,String originSha256,String expectedOrigin,String propertyTimezone,String sessionSource,String sessionMedium,Boolean confirmSingleWebHostname,Boolean confirmOnlyDeclaredFilters,String thresholding,String sampling,@JsonInclude(JsonInclude.Include.NON_NULL) String sourceTimeZone,@JsonInclude(JsonInclude.Include.NON_NULL) String grain,@JsonInclude(JsonInclude.Include.NON_NULL) String dataStateDeclared,@JsonInclude(JsonInclude.Include.NON_NULL) String csvFormatRevision,@JsonInclude(JsonInclude.Include.NON_NULL) Boolean reportedCtrConsistencyVerified,@JsonInclude(JsonInclude.Include.NON_NULL) Boolean populationCoverageKnown,@JsonInclude(JsonInclude.Include.NON_NULL) Boolean authorizesMetricPass,@com.fasterxml.jackson.annotation.JsonIgnore LighthouseStoredEvaluator.Snapshot lighthouse,@com.fasterxml.jackson.annotation.JsonIgnore Ga4AiReferralStoredEvaluator.Snapshot ga4AiReferral){
@@ -41,7 +41,8 @@ class StoredImportRepository {
         SourceData(SourceSnapshot source,JsonNode receipt,UUID workspaceId){this(source,receipt,workspaceId,null);}
         SourceData(SourceSnapshot source,JsonNode receipt){this(source,receipt,null);}
     }
-    record Plan(UUID planId,UUID projectId,UUID configVersionId,String catalogVersionId,String planHash,Instant createdAt,Instant expiresAt,List<String> ruleIds,List<SourceSnapshot> sources,int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,String evaluatorRevision,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies,@JsonInclude(JsonInclude.Include.NON_NULL) List<GscJointStoredEvaluator.Policy> jointPolicies){
+    record Plan(UUID planId,UUID projectId,UUID configVersionId,String catalogVersionId,String planHash,Instant createdAt,Instant expiresAt,List<String> ruleIds,List<SourceSnapshot> sources,int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,String evaluatorRevision,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies,@JsonInclude(JsonInclude.Include.NON_NULL) List<GscJointStoredEvaluator.Policy> jointPolicies,@JsonInclude(JsonInclude.Include.NON_NULL) ElmoLeaderStoredEvaluator.Policy elmoLeaderPolicy){
+        Plan(UUID planId,UUID projectId,UUID configVersionId,String catalogVersionId,String planHash,Instant createdAt,Instant expiresAt,List<String> ruleIds,List<SourceSnapshot> sources,int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,String evaluatorRevision,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies,@JsonInclude(JsonInclude.Include.NON_NULL) List<GscJointStoredEvaluator.Policy> jointPolicies){this(planId,projectId,configVersionId,catalogVersionId,planHash,createdAt,expiresAt,ruleIds,sources,maxAgeDays,importantUrlSha256,supportedRuleIds,unsupportedRuleIds,evaluatorRevision,graphPolicies,witnessPolicies,jointPolicies,null);}
         Plan(UUID planId,UUID projectId,UUID configVersionId,String catalogVersionId,String planHash,Instant createdAt,Instant expiresAt,List<String> ruleIds,List<SourceSnapshot> sources,int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,String evaluatorRevision,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies){this(planId,projectId,configVersionId,catalogVersionId,planHash,createdAt,expiresAt,ruleIds,sources,maxAgeDays,importantUrlSha256,supportedRuleIds,unsupportedRuleIds,evaluatorRevision,graphPolicies,witnessPolicies,null);}
         Plan(UUID planId,UUID projectId,UUID configVersionId,String catalogVersionId,String planHash,Instant createdAt,Instant expiresAt,List<String> ruleIds,List<SourceSnapshot> sources,int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,String evaluatorRevision,List<CanonryGraphEvaluator.Policy> graphPolicies){this(planId,projectId,configVersionId,catalogVersionId,planHash,createdAt,expiresAt,ruleIds,sources,maxAgeDays,importantUrlSha256,supportedRuleIds,unsupportedRuleIds,evaluatorRevision,graphPolicies,List.of());}
         Plan(UUID planId,UUID projectId,UUID configVersionId,String catalogVersionId,String planHash,Instant createdAt,Instant expiresAt,List<String> ruleIds,List<SourceSnapshot> sources,int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,String evaluatorRevision){this(planId,projectId,configVersionId,catalogVersionId,planHash,createdAt,expiresAt,ruleIds,sources,maxAgeDays,importantUrlSha256,supportedRuleIds,unsupportedRuleIds,evaluatorRevision,List.of());}
@@ -70,14 +71,17 @@ class StoredImportRepository {
     record History(List<Run> items,int total){}
     @FunctionalInterface interface Evaluator {List<Outcome> evaluate(Plan plan,List<SourceData> sources);}
     static final class Problem extends RuntimeException{private final int status;private final String code;Problem(int status,String code){super(code);this.status=status;this.code=code;}int status(){return status;}String code(){return code;}}
-    private static final String PLAN_COLS="id,project_id,config_version_id,catalog_version,plan_hash,created_at,expires_at,rule_ids::text,sources::text,max_age_days,important_url_sha256::text,evaluator_revision,coalesce(to_jsonb(s6_stored_plan)->'graph_policies','[]'::jsonb)::text,(to_jsonb(s6_stored_plan)->'joint_policies')::text";
+    private static final String PLAN_COLS="id,project_id,config_version_id,catalog_version,plan_hash,created_at,expires_at,rule_ids::text,sources::text,max_age_days,important_url_sha256::text,evaluator_revision,coalesce(to_jsonb(s6_stored_plan)->'graph_policies','[]'::jsonb)::text,(to_jsonb(s6_stored_plan)->'joint_policies')::text,(to_jsonb(s6_stored_plan)->'elmo_leader_policy')::text";
     private final JdbcTemplate db;private final ObjectMapper json,jointJson;private final TransactionTemplate tx;
     StoredImportRepository(JdbcTemplate db,ObjectMapper json,PlatformTransactionManager manager){this.db=db;this.json=json;this.jointJson=json.copy().findAndRegisterModules().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).setSerializationInclusion(JsonInclude.Include.ALWAYS);tx=new TransactionTemplate(manager);tx.setTimeout(15);}
 
     Plan createPlan(UUID ws,UUID p,String actor,UUID config,String catalog,List<String> rules,List<SourceSelection> selections,int maxAgeDays,List<String> hashes){return createPlan(ws,p,actor,config,catalog,rules,selections,maxAgeDays,hashes,List.of());}
     Plan createPlan(UUID ws,UUID p,String actor,UUID config,String catalog,List<String> rules,List<SourceSelection> selections,int maxAgeDays,List<String> hashes,List<CanonryGraphEvaluator.Policy> graphPolicies){return createPlan(ws,p,actor,config,catalog,rules,selections,maxAgeDays,hashes,graphPolicies,List.of());}
     Plan createPlan(UUID ws,UUID p,String actor,UUID config,String catalog,List<String> rules,List<SourceSelection> selections,int maxAgeDays,List<String> hashes,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies){return createPlan(ws,p,actor,config,catalog,rules,selections,maxAgeDays,hashes,graphPolicies,witnessPolicies,null);}
-    Plan createPlan(UUID ws,UUID p,String actor,UUID config,String catalog,List<String> rules,List<SourceSelection> selections,int maxAgeDays,List<String> hashes,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies,List<GscJointStoredEvaluator.Policy> jointPolicies){
+    Plan createPlan(UUID ws,UUID p,String actor,UUID config,String catalog,List<String> rules,List<SourceSelection> selections,int maxAgeDays,List<String> hashes,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies,List<GscJointStoredEvaluator.Policy> jointPolicies){return createPlan(ws,p,actor,config,catalog,rules,selections,maxAgeDays,hashes,graphPolicies,witnessPolicies,jointPolicies,null);}
+    Plan createPlan(UUID ws,UUID p,String actor,UUID config,String catalog,List<String> rules,List<SourceSelection> selections,int maxAgeDays,List<String> hashes,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies,List<GscJointStoredEvaluator.Policy> jointPolicies,ElmoLeaderStoredEvaluator.Policy elmoLeaderPolicy){
+        boolean v10=rules!=null&&rules.contains(ElmoLeaderStoredEvaluator.RULE);
+        if(v10!=(elmoLeaderPolicy!=null))throw problem(400,"INVALID_STORED_PLAN");
         boolean v9=rules!=null&&rules.contains(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE);
         boolean v8=rules!=null&&rules.stream().anyMatch(x->x!=null&&LighthouseStoredEvaluator.SUPPORTED.contains(x));
         boolean v7=rules!=null&&rules.stream().anyMatch(x->x!=null&&GscJointStoredEvaluator.SUPPORTED.contains(x));
@@ -86,7 +90,7 @@ class StoredImportRepository {
             maxAgeDays<1||maxAgeDays>90||hashes==null||hashes.size()>100||hashes.stream().anyMatch(x->x==null||!x.matches("[0-9a-f]{64}"))||new HashSet<>(hashes).size()!=hashes.size())throw problem(400,"INVALID_STORED_PLAN");
         if(!v8&&selections.stream().anyMatch(x->LighthouseStoredEvaluator.SOURCE.equals(x.source())))throw problem(400,"INVALID_STORED_PLAN");
         if(!v9&&selections.stream().anyMatch(x->Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source()))||v9&&selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())throw problem(400,"INVALID_STORED_PLAN");
-        if(v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,selections))throw problem(400,"INVALID_STORED_PLAN");
+        if(v10&&!StoredImportEvaluator.v10SelectionsAllowed(rules,selections)||v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,selections))throw problem(400,"INVALID_STORED_PLAN");
         if(!v7&&(jointPolicies!=null||selections.stream().anyMatch(x->GscJointStoredEvaluator.SOURCE.equals(x.source()))))throw problem(400,"INVALID_JOINT_POLICY");
         List<GscJointStoredEvaluator.Policy> joint;
         try{joint=v7?GscJointStoredEvaluator.canonicalPolicies(rules,jointPolicies==null?List.of():jointPolicies,null):List.of();}
@@ -120,10 +124,14 @@ class StoredImportRepository {
             // Precheck selected sources against DB independently of Java; SQL insert trigger repeats.
             Instant at=now();GscJointStoredEvaluator.Verified chosen=null;
             for(SourceSelection s:selections)try{
-                SourceData data=sourceData(ws,p,config,catalog,s.source(),s.importId(),at,maxAgeDays,true);
+                SourceData data=v10&&ElmoLeaderStoredEvaluator.SOURCE.equals(s.source())?elmoSourceData(ws,p,config,s.importId(),at,maxAgeDays,true):sourceData(ws,p,config,catalog,s.source(),s.importId(),at,maxAgeDays,true);
                 if(GscJointStoredEvaluator.SOURCE.equals(s.source()))chosen=data.joint();
             }catch(org.springframework.dao.DataAccessException e){throw problem(409,"SOURCE_IMPORT_UNAVAILABLE");}
             try{
+            if(v10){
+                if(v7)try{GscJointStoredEvaluator.canonicalPolicies(rules,joint,chosen);}catch(IllegalArgumentException e){throw problem(400,"INVALID_JOINT_POLICY");}
+                return db.queryForObject("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,graph_policies,joint_policies,elmo_leader_policy,expires_at,plan_hash) VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,clock_timestamp(),?) RETURNING "+PLAN_COLS,this::plan,ws,p,UUID.randomUUID(),config,catalog,actor,encode(rules),encode(selections),maxAgeDays,encode(hashes),encode(allGraphRows),v7?encode(jointPolicyRows(joint)):null,encode(elmoLeaderPolicy),"0".repeat(64));
+            }
             if(v7){
                 try{GscJointStoredEvaluator.canonicalPolicies(rules,joint,chosen);}catch(IllegalArgumentException e){throw problem(400,"INVALID_JOINT_POLICY");}
                 return db.queryForObject("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,graph_policies,joint_policies,expires_at,plan_hash) VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,?::jsonb,clock_timestamp(),?) RETURNING "+PLAN_COLS,this::plan,ws,p,UUID.randomUUID(),config,catalog,actor,encode(rules),encode(selections),maxAgeDays,encode(hashes),encode(allGraphRows),encode(jointPolicyRows(joint)),"0".repeat(64));
@@ -131,7 +139,7 @@ class StoredImportRepository {
             if(v5||v6)return db.queryForObject("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,graph_policies,expires_at,plan_hash) VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,clock_timestamp(),?) RETURNING "+PLAN_COLS,this::plan,ws,p,UUID.randomUUID(),config,catalog,actor,encode(rules),encode(selections),maxAgeDays,encode(hashes),encode(allGraphRows),"0".repeat(64));
             return db.queryForObject("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb,?,?::jsonb,clock_timestamp(),?) RETURNING "+PLAN_COLS,this::plan,ws,p,UUID.randomUUID(),config,catalog,actor,encode(rules),encode(selections),maxAgeDays,encode(hashes),"0".repeat(64));
             }catch(org.springframework.dao.DataAccessException e){
-                if(v8||v9){var mapped=typedSourceSqlProblem(e);if(mapped!=null)throw mapped;}
+                if(v8||v9||v10){var mapped=typedSourceSqlProblem(e);if(mapped!=null)throw mapped;}
                 throw e;
             }
         });
@@ -149,18 +157,22 @@ class StoredImportRepository {
             if(count("SELECT count(*)::int FROM s6_stored_run WHERE workspace_id=? AND project_id=? AND plan_id=?",ws,p,planId)>0)throw problem(409,"STORED_PLAN_ALREADY_USED");
             var data=new ArrayList<SourceData>();
             for(var s:plan.sources()){
-                var row=sourceData(ws,p,plan.configVersionId(),plan.catalogVersionId(),s.source(),s.importId(),plan.createdAt(),plan.maxAgeDays(),true);
-                if(!row.source().equals(s))throw Ga4AiReferralStoredEvaluator.SOURCE.equals(s.source())?problem(500,"INVALID_STORED_SOURCE"):problem(409,"STORED_SOURCE_MISMATCH");data.add(row);
+                var row=planSourceData(ws,p,plan,s,true);
+                if(!row.source().equals(s))throw Ga4AiReferralStoredEvaluator.SOURCE.equals(s.source())||StoredImportEvaluator.REVISION_V10.equals(plan.evaluatorRevision())&&ElmoLeaderStoredEvaluator.SOURCE.equals(s.source())?problem(500,"INVALID_STORED_SOURCE"):problem(409,"STORED_SOURCE_MISMATCH");data.add(row);
             }
             List<Outcome> outcomes=Objects.requireNonNull(evaluator.evaluate(plan,List.copyOf(data)));
             if(outcomes.size()!=plan.ruleIds().size()||!new HashSet<>(outcomes.stream().map(Outcome::ruleId).toList()).equals(new HashSet<>(plan.ruleIds())))throw problem(500,"INVALID_EVALUATOR_RESULT");
+            if(StoredImportEvaluator.REVISION_V10.equals(plan.evaluatorRevision())){
+                var expected=ElmoLeaderStoredEvaluator.evaluate(plan,data.stream().filter(d->ElmoLeaderStoredEvaluator.SOURCE.equals(d.source().source())).findFirst().orElse(null));
+                if(!outcomes.contains(expected)||outcomes.stream().flatMap(o->o.evidence().stream()).distinct().count()>(StoredImportEvaluator.ga4Revision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())?3600:3500))throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
+            }
             UUID id=UUID.randomUUID();
             db.update("INSERT INTO s6_stored_run(workspace_id,project_id,id,plan_id,created_by,plan_hash,idem_key,request_sha256,finished_at) VALUES(?,?,?,?,?,?,?,?,clock_timestamp())",ws,p,id,planId,actor,planHash,key,"0".repeat(64));
             var evidence=new LinkedHashMap<EvidenceRef,UUID>();
             for(var o:outcomes){
                 if(o.evidence().size()>100||new HashSet<>(o.evidence()).size()!=o.evidence().size()||o.evidence().stream().anyMatch(ref->
                     Ga4AiReferralStoredEvaluator.SOURCE.equals(ref.source())!=Ga4AiReferralStoredEvaluator.KIND.equals(ref.kind())||
-                    Ga4AiReferralStoredEvaluator.SOURCE.equals(ref.source())&&(!StoredImportEvaluator.REVISION_V9.equals(plan.evaluatorRevision())||!Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(o.ruleId()))))throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
+                    Ga4AiReferralStoredEvaluator.SOURCE.equals(ref.source())&&(!StoredImportEvaluator.ga4Revision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())||!Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(o.ruleId()))))throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
                 var ids=new ArrayList<UUID>();
                 for(var ref:o.evidence()){
                     UUID eid=evidence.get(ref);
@@ -176,7 +188,7 @@ class StoredImportRepository {
                 if(StoredImportEvaluator.lighthouseRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())&&LighthouseStoredEvaluator.SUPPORTED.contains(o.ruleId())&&
                     (o.complete()||!o.status().equals("COMPLETED")||!Set.of("PARTIAL","NO_DATA").contains(o.verdict())||o.omittedEvidenceCount()!=0||o.matchedEvidenceCount()!=o.evidence().size()||
                      o.evidence().stream().anyMatch(ref->!LighthouseStoredEvaluator.SOURCE.equals(ref.source()))))throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
-                if(StoredImportEvaluator.REVISION_V9.equals(plan.evaluatorRevision())&&Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(o.ruleId())){
+                if(StoredImportEvaluator.ga4Revision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())&&Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(o.ruleId())){
                     var selected=data.stream().filter(d->Ga4AiReferralStoredEvaluator.SOURCE.equals(d.source().source())).findFirst().orElse(null);
                     var expected=Ga4AiReferralStoredEvaluator.evaluate(o.ruleId(),selected==null?null:selected.ga4AiReferral());
                     var expectedRefs=expected.evidence().stream().map(ref->new EvidenceRef(Ga4AiReferralStoredEvaluator.SOURCE,selected.source().importId(),ref.kind(),ref.ordinal())).toList();
@@ -200,8 +212,9 @@ class StoredImportRepository {
     }
     private record Prior(UUID id,UUID planId,String hash){}
     Plan getPlan(UUID ws,UUID p,String actor,UUID id){return in(ws,()->{member(ws,p,actor,false);Plan plan=findPlan(ws,p,id);
-        if(StoredImportEvaluator.REVISION_V8.equals(plan.evaluatorRevision())||StoredImportEvaluator.REVISION_V9.equals(plan.evaluatorRevision()))for(var src:plan.sources())if(LighthouseStoredEvaluator.SOURCE.equals(src.source())||Ga4AiReferralStoredEvaluator.SOURCE.equals(src.source())){
-            var data=sourceData(ws,p,plan.configVersionId(),plan.catalogVersionId(),src.source(),src.importId(),plan.createdAt(),plan.maxAgeDays(),false);
+        if(StoredImportEvaluator.REVISION_V10.equals(plan.evaluatorRevision())||StoredImportEvaluator.REVISION_V8.equals(plan.evaluatorRevision())||StoredImportEvaluator.ga4Revision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources()))for(var src:plan.sources())if(LighthouseStoredEvaluator.SOURCE.equals(src.source())||Ga4AiReferralStoredEvaluator.SOURCE.equals(src.source())||StoredImportEvaluator.REVISION_V10.equals(plan.evaluatorRevision())&&ElmoLeaderStoredEvaluator.SOURCE.equals(src.source())){
+            var data=planSourceData(ws,p,plan,src,false);
+            if(StoredImportEvaluator.REVISION_V10.equals(plan.evaluatorRevision())&&ElmoLeaderStoredEvaluator.SOURCE.equals(src.source()))ElmoLeaderStoredEvaluator.eligible(plan,data);
             if(!src.equals(data.source())||LighthouseStoredEvaluator.SOURCE.equals(src.source())&&data.lighthouse()==null||Ga4AiReferralStoredEvaluator.SOURCE.equals(src.source())&&data.ga4AiReferral()==null)throw problem(500,"INVALID_STORED_SOURCE");
         }
         return plan;});}
@@ -210,13 +223,16 @@ class StoredImportRepository {
     List<RuleView> rules(UUID ws,UUID p,String actor,UUID id){return in(ws,()->{member(ws,p,actor,false);assertRun(ws,p,id);return rules(ws,p,id);});}
     List<Evidence> evidence(UUID ws,UUID p,String actor,UUID id){return in(ws,()->{member(ws,p,actor,false);assertRun(ws,p,id);var rows=db.query("SELECT id,source,import_id,normalized_sha256,kind,ordinal FROM s6_stored_evidence WHERE workspace_id=? AND project_id=? AND run_id=? ORDER BY source,kind,ordinal,id",(r,n)->new Evidence(r.getObject(1,UUID.class),r.getString(2),r.getObject(3,UUID.class),r.getString(4),r.getString(5),r.getObject(6,Integer.class)),ws,p,id);
         String revision=db.queryForObject("SELECT p.evaluator_revision FROM s6_stored_run r JOIN s6_stored_plan p ON (r.workspace_id,r.project_id,r.plan_id)=(p.workspace_id,p.project_id,p.id) WHERE r.workspace_id=? AND r.project_id=? AND r.id=?",String.class,ws,p,id);
-        boolean v9=StoredImportEvaluator.REVISION_V9.equals(revision);
+        boolean v10=StoredImportEvaluator.REVISION_V10.equals(revision);
+        Plan v10Plan=v10?findPlan(ws,p,db.queryForObject("SELECT plan_id FROM s6_stored_run WHERE workspace_id=? AND project_id=? AND id=?",UUID.class,ws,p,id)):null;
+        boolean v9=StoredImportEvaluator.REVISION_V9.equals(revision)||v10&&StoredImportEvaluator.ga4Revision(revision,v10Plan.ruleIds(),v10Plan.sources());
         if(rows.size()>(v9?3600:3500)||rows.stream().anyMatch(r->LighthouseStoredEvaluator.SOURCE.equals(r.source())!=
             (LighthouseStoredEvaluator.RESOURCE_KIND.equals(r.kind())||LighthouseStoredEvaluator.AUDIT_KIND.equals(r.kind()))||
             Ga4AiReferralStoredEvaluator.SOURCE.equals(r.source())!=Ga4AiReferralStoredEvaluator.KIND.equals(r.kind())||
             !v9&&Ga4AiReferralStoredEvaluator.SOURCE.equals(r.source())))throw problem(500,"INVALID_STORED_SOURCE");
-        if(!v9&&rows.stream().noneMatch(r->r.kind().equals("QUERY")||r.kind().equals("LANDING")||r.source().equals("CANONRY_GRAPH")||GscJointStoredEvaluator.SOURCE.equals(r.source())||LighthouseStoredEvaluator.SOURCE.equals(r.source())))return rows;
+        if(!v9&&!v10&&rows.stream().noneMatch(r->r.kind().equals("QUERY")||r.kind().equals("LANDING")||r.source().equals("CANONRY_GRAPH")||GscJointStoredEvaluator.SOURCE.equals(r.source())||LighthouseStoredEvaluator.SOURCE.equals(r.source())))return rows;
         Plan plan=findPlan(ws,p,db.queryForObject("SELECT plan_id FROM s6_stored_run WHERE workspace_id=? AND project_id=? AND id=?",UUID.class,ws,p,id));
+        if(v10)validateElmoHistory(ws,p,id,plan,rows);
         var analytics=new HashMap<String,JsonNode>();var projected=new ArrayList<Evidence>();GscJointStoredEvaluator.Verified joint=null;LighthouseStoredEvaluator.Verified lighthouse=null;Ga4AiReferralStoredEvaluator.Verified ga4=null;
         if(v9){
             // Revalidate the exact historical receipt even if its rule has no positive evidence.
@@ -281,8 +297,8 @@ class StoredImportRepository {
         String revision=db.queryForObject("SELECT p.evaluator_revision FROM s6_stored_run r JOIN s6_stored_plan p ON (r.workspace_id,r.project_id,r.plan_id)=(p.workspace_id,p.project_id,p.id) WHERE r.workspace_id=? AND r.project_id=? AND r.id=?",String.class,ws,p,id);
         return db.query("SELECT rule_id,status,verdict,complete,reason_codes::text,missing_sources::text,evidence_ids::text,matched_evidence_count,omitted_evidence_count,(to_jsonb(s6_stored_rule_result)->'witness_groups')::text,(to_jsonb(s6_stored_rule_result)->'joint_witness_groups')::text FROM s6_stored_rule_result WHERE workspace_id=? AND project_id=? AND run_id=? ORDER BY rule_id",(r,n)->{
         JsonNode graph=witnessGroups(r.getString(10)),joint=witnessGroups(r.getString(11));
-        boolean lighthouse=(StoredImportEvaluator.REVISION_V8.equals(revision)||StoredImportEvaluator.REVISION_V9.equals(revision))&&LighthouseStoredEvaluator.SUPPORTED.contains(r.getString(1));
-        boolean ga4=StoredImportEvaluator.REVISION_V9.equals(revision)&&Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(r.getString(1));
+        boolean lighthouse=(StoredImportEvaluator.REVISION_V8.equals(revision)||StoredImportEvaluator.REVISION_V9.equals(revision)||StoredImportEvaluator.REVISION_V10.equals(revision))&&LighthouseStoredEvaluator.SUPPORTED.contains(r.getString(1));
+        boolean ga4=(StoredImportEvaluator.REVISION_V9.equals(revision)||StoredImportEvaluator.REVISION_V10.equals(revision))&&Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(r.getString(1));
         if(graph!=null&&joint!=null||(lighthouse||ga4)&&(graph!=null||joint!=null))throw problem(500,"STORED_DECODING_ERROR");
         if(ga4&&(r.getBoolean(4)||!"COMPLETED".equals(r.getString(2))||!Set.of("PARTIAL","NO_DATA").contains(r.getString(3))))throw problem(500,"INVALID_STORED_SOURCE");
         return new RuleView(r.getString(1),r.getString(2),r.getString(3),r.getBoolean(4),decode(r.getString(5),new TypeReference<List<String>>(){}),decode(r.getString(6),new TypeReference<List<String>>(){}),decode(r.getString(7),new TypeReference<List<UUID>>(){}),r.getInt(8),r.getInt(9),graph,graph!=null||joint!=null||lighthouse||ga4?Boolean.FALSE:null,joint);
@@ -297,7 +313,7 @@ class StoredImportRepository {
     private record BaseRun(UUID id,UUID projectId,UUID planId,UUID configId,String catalog,String status,Instant created,Instant finished,int selected,String evaluatorRevision){}
     private Plan findPlan(UUID ws,UUID p,UUID id){var rows=db.query("SELECT "+PLAN_COLS+" FROM s6_stored_plan WHERE workspace_id=? AND project_id=? AND id=?",this::plan,ws,p,id);if(rows.isEmpty())throw problem(404,"STORED_PLAN_NOT_FOUND");return rows.getFirst();}
     private Plan plan(ResultSet r,int n)throws SQLException{
-        List<String> rules=decode(r.getString(8),new TypeReference<List<String>>(){});String revision=r.getString(12);List<SourceSnapshot> src=decodeSources(r.getString(9),revision);Set<String> supported=switch(revision){case "stored-import-evaluator-v9"->StoredImportEvaluator.v9PlanSupported(rules,src);case "stored-import-evaluator-v8"->StoredImportEvaluator.v8PlanSupported(rules,src);case "stored-import-evaluator-v7"->StoredImportEvaluator.v7PlanSupported(rules,src);case "stored-import-evaluator-v6"->StoredImportEvaluator.v6PlanSupported(rules,src);case "stored-import-evaluator-v5"->SUPPORTED_V5;case "stored-import-evaluator-v4"->SUPPORTED;case "stored-import-evaluator-v3"->SUPPORTED_V3;case "stored-import-evaluator-v2"->SUPPORTED_V2;case "stored-import-evaluator-v1"->SUPPORTED_V1;default->throw problem(500,"INVALID_STORED_REVISION");};List<CanonryGraphEvaluator.Policy> previous;List<CanonryWitnessEvaluator.Policy> witnesses;
+        List<String> rules=decode(r.getString(8),new TypeReference<List<String>>(){});String revision=r.getString(12);List<SourceSnapshot> src=decodeSources(r.getString(9),revision);Set<String> supported=switch(revision){case "stored-import-evaluator-v10"->StoredImportEvaluator.v10PlanSupported(rules,src);case "stored-import-evaluator-v9"->StoredImportEvaluator.v9PlanSupported(rules,src);case "stored-import-evaluator-v8"->StoredImportEvaluator.v8PlanSupported(rules,src);case "stored-import-evaluator-v7"->StoredImportEvaluator.v7PlanSupported(rules,src);case "stored-import-evaluator-v6"->StoredImportEvaluator.v6PlanSupported(rules,src);case "stored-import-evaluator-v5"->SUPPORTED_V5;case "stored-import-evaluator-v4"->SUPPORTED;case "stored-import-evaluator-v3"->SUPPORTED_V3;case "stored-import-evaluator-v2"->SUPPORTED_V2;case "stored-import-evaluator-v1"->SUPPORTED_V1;default->throw problem(500,"INVALID_STORED_REVISION");};List<CanonryGraphEvaluator.Policy> previous;List<CanonryWitnessEvaluator.Policy> witnesses;
         if(StoredImportEvaluator.REVISION_V6.equals(StoredImportEvaluator.graphRevision(revision,rules,src))){
             try{
                 var old=new ArrayList<CanonryGraphEvaluator.Policy>();var added=new ArrayList<CanonryWitnessEvaluator.Policy>();var rows=json.readTree(r.getString(13));
@@ -318,10 +334,13 @@ class StoredImportRepository {
                 if(!rows.equals(jointJson.valueToTree(jointPolicyRows(joint))))throw new IllegalArgumentException();
             }catch(Exception invalid){throw problem(500,"STORED_DECODING_ERROR");}
         }else if(r.getString(14)!=null&&!"null".equals(r.getString(14)))throw problem(500,"STORED_DECODING_ERROR");
-        return new Plan(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getString(4),r.getString(5),instant(r,6),instant(r,7),rules,src,r.getInt(10),decode(r.getString(11),new TypeReference<List<String>>(){}),rules.stream().filter(supported::contains).toList(),rules.stream().filter(x->!supported.contains(x)).toList(),revision,previous,witnesses,joint);
+        ElmoLeaderStoredEvaluator.Policy leader=null;
+        String leaderRaw=r.getString(15);try{if(StoredImportEvaluator.REVISION_V10.equals(revision)){leader=ElmoLeaderStoredEvaluator.policy(json.readTree(leaderRaw),true);}else if(leaderRaw!=null&&!"null".equals(leaderRaw))throw new IllegalArgumentException();}catch(Exception e){throw problem(500,"STORED_DECODING_ERROR");}
+        return new Plan(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getString(4),r.getString(5),instant(r,6),instant(r,7),rules,src,r.getInt(10),decode(r.getString(11),new TypeReference<List<String>>(){}),rules.stream().filter(supported::contains).toList(),rules.stream().filter(x->!supported.contains(x)).toList(),revision,previous,witnesses,joint,leader);
     }
     private List<SourceSnapshot> decodeSources(String raw,String revision){
-        boolean v9=StoredImportEvaluator.REVISION_V9.equals(revision);
+        boolean v10=StoredImportEvaluator.REVISION_V10.equals(revision);
+        boolean v9=StoredImportEvaluator.REVISION_V9.equals(revision)||v10;
         if(!StoredImportEvaluator.REVISION_V8.equals(revision)&&!v9){
             List<SourceSnapshot> rows=decode(raw,new TypeReference<List<SourceSnapshot>>(){});
             if(rows.stream().anyMatch(x->LighthouseStoredEvaluator.SOURCE.equals(x.source())||Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source())))throw problem(500,"INVALID_STORED_SOURCE");
@@ -336,7 +355,7 @@ class StoredImportRepository {
                 if(!v9&&Ga4AiReferralStoredEvaluator.SOURCE.equals(name))throw new IllegalArgumentException();
                 SourceSnapshot source=Ga4AiReferralStoredEvaluator.SOURCE.equals(name)?ga4AiReferralSnapshot(Ga4AiReferralStoredReceiptDecoder.snapshot(row)):
                     LighthouseStoredEvaluator.SOURCE.equals(name)?lighthouseSnapshot(LighthouseStoredReceiptDecoder.snapshot(row)):json.treeToValue(row,SourceSnapshot.class);
-                if(!names.add(source.source())||v9&&!ids.add(source.importId()))throw new IllegalArgumentException();
+                if(!names.add(source.source())||v9&&!v10&&!ids.add(source.importId()))throw new IllegalArgumentException();
                 out.add(source);
             }
             return List.copyOf(out);
@@ -414,6 +433,35 @@ class StoredImportRepository {
     }
     static List<Map<String,Object>> jointPolicyRows(List<GscJointStoredEvaluator.Policy> policies){
         return policies.stream().<Map<String,Object>>map(p->"N-05".equals(p.ruleId())?Map.of("ruleId",p.ruleId(),"mappings",p.mappings()):Map.of("ruleId",p.ruleId(),"pairs",p.pairs())).toList();
+    }
+
+    private SourceData elmoSourceData(UUID ws,UUID p,UUID cfg,UUID id,Instant at,int age,boolean strict){
+        try{
+            String raw=db.queryForObject("SELECT s6l_elmo_source_data(?,?,?,?,?,?,?)::text",String.class,ws,p,cfg,id,OffsetDateTime.ofInstant(at,ZoneOffset.UTC),age,strict);
+            var j=json.readTree(raw);
+            if(!j.isObject()||j.size()!=2||!j.hasNonNull("source")||!j.hasNonNull("receipt"))throw new IllegalArgumentException();
+            return new SourceData(json.treeToValue(j.get("source"),SourceSnapshot.class),j.get("receipt"),ws);
+        }catch(org.springframework.dao.DataAccessException e){var mapped=typedSourceSqlProblem(e);if(strict&&mapped!=null)throw mapped;throw problem(500,"INVALID_STORED_SOURCE");}catch(Exception e){throw problem(500,"INVALID_STORED_SOURCE");}
+    }
+    private SourceData planSourceData(UUID ws,UUID p,Plan plan,SourceSnapshot src,boolean strict){
+        if(StoredImportEvaluator.REVISION_V10.equals(plan.evaluatorRevision())&&ElmoLeaderStoredEvaluator.SOURCE.equals(src.source()))return elmoSourceData(ws,p,plan.configVersionId(),src.importId(),plan.createdAt(),plan.maxAgeDays(),strict);
+        return sourceData(ws,p,plan.configVersionId(),plan.catalogVersionId(),src.source(),src.importId(),plan.createdAt(),plan.maxAgeDays(),strict);
+    }
+    private void validateElmoHistory(UUID ws,UUID p,UUID runId,Plan plan,List<Evidence> rows){
+        var source=plan.sources().stream().filter(s->ElmoLeaderStoredEvaluator.SOURCE.equals(s.source())).findFirst().orElse(null);
+        var data=source==null?null:planSourceData(ws,p,plan,source,false);
+        if(data!=null&&!data.source().equals(source))throw problem(500,"INVALID_STORED_SOURCE");
+        var expected=ElmoLeaderStoredEvaluator.evaluate(plan,data);
+        var allRules=rules(ws,p,runId);
+        var allIds=rows.stream().map(Evidence::evidenceId).collect(java.util.stream.Collectors.toSet());
+        var used=allRules.stream().flatMap(v->v.evidenceIds().stream()).collect(java.util.stream.Collectors.toSet());
+        if(allIds.size()!=rows.size()||!allIds.equals(used)||allRules.size()!=plan.ruleIds().size()||!allRules.stream().map(RuleView::ruleId).collect(java.util.stream.Collectors.toSet()).equals(new HashSet<>(plan.ruleIds()))||allRules.stream().anyMatch(v->new HashSet<>(v.evidenceIds()).size()!=v.evidenceIds().size()))throw problem(500,"INVALID_STORED_SOURCE");
+        for(var row:rows){var ss=boundSnapshot(plan,row.source(),row.importId(),"INVALID_STORED_SOURCE");if(!Objects.equals(row.normalizedSha256(),ss.normalizedSha256()))throw problem(500,"INVALID_STORED_SOURCE");}
+        var view=allRules.stream().filter(v->ElmoLeaderStoredEvaluator.RULE.equals(v.ruleId())).findFirst().orElseThrow(()->problem(500,"INVALID_STORED_SOURCE"));
+        var resultIds=new ArrayList<UUID>();
+        for(var ref:expected.evidence())resultIds.add(rows.stream().filter(e->ref.source().equals(e.source())&&ref.importId().equals(e.importId())&&ref.kind().equals(e.kind())&&Objects.equals(ref.ordinal(),e.ordinal())&&source.normalizedSha256().equals(e.normalizedSha256())).findFirst().orElseThrow(()->problem(500,"INVALID_STORED_SOURCE")).evidenceId());
+        if(!view.status().equals(expected.status())||!view.verdict().equals(expected.verdict())||view.complete()||!view.reasonCodes().equals(expected.reasonCodes())||!view.missingSources().equals(expected.missingSources())||
+            !view.evidenceIds().equals(resultIds)||view.matchedEvidenceCount()!=expected.matchedEvidenceCount()||view.omittedEvidenceCount()!=0||view.witnessGroups()!=null||view.jointWitnessGroups()!=null||view.authorizesMetricPass()!=null)throw problem(500,"INVALID_STORED_SOURCE");
     }
     private SourceData sourceData(UUID ws,UUID p,UUID cfg,String src,UUID id,Instant at,int age){
         String data=db.queryForObject("SELECT s6_source_data(?,?,?,?,?,?,?)::text",String.class,ws,p,cfg,src,id,OffsetDateTime.ofInstant(at,ZoneOffset.UTC),age);
