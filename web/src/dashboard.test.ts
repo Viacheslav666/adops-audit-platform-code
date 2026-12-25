@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {ageMs,assembleDashboard,exportDashboard,findings,liveMetrics,loadDashboard,observations,type DashboardLive,selectedCanonry,selectedOpenSeo,selectedElmo} from './dashboard';
+import {ageMs,assembleDashboard,exportDashboard,findings,liveMetrics,loadDashboard,observations,type DashboardLive,selectedCanonry,selectedOpenSeo,selectedElmo,selectedStored,storedMetrics} from './dashboard';
 import {rule} from './test-fixture';
 import type {Rule} from './model';
 import {parseLiveEvidence,type LiveRule,type LiveRun,type LiveEvidence} from './livePilot';
@@ -7,6 +7,10 @@ import type {ImportRun,Receipt} from './crawlseo';
 import type {ImportRun as CanonryImport,Receipt as CanonryReceipt} from './canonry';
 import type {ImportRun as OpenSeoImport,Receipt as OpenSeoReceipt,SourceEvidence as OpenSeoEvidence} from './openseo';
 import type {ImportRun as ElmoImport,Receipt as ElmoReceipt} from './elmo';
+import type {StoredPlan,StoredRun,StoredRule,StoredEvidence,ProviderSourceSnapshot} from './storedImport';
+import {SCHEMA,ADAPTER,SOURCE,SOURCE_VERSION,REVISION,BINDING,CATALOG,importSummaryOf,parseReceipt,parseImport as parseDeliveryImport,verifiedReceipt,bindingSha,declarationSha,normalizedSha,originSha,type MaskedFile,type Receipt as DeliveryReceipt} from './lighthouseDelivery';
+import {deliverySource,deliveryKind,deliveryRows,deliverySlot,deriveDelivery,type DeliverySourceSnapshot,type DeliveryEvidence} from './storedLighthouseDelivery';
+import {digest} from './browserComparison';
 
 const w='10000000-0000-0000-0000-000000000001',p='20000000-0000-0000-0000-000000000001',c='30000000-0000-0000-0000-000000000001',s='40000000-0000-0000-0000-000000000001',pv='50000000-0000-0000-0000-000000000001',co='60000000-0000-0000-0000-000000000001',cv='70000000-0000-0000-0000-000000000001',r='80000000-0000-0000-0000-000000000001',e='90000000-0000-0000-0000-000000000001',i='a0000000-0000-0000-0000-000000000001';
 const catalog:Rule[]=['M-01','M-02','M-03','M-04','M-08',...Array.from({length:179},(_,j)=>'X-'+(j+1))].map(id=>({...rule,id,title:'Правило '+id,level:'базовый'}));
@@ -156,3 +160,140 @@ describe('S2h dashboard v6 only selected live V5 even with no data',()=>{it('pre
  const local:LiveRule={...pass,ruleId:'M-22',verdict:'NO_DATA',complete:false,reason:'SOURCE_UNAVAILABLE',reasonCodes:['SOURCE_UNAVAILABLE'],missingSources:['HTTP'],evidenceIds:[]};
  const snap=assembleDashboard(p,known,{run:v5run,rules:[local,skipped],evidence:[]},provider,assembledAt,canonry,openseo,elmo);expect(snap.schemaVersion).toBe('adops-dashboard-v6');expect(selectedOpenSeo(snap)).toEqual(openseo);expect(selectedElmo(snap)).toEqual(elmo);expect(liveMetrics(snap.live!)).toMatchObject({informative:0,quality:null});expect(JSON.parse(exportDashboard(snap))).toEqual(snap);expect(assembleDashboard(p,catalog,live,provider,assembledAt).schemaVersion).toBe('adops-dashboard-v1')
 })});
+
+/** UI8 goes through the real loadStored HTTP boundary, never attaches a caller-verified DTO. */
+const storedCatalog=catalog.map((x,j)=>[5,6,7,8,9,10,11].includes(j)?{...x,id:['M-05','M-34','M-35','M-15','M-30','M-22','M-X8'][j-5]!,title:'Правило '+['M-05','M-34','M-35','M-15','M-30','M-22','M-X8'][j-5]}:x);
+const storedRunId='f0000000-0000-0000-0000-000000000001',storedPlanId='f0000000-0000-0000-0000-000000000002',storedImportId='f0000000-0000-0000-0000-000000000003',storedPreviewId='f0000000-0000-0000-0000-000000000004';
+const storedEvidenceId=(n:number)=>'f1000000-0000-0000-0000-'+n.toString(16).padStart(12,'0'),h='a'.repeat(64),b='b'.repeat(64),planAt='2026-12-23T12:31:00.000000Z',expiry='2026-12-23T12:46:00.000000Z',importedAt='2026-12-23T12:00:02.000000Z',observedAt='2026-12-22T00:00:00.000000Z',parsedAt='2026-12-23T12:00:00.000000Z';
+const projectPath='/api/v1/projects/'+p,storedPath=projectPath+'/stored-import-runs/'+storedRunId;
+type StoredResponses={run:StoredRun;plan:StoredPlan;rules:StoredRule[];evidence:StoredEvidence[];detail?:unknown};
+const ruleResult=(ruleId:string,status:StoredRule['status'],verdict:StoredRule['verdict'],reason:string,evidenceIds:string[],missingSources:string[]=[]):StoredRule=>({ruleId,status,verdict,complete:false,reasonCodes:[reason],missingSources,evidenceIds,matchedEvidenceCount:evidenceIds.length,omittedEvidenceCount:0});
+function storedRun(plan:StoredPlan,rules:StoredRule[]):StoredRun{
+ const executionCounts:Record<string,number>={},verdictCounts:Record<string,number>={};for(const r of rules){executionCounts[r.status]=(executionCounts[r.status]??0)+1;verdictCounts[r.verdict]=(verdictCounts[r.verdict]??0)+1}
+ return {runId:storedRunId,projectId:p,planId:plan.planId,mode:'STORED_IMPORT_ONLY',status:'COMPLETED_PARTIAL',configVersionId:plan.configVersionId,catalogVersionId:CATALOG,createdAt:plan.createdAt,finishedAt:plan.createdAt,selected:rules.length,executionCounts,verdictCounts,coverage:{numerator:0,denominator:rules.length,value:0},informative:0,quality:null,...(plan.evaluatorRevision?{evaluatorRevision:plan.evaluatorRevision}:{})}
+}
+function oldStored(config=cv):StoredResponses{
+ const source:ProviderSourceSnapshot={source:'OPENSEO',importId:storedImportId,configVersionId:config,sourceVersion:'v0.1.37',normalizerRevision:'openseo-stored-audit-v1',bindingRevision:h,normalizedSha256:b,importedAt,observationAt:observedAt,ageBasis:'AUDIT_COMPLETED',freshness:'FRESH'};
+ const rules=[ruleResult('M-03','SKIPPED','NO_DATA','RULE_UNSUPPORTED',[]),ruleResult('M-05','COMPLETED','FAIL','REDIRECT_CHAIN_OR_LOOP',[storedEvidenceId(1)],['REFERRER_INVENTORY']),ruleResult('M-34','COMPLETED','PARTIAL','TITLE_CANDIDATE',[storedEvidenceId(2)],['GSC','RENDERED_TITLE','TITLE_TEXT']),ruleResult('M-35','COMPLETED','PARTIAL','DESCRIPTION_CANDIDATE',[storedEvidenceId(2)],['GSC','RENDERED_DESCRIPTION','DESCRIPTION_TEXT'])];
+ const plan:StoredPlan={planId:storedPlanId,planHash:h,projectId:p,configVersionId:config,catalogVersionId:CATALOG,createdAt:planAt,expiresAt:expiry,mode:'STORED_IMPORT_ONLY',ruleIds:rules.map(x=>x.ruleId),sources:[source],maxAgeDays:30,importantUrlSha256:[],supportedRuleIds:['M-05','M-34','M-35'],unsupportedRuleIds:['M-03']};
+ const evidence:StoredEvidence[]=[{evidenceId:storedEvidenceId(1),source:'OPENSEO',importId:storedImportId,normalizedSha256:b,kind:'ISSUE',ordinal:1},{evidenceId:storedEvidenceId(2),source:'OPENSEO',importId:storedImportId,normalizedSha256:b,kind:'PAGE',ordinal:1}];
+ return {run:storedRun(plan,rules),plan,rules,evidence}
+}
+async function deliveryStored(config=cv):Promise<StoredResponses>{
+ const file:MaskedFile={schema:SCHEMA,adapterRevision:ADAPTER,nativeFileSha256:h,nativeFileBytes:123,nativeVersion:'12.8.2',expectedOriginSha256:await originSha('https://historical.example.com'),pageUrlSha256:b,observedAt,formFactor:'MOBILE',configuredViewport:{width:412,height:823,dprMilli:1750},audits:[{auditKind:'TEXT_COMPRESSION',state:'MEASURED',reportedItemCount:2,retainedItemCount:1,omittedZeroCount:1,omittedUnsupportedCount:0,omittedLimitCount:0,items:[{ordinal:2,resourceUrlSha256:h,totalBytes:1000,wastedBytes:5,cacheLifetimeMs:null}]},{auditKind:'CACHE_TTL',state:'MEASURED',reportedItemCount:1,retainedItemCount:1,omittedZeroCount:0,omittedUnsupportedCount:0,omittedLimitCount:0,items:[{ordinal:1,resourceUrlSha256:h,totalBytes:20,wastedBytes:10,cacheLifetimeMs:0}]}]};
+ const {schema:_,expectedOriginSha256:__,audits,...meta}=file,raw=new TextEncoder().encode(JSON.stringify(file)).buffer as ArrayBuffer;
+ let receipt:DeliveryReceipt={receiptId:storedPreviewId,workspaceId:w,projectId:p,configVersionId:config,catalogVersionId:CATALOG,expectedOriginSha256:file.expectedOriginSha256,source:SOURCE,sourceVersion:SOURCE_VERSION,normalizerRevision:REVISION,bindingRevision:BINDING,sourceTrust:'OWNER_UPLOADED_UNVERIFIED',authorizesMetricPass:false,populationCoverageKnown:false,parsedAt,fileSha256:await digest(raw),fileBytes:raw.byteLength,bindingSha256:h,declarationSha256:h,normalizedSha256:h,...meta,audits};
+ receipt.bindingSha256=await bindingSha(receipt);receipt.declarationSha256=await declarationSha(receipt);receipt.normalizedSha256=await normalizedSha(parseReceipt(receipt,w,p));receipt=await verifiedReceipt(parseReceipt(receipt,w,p));
+ const detail=await parseDeliveryImport({importId:storedImportId,previewId:storedPreviewId,previewHash:h,projectId:p,configVersionId:config,createdAt:importedAt,status:'COMMITTED',receipt},w,p);
+ const source:DeliverySourceSnapshot={source:deliverySource,importId:storedImportId,configVersionId:config,sourceVersion:SOURCE_VERSION,normalizerRevision:REVISION,bindingRevision:BINDING,normalizedSha256:receipt.normalizedSha256,importedAt,observationAt:observedAt,ageBasis:'SOURCE_OBSERVED_AT',freshness:'FRESH',sourceTrust:'OWNER_UPLOADED_UNVERIFIED',populationCoverageKnown:false,authorizesMetricPass:false,receiptSummary:importSummaryOf(detail).receipt};
+ const full=deliveryRows(receipt),d=deriveDelivery(source,full),evidence:DeliveryEvidence[]=d.refs.map(ordinal=>({evidenceId:storedEvidenceId(ordinal),source:deliverySource,importId:storedImportId,normalizedSha256:source.normalizedSha256,kind:deliveryKind,ordinal,sourceTrust:'OWNER_UPLOADED_UNVERIFIED',lighthouseDeliveryRow:full.find(r=>deliverySlot(r)===ordinal)!}));
+ const rules:StoredRule[]=[{ruleId:'M-X8',status:'COMPLETED',verdict:d.verdict,complete:false,reasonCodes:d.reasonCodes,missingSources:d.missingSources,evidenceIds:d.refs.map(storedEvidenceId),matchedEvidenceCount:d.matchedEvidenceCount,omittedEvidenceCount:d.omittedEvidenceCount,authorizesMetricPass:false}];
+ const plan:StoredPlan={planId:storedPlanId,planHash:h,projectId:p,configVersionId:config,catalogVersionId:CATALOG,createdAt:planAt,expiresAt:expiry,mode:'STORED_IMPORT_ONLY',ruleIds:['M-X8'],sources:[source],maxAgeDays:30,importantUrlSha256:[b],supportedRuleIds:['M-X8'],unsupportedRuleIds:[],evaluatorRevision:'stored-import-evaluator-v16'};
+ return {run:storedRun(plan,rules),plan,rules,evidence,detail}
+}
+const oldEndpoints=(oldLive:DashboardLive|null,providers:boolean)=>({...oldLive?{[projectPath+'/live-runs/'+r]:oldLive.run,[projectPath+'/live-runs/'+r+'/rules']:{items:oldLive.rules,total:oldLive.rules.length},[projectPath+'/live-runs/'+r+'/evidence']:{items:oldLive.evidence,total:oldLive.evidence.length}}:{},...providers?{[projectPath+'/crawlseo-imports/'+i]:provider,[projectPath+'/canonry-imports/'+canonryId]:canonry,[projectPath+'/openseo-imports/'+openId]:openseo,[projectPath+'/elmo-imports/'+elmoId]:elmo}:{}});
+const storedEndpoints=(f:StoredResponses):Record<string,unknown>=>({[storedPath]:f.run,[storedPath+'/rules']:{items:f.rules,total:f.rules.length},[storedPath+'/evidence']:{items:f.evidence,total:f.evidence.length},[projectPath+'/stored-import-plans/'+storedPlanId]:f.plan,...f.detail?{[projectPath+'/lighthouse-delivery-imports/'+storedImportId]:f.detail}:{}});
+function mockEndpoints(responses:Record<string,unknown>){
+ const f=vi.fn().mockImplementation((input:string,opts?:RequestInit)=>{expect(opts?.method??'GET').toBe('GET');expect(new Headers(opts?.headers).get('X-Workspace-Id')).toBe(w);if(!Object.prototype.hasOwnProperty.call(responses,input))throw Error('Unexpected non-fixture endpoint');return Promise.resolve(new Response(JSON.stringify(responses[input]),{status:200,headers:{'content-type':'application/json','cache-control':'no-store'}}))});
+ vi.stubGlobal('fetch',f);return f
+}
+const loadStoredDashboard=(sig:AbortSignal=signal)=>loadDashboard(w,p,storedCatalog,null,null,sig,null,null,null,storedRunId);
+function liveFamilies(revision:'live-http-audit-v3'|'live-http-audit-v4'|'live-http-audit-v5'|'live-http-audit-v6'):DashboardLive{
+ const localPartial=(reasons:string[])=>({verdict:'PARTIAL',complete:false,reasons,missingSources:['TEMPLATE_INVENTORY']});
+ const localFinding={...localPartial(['COMMENT_BUDGET_EXCEEDED']),verdict:'FAIL'};
+ const staticFacts={rootOrdinal:1,hopIndex:0,walkId:s,dialIntentId:co,targetUrl:'https://example.com/',bodySha256:'a'.repeat(64),bodyBytes:100,status:200,tlsVerified:true,bodyComplete:true,facts:{revision:'static-html-evidence-v1',bodyState:'COMPLETE_UTF8_HTML',bodySha256:'a'.repeat(64),hsts:{state:'OBSERVED',localVerdict:'PARTIAL',reason:'HSTS_OBSERVED',fieldCount:1,maxAgeSeconds:31536000,includeSubdomains:true},sizeIcons:{state:'OBSERVED',localVerdict:'PARTIAL',identityHtmlBytes:100,iconDeclarations:1,appleIconDeclarations:0,iconAvailabilityKnown:false},comments:{state:'OBSERVED',localVerdict:'FAIL',observedComments:1,commentBytes:10,bodyBytes:100,basisPoints:1000},encoding:{state:'OBSERVED',localVerdict:'PARTIAL',header:'UTF8',meta:'UTF8',utf8Bom:false,strictUtf8:true,charsetDeclarations:1,first1024:true,nuValidationAvailable:false},keywords:{state:'OBSERVED',localVerdict:'PARTIAL',tags:1,phrases:1,repeatedPhrases:0,largestList:1,manualSpamJudgmentAvailable:false},jsonLd:{state:'OBSERVED',localVerdict:'PARTIAL',blocks:1,validBlocks:1,invalidBlocks:0,unsupportedContexts:0,jsonBytes:20,nodes:3,matchedExpectedTypes:['Organization'],externalValidationAvailable:false},findings:{'X-01':localPartial(['HSTS_OBSERVED']),'M-X1':localPartial(['HTML_SIZE_OBSERVED']),'M-15':localFinding,'M-21':localPartial(['CHARSET_OBSERVED']),'M-37':localPartial(['META_KEYWORDS_OBSERVED']),'M-48a':localPartial(['SCHEMA_TYPE_OBSERVED'])},parentMetricPassAuthorized:false}};
+  const contentFacts={rootOrdinal:1,hopIndex:0,walkId:s,dialIntentId:co,targetUrl:'https://example.com/',bodySha256:'a'.repeat(64),bodyBytes:100,status:200,tlsVerified:true,bodyComplete:true,facts:{revision:'static-content-evidence-v1',bodyState:'COMPLETE_UTF8_HTML',bodySha256:'a'.repeat(64),links:{declarations:1,matchedExpected:1,malformedExpected:1,ambiguousExpected:0,unsupportedExpected:0},headings:{levelCounts:[1,0,0,0,0,0],emptyHeadings:0,downwardLevelSkips:0},emphasis:{paragraphs:1,paragraphsWithEmphasis:0,fullyEmphasizedParagraphs:0,paragraphWords:3,emphasizedWords:0},schema:{jsonBlocks:0,invalidJson:0,unsupportedJson:0,jsonBytes:0,jsonNodes:0,applicableItems:0,expectedProperties:0,presentProperties:0,wrongTypeProperties:0,missingProperties:0,jsonCapped:false},telephone:{declarations:0,canonicalMatches:0,canonicalUnmatched:0,malformed:0,unsupported:0},mailto:{declarations:0,canonicalMatches:0,canonicalUnmatched:0,malformed:0,unsupported:0},company:{applicableItems:0,identityMatches:0,expectedFields:0,matchingFields:0,mismatchingFields:0,missingFields:0,unsupportedFields:0,uniqueIdentityComparable:false,allIdsCanonicalAbsolute:false},llms:{status:200,exactPath:false,htmlImitation:false,textObserved:false,markdownHeadings:0,markdownLinks:0,markdownCountCapped:false},resources:{declarations:0,classified:0,allowed:0,disallowed:0,unsupported:0,unsupportedBase:false},findings:{'M-30':{verdict:'FAIL',complete:false,reasons:['EXPECTED_LINK_ENCODING_INVALID'],missingSources:['LINK_INVENTORY','SITEMAP_XML']}},parentMetricPassAuthorized:false}};
+ const zero=(keys:string[])=>Object.fromEntries(keys.map(k=>[k,0]));
+ const structureFacts={rootOrdinal:1,hopIndex:0,walkId:s,dialIntentId:co,targetUrl:'https://example.com/',bodySha256:'a'.repeat(64),bodyBytes:100,status:200,tlsVerified:true,bodyComplete:true,facts:{revision:'static-structure-evidence-v1',bodyState:'COMPLETE_UTF8_HTML',bodySha256:'a'.repeat(64),
+  relative:{...zero(['relativeDeclarations','matchedExpected','matchedTarget','mismatchedTarget','unsupportedExpected']),baseAmbiguous:false},htmlSitemap:zero(['declarations','classified','distinctMatchedSections','expectedSections','unsupported']),urlPath:{pathChars:1,...zero(['tokenCount','distinctTokens','maxOccurrences','excludedOccurrences']),repeatedOverPolicy:false,longerThanPolicy:false},
+  anchors:zero(['internalAnchors','emptySourceText','genericSourceText','withAriaLabel','withAriaLabelledby','withImageAlt','unsupported']),breadcrumbs:{...zero(['blocks','applicableLists','expectedItems','comparableItems','matchingItems','mismatchingItems','unsupportedItems','invalidJson']),jsonCapped:false},imageAttributes:zero(['imageDeclarations','excludedImages','attributeSamples','repeatCandidates','listCandidates','unsupportedAttributes']),hidden:zero(['hiddenAttributeElements','displayNoneDeclarations','visibilityHiddenDeclarations','ariaHiddenTrueElements','unsupportedStyle']),external:zero(['externalDeclarations','registeredMatches','matchingRel','mismatchingRel','unsupported']),hreflang:zero(['htmlDeclarations','headerDeclarations','matchedLanguage','matchingTarget','mismatchingTarget','duplicateLanguage','unsupported']),
+  snippets:{...zero(['metaDeclarations','headerDeclarations','dataNosnippetElements','unsupported']),noindexObserved:false,nosnippetObserved:false,minMaxSnippet:null,unlimitedObserved:false,policyMismatchCandidate:false},contentSignals:zero(['groups','signalLines','knownFields','matchingExpected','mismatchingExpected','conflictingExpected','unspecifiedExpected','experimentalUseFields','unsupported']),findings:{'M-22':{verdict:'PARTIAL',complete:false,reasons:['RELATIVE_LINK_DECLARATIONS_OBSERVED'],missingSources:['ANCHOR_VALIDATION','LINK_INVENTORY','RENDERED_DOM','TARGET_HTTP']}},parentMetricPassAuthorized:false}};
+ const ev=[parseLiveEvidence({...observation,ruleId:'M-15',ruleIds:['M-15'],source:'HTTP_STATIC',normalizerRevision:'static-html-evidence-v1',staticFacts},revision)];
+ const rows:LiveRule[]=[{...pass,ruleId:'M-15',verdict:'FAIL',complete:false,reason:'COMMENT_BUDGET_EXCEEDED',reasonCodes:['COMMENT_BUDGET_EXCEEDED'],missingSources:['TEMPLATE_INVENTORY'],evidenceIds:[e]}];
+ if(revision!=='live-http-audit-v3'){
+  ev.push(parseLiveEvidence({...observation,evidenceId:storedEvidenceId(100),ruleId:'M-30',ruleIds:['M-30'],source:'HTTP_STATIC_CONTENT',normalizerRevision:'static-content-evidence-v1',contentFacts},revision));
+  rows.push({...pass,ruleId:'M-30',verdict:'FAIL',complete:false,reason:'EXPECTED_LINK_ENCODING_INVALID',reasonCodes:['EXPECTED_LINK_ENCODING_INVALID'],missingSources:['LINK_INVENTORY','SITEMAP_XML'],evidenceIds:[storedEvidenceId(100)]})
+ }
+ if(revision==='live-http-audit-v5'||revision==='live-http-audit-v6'){
+  ev.push(parseLiveEvidence({...observation,evidenceId:storedEvidenceId(101),ruleId:'M-22',ruleIds:['M-22'],source:'HTTP_STATIC_STRUCTURE',normalizerRevision:'static-structure-evidence-v1',structureFacts},revision));
+  rows.push({...pass,ruleId:'M-22',verdict:'PARTIAL',complete:false,reason:'RELATIVE_LINK_DECLARATIONS_OBSERVED',reasonCodes:['RELATIVE_LINK_DECLARATIONS_OBSERVED'],missingSources:['ANCHOR_VALIDATION','LINK_INVENTORY','RENDERED_DOM','TARGET_HTTP'],evidenceIds:[storedEvidenceId(101)]})
+ }
+ const supportedRuleIds=rows.map(x=>x.ruleId),selected=rows.length+1,verdictCounts:Record<string,number>={FAIL:rows.filter(x=>x.verdict==='FAIL').length,PARTIAL:rows.filter(x=>x.verdict==='PARTIAL').length,NO_DATA:1};
+ return {run:{...run,quotaRevision:revision,supportedRuleIds,unsupportedRuleIds:['M-03'],selected,executionCounts:{COMPLETED:rows.length,SKIPPED:1},verdictCounts,informative:0,coverage:{numerator:0,denominator:selected,value:0},quality:null},rules:[...rows,skipped],evidence:ev}
+}
+
+describe('UI8 actual stored loader, masked immutable index only',()=>{
+ it('stored-only historical V1 shared refs and unknown/skip preserved; exact ordered projection and no additional read',async()=>{
+  const f=oldStored(c),fetch=mockEndpoints(storedEndpoints(f)),snap=await loadStoredDashboard();expect(snap.schemaVersion).toBe('adops-dashboard-v8');
+  expect(Object.keys(snap)).toEqual(['schemaVersion','projectId','assembledAt','live','crawlseo','catalogVersion','comparison','canonry','openseo','elmo','stored']);
+  const st=selectedStored(snap)!;expect(snap.comparison).toBe('SINGLE_SOURCE');expect(st.run.configVersionId).toBe(c);expect(st.plan.evaluatorRevision).toBe('stored-import-evaluator-v1');expect(st.run.evaluatorRevision).toBeUndefined();
+  expect(Object.keys(st)).toEqual(['run','plan','rules','evidence']);expect(Object.keys(st.plan)).toEqual(['planId','planHash','projectId','configVersionId','catalogVersionId','createdAt','expiresAt','mode','evaluatorRevision','ruleIds','supportedRuleIds','unsupportedRuleIds','maxAgeDays','sources']);
+  expect(Object.keys(st.plan.sources[0]!)).toEqual(['source','importId','configVersionId','sourceVersion','normalizerRevision','bindingRevision','normalizedSha256','importedAt','observationAt','ageBasis','freshness','sourceTrust']);
+  expect(st.plan.sources[0]!.sourceTrust).toBeNull();expect(Object.keys(st.rules[0]!)).toEqual(['ruleId','status','verdict','complete','reasonCodes','missingSources','evidenceIds','matchedEvidenceCount','omittedEvidenceCount']);
+  expect(Object.keys(st.evidence[0]!)).toEqual(['evidenceId','source','importId','normalizedSha256','kind','ordinal','sourceTrust']);
+  expect(st.rules.map(x=>x.ruleId)).toEqual(f.plan.ruleIds);expect(st.evidence).toHaveLength(2);expect(st.rules[2]!.evidenceIds).toEqual(st.rules[3]!.evidenceIds);
+  expect(storedMetrics(st)).toEqual({selected:4,informative:0,coverageNumerator:0,coverageDenominator:4,coverage:0,quality:null,fail:1,partial:2,noData:1,skipped:1});
+  expect(findings(snap,storedCatalog).map(x=>x.id)).toEqual(f.plan.ruleIds.map(id=>'stored:'+storedRunId+':'+id));
+  const bytes=exportDashboard(snap);expect(JSON.parse(bytes)).toEqual(snap);expect(Object.isFrozen(st)).toBe(true);expect(Object.isFrozen(st.rules[2]!.evidenceIds)).toBe(true);
+  findings(snap,storedCatalog).filter(x=>x.status==='PARTIAL').forEach(x=>{if(x.source==='STORED_IMPORT_ONLY')x.evidenceIds.length=0});expect(exportDashboard(snap)).toBe(bytes);
+  expect(new Set(fetch.mock.calls.map(x=>x[0]))).toEqual(new Set(Object.keys(storedEndpoints(f))));expect(fetch.mock.calls).toHaveLength(4)
+ });
+ it('actual full V16 source proof, frozen historical origin without preview; export contains commitments but no receipt or typed row',async()=>{
+  const f=await deliveryStored(c),fetch=mockEndpoints(storedEndpoints(f)),snap=await loadStoredDashboard(),st=selectedStored(snap)!;
+  expect(st.rules[0]!.authorizesMetricPass).toBe(false);expect(st.evidence.map(x=>x.ordinal)).toEqual([2,501]);expect(st.evidence.every(x=>x.sourceTrust==='OWNER_UPLOADED_UNVERIFIED')).toBe(true);
+  expect(st.plan.sources[0]!.sourceTrust).toBe('OWNER_UPLOADED_UNVERIFIED');expect(st.plan.planHash).toBe(f.plan.planHash);expect(Object.keys(st.rules[0]!)).toHaveLength(10);
+  const bytes=exportDashboard(snap);for(const token of ['receiptSummary','lighthouseDeliveryRow','importantUrlSha256','nativeFileSha256','configuredViewport','expectedOriginSha256','historical.example.com','previewHash','cacheLifetimeMs','actor'])expect(bytes).not.toContain(token);
+  expect(fetch.mock.calls).toHaveLength(5);expect(new Set(fetch.mock.calls.map(x=>x[0]))).toEqual(new Set(Object.keys(storedEndpoints(f))));expect(fetch.mock.calls.some(x=>String(x[0]).includes('previews'))).toBe(false);
+  const forged=structuredClone(f);(forged.detail as {receipt:DeliveryReceipt}).receipt.fileSha256=b;mockEndpoints(storedEndpoints(forged));await expect(loadStoredDashboard()).rejects.toThrow();
+  mockEndpoints({...storedEndpoints(f),[projectPath+'/lighthouse-delivery-imports/'+storedImportId]:null});await expect(loadStoredDashboard()).rejects.toThrow();
+  const raw=structuredClone(f);Object.assign((raw.detail as {receipt:DeliveryReceipt}).receipt,{rawUrl:'https://private.example.com/query?cookie=SECRET',title:'PRIVATE',actor:'PRIVATE'});mockEndpoints(storedEndpoints(raw));await expect(loadStoredDashboard()).rejects.toThrow()
+ });
+ it('wrong identity, invalid UUID/known, scope, result set/ref/digest/freshness/count, abort fail closed',async()=>{
+  const f=oldStored(),fetch=mockEndpoints(storedEndpoints(f));
+  for(const id of ['bad',storedRunId.toUpperCase(),storedRunId+'\n',''])await expect(loadDashboard(w,p,storedCatalog,null,null,signal,null,null,null,id)).rejects.toThrow();
+  await expect(loadDashboard(w,p,storedCatalog.slice(1),null,null,signal,null,null,null,storedRunId)).rejects.toThrow();
+  await expect(loadDashboard(w,p,[...storedCatalog.slice(0,-1),storedCatalog[0]!],null,null,signal,null,null,null,storedRunId)).rejects.toThrow();expect(fetch).not.toHaveBeenCalled();
+  const invalidCases:StoredResponses[]=[
+   {...f,run:{...f.run,runId:storedPreviewId}},{...f,run:{...f.run,projectId:w}},{...f,run:{...f.run,status:'RUNNING'} as unknown as StoredRun},{...f,run:{...f.run,mode:'PLAN_ONLY'} as unknown as StoredRun},
+   {...f,plan:{...f.plan,planId:storedPreviewId}},{...f,plan:{...f.plan,catalogVersionId:'other'}},{...f,plan:{...f.plan,evaluatorRevision:'unknown'} as unknown as StoredPlan},
+   {...f,rules:f.rules.slice(0,-1)},{...f,evidence:[...f.evidence,f.evidence[0]!]},{...f,evidence:f.evidence.slice(1)},{...f,evidence:[...f.evidence,{...f.evidence[0]!,evidenceId:storedEvidenceId(20),ordinal:2}]},
+   {...f,evidence:[{...f.evidence[0]!,normalizedSha256:h},f.evidence[1]!]},{...f,evidence:[{...f.evidence[0]!,importId:storedPreviewId},f.evidence[1]!]},{...f,plan:{...f.plan,sources:f.plan.sources.map(x=>({...x,freshness:'STALE'}))}},
+   {...f,run:{...f.run,coverage:{numerator:0,denominator:3,value:0}}},{...f,run:{...f.run,verdictCounts:{FAIL:0,PARTIAL:3,NO_DATA:1}}}
+  ];
+  for(const bad of invalidCases){mockEndpoints(storedEndpoints(bad));await expect(loadStoredDashboard()).rejects.toThrow()}
+  mockEndpoints({...storedEndpoints(f),[projectPath+'/crawlseo-imports/'+i]:{...provider,projectId:w}});await expect(loadDashboard(w,p,storedCatalog,null,i,signal,null,null,null,storedRunId)).rejects.toThrow();
+  vi.stubGlobal('fetch',vi.fn().mockImplementation(()=>Promise.resolve(json({code:'WORKSPACE_ACCESS_DENIED',status:403},403))));await expect(loadStoredDashboard()).rejects.toThrow();
+  const late=new AbortController();const endpoints=storedEndpoints(f);
+  vi.stubGlobal('fetch',vi.fn().mockImplementation((url:string)=>{if(url===storedPath+'/evidence')late.abort();return Promise.resolve(json(endpoints[url]))}));
+  await expect(loadStoredDashboard(late.signal)).rejects.toThrow()
+ });
+ it('mixed all six datasets compare independent config IDs, same rule ID live/stored distinct, V8 masks all inherited live root families in V6/V7',async()=>{
+  for(const revision of ['live-http-audit-v5','live-http-audit-v6'] as const){
+   const oldLive=liveFamilies(revision),f=oldStored(),fetch=mockEndpoints({...oldEndpoints(oldLive,true),...storedEndpoints(f)}),snap=await loadDashboard(w,p,storedCatalog,r,i,signal,canonryId,openId,elmoId,storedRunId);
+   expect(snap.schemaVersion).toBe('adops-dashboard-v8');expect(snap.comparison).toBe('SAME_CONFIG');expect(fetch.mock.calls).toHaveLength(11);
+   const ids=findings(snap,storedCatalog).map(x=>x.id);expect(ids).toContain('live:'+r+':M-03');expect(ids).toContain('stored:'+storedRunId+':M-03');expect(ids.slice(-4)).toEqual(f.plan.ruleIds.map(id=>'stored:'+storedRunId+':'+id));
+   const bytes=JSON.parse(exportDashboard(snap)),liveRows=bytes.live.evidence as LiveEvidence[];expect(liveRows).toHaveLength(3);
+   for(const [index,key] of ['staticFacts','contentFacts','structureFacts'].entries()){const raw=oldLive.evidence[index]![key as 'staticFacts'|'contentFacts'|'structureFacts']!,masked=liveRows[index]![key as 'staticFacts'|'contentFacts'|'structureFacts']!;const {targetUrl,...rest}=raw;expect(targetUrl).toBe('https://example.com/');expect(masked).toEqual(rest);expect(snap.live!.evidence[index]![key as 'staticFacts'|'contentFacts'|'structureFacts']).toEqual(raw)}
+   expect(bytes.crawlseo.import).toEqual(provider);expect(bytes.canonry.import).toEqual(canonry);expect(bytes.openseo.import).toEqual(openseo);expect(bytes.elmo.import).toEqual(elmo)
+  }
+  mockEndpoints({...oldEndpoints(live,false),...storedEndpoints(oldStored(c))});const historical=await loadDashboard(w,p,storedCatalog,r,null,signal,null,null,null,storedRunId);expect(historical.comparison).toBe('DIFFERENT_CONFIG')
+ });
+ it('legacy V1–7 exact existing serialization when stored omitted or null; no stored read, no stored field',async()=>{
+  const variants:[DashboardLive|null,ImportRun|null,CanonryImport|null,OpenSeoImport|null,ElmoImport|null,string][]=[
+   [live,null,null,null,null,'adops-dashboard-v1'],[null,null,canonry,null,null,'adops-dashboard-v2'],[null,null,null,openseo,elmo,'adops-dashboard-v3'],
+   [liveFamilies('live-http-audit-v3'),null,null,null,null,'adops-dashboard-v4'],[liveFamilies('live-http-audit-v4'),null,null,null,null,'adops-dashboard-v5'],[liveFamilies('live-http-audit-v5'),null,null,null,null,'adops-dashboard-v6'],[liveFamilies('live-http-audit-v6'),provider,canonry,openseo,elmo,'adops-dashboard-v7']
+  ];
+  for(const [l,pr,ca,op,el,version] of variants){
+   const endpoints=oldEndpoints(l,true),fetch=mockEndpoints(endpoints);
+   const args=[w,p,storedCatalog,l?r:null,pr?i:null,signal,ca?canonryId:null,op?openId:null,el?elmoId:null] as const;
+   for(const snap of [await loadDashboard(...args),await loadDashboard(...args,null)]){
+    expect(snap.schemaVersion).toBe(version);expect(selectedStored(snap)).toBeNull();expect(Object.prototype.hasOwnProperty.call(snap,'stored')).toBe(false);
+    const expected=assembleDashboard(p,storedCatalog,l,pr,snap.assembledAt,ca,op,el);
+    expect(exportDashboard(snap)).toBe(exportDashboard(expected));
+    if(version==='adops-dashboard-v7'){const x=JSON.parse(exportDashboard(snap));for(const row of x.live.evidence)for(const key of ['staticFacts','contentFacts','structureFacts'])if(row[key])expect(row[key]).not.toHaveProperty('targetUrl')}
+    else expect(exportDashboard(snap)).toBe(JSON.stringify(snap,null,2))
+   }
+   expect(fetch.mock.calls.some(x=>String(x[0]).includes('stored-import'))).toBe(false)
+  }
+ })
+});
