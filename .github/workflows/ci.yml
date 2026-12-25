@@ -34,6 +34,8 @@ jobs:
         run: node scripts/check_pinned_canonry_traffic_fixture.mjs
       - name: Validate offline masked saved Canonry traffic-events adapter (fixture only)
         run: python -m unittest discover -s scripts -p "test_normalize_saved_canonry_traffic_events.py"
+      - name: Validate explicit synthetic Canonry traffic witness derivatives (fixture only)
+        run: python -m unittest discover -s scripts -p "test_synthetic_canonry_traffic_fixture.py"
 
   backend:
     runs-on: ubuntu-latest
@@ -351,6 +353,10 @@ jobs:
         env:
           ADOPS_HAR_IMAGE_RESPONSE_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6s_har_image_response.py
+      - name: S6t retained Canonry traffic-event witnesses through local API (synthetic fixture only)
+        env:
+          ADOPS_CANONRY_TRAFFIC_EVENTS_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6t_canonry_traffic_events.py
       - name: S5e guided stored rule preset through local UI (synthetic fixture only)
         env:
           ADOPS_STORED_RULE_PRESET_UI_SMOKE: fixture

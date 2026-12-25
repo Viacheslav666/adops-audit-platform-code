@@ -594,6 +594,35 @@ class StoredJointGscPostgresTest {
         var retainedV17Old=stored.evidence(ws,p,VIEWER,v17Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"HAR_IMAGE_RESPONSE_OWNER".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
         assertEquals(priorV16Evidence,retainedV17Old);
         assertEquals(v17Run.runId(),stored.launch(ws,p,OWNER,v17.planId(),v17.planHash(),v17Key,(a,b)->{throw new AssertionError("V17 replay must not reevaluate");}).runId());
+        // V18 adds the actual committed test-only shifted masked traffic source to the whole V17 lineage.
+        UUID traffic=StagingDatabaseRolesPostgresTest.seedV053Traffic(db.getDataSource(),ws,p,cfg,OWNER,"fresh");
+        var v18Sources=new ArrayList<>(v17Sources);v18Sources.add(sel("CANONRY_TRAFFIC_EVENTS_OWNER",traffic));
+        var v18Rules=new ArrayList<>(v17Rules);v18Rules.add("M-65");
+        var v18=stored.createPlan(ws,p,OWNER,cfg,CAT,v18Rules,v18Sources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v18",v18.evaluatorRevision());
+        assertEquals("stored-import-evaluator-v17",scoped(ws,()->db.queryForObject("SELECT s6t_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v18.planId())));
+        assertEquals("stored-import-evaluator-v16",scoped(ws,()->db.queryForObject("SELECT s6s_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v18.planId())));
+        assertEquals("stored-import-evaluator-v15",scoped(ws,()->db.queryForObject("SELECT s6r_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v18.planId())));
+        assertEquals("stored-import-evaluator-v13",scoped(ws,()->db.queryForObject("SELECT s6p_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v18.planId())));
+        assertEquals("stored-import-evaluator-v12",scoped(ws,()->db.queryForObject("SELECT s6p_browser_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v18.planId())));
+        assertEquals("stored-import-evaluator-v10",scoped(ws,()->db.queryForObject("SELECT s6m_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v18.planId())));
+        assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v18.planId())));
+        String v18Key=key();var v18Run=stored.launch(ws,p,OWNER,v18.planId(),v18.planHash(),v18Key,evaluator::evaluate);
+        assertEquals(Boolean.TRUE,scoped(ws,()->db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,v18Run.runId())));
+        var v18Rows=rules(v18Run.runId());assertEquals(new HashSet<>(v18Rules),v18Rows.keySet());
+        var trafficResult=v18Rows.get("M-65");assertEquals("PARTIAL",trafficResult.verdict());assertEquals(2,trafficResult.matchedEvidenceCount());assertEquals(0,trafficResult.omittedEvidenceCount());assertEquals(List.of("RETAINED_CANONRY_TRAFFIC_EVENT_CANDIDATE"),trafficResult.reasonCodes());assertFalse(trafficResult.authorizesMetricPass());
+        for(String rule:v17Rules){
+            var before=v17Rows.get(rule);var after=v18Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.reasonCodes(),after.reasonCodes(),rule);assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var priorV17Evidence=stored.evidence(ws,p,VIEWER,v17Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
+        var retainedV18Old=stored.evidence(ws,p,VIEWER,v18Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"CANONRY_TRAFFIC_EVENTS_OWNER".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
+        assertEquals(priorV17Evidence,retainedV18Old);
+        assertEquals(v18Run.runId(),stored.launch(ws,p,OWNER,v18.planId(),v18.planHash(),v18Key,(a,b)->{throw new AssertionError("V18 replay must not reevaluate");}).runId());
         assertEquals(v13Run.runId(),stored.launch(ws,p,OWNER,v13.planId(),v13.planHash(),v13Key,(a,b)->{throw new AssertionError("V13 replay must not reevaluate");}).runId());
 
         assertEquals(v12Run.runId(),stored.launch(ws,p,OWNER,v12.planId(),v12.planHash(),v12Key,(a,b)->{throw new AssertionError("V12 replay must not reevaluate");}).runId());

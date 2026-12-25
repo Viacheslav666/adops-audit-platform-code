@@ -8,7 +8,7 @@ import static ru.adops.app.StoredImportRepository.*;
 /** Versioned, local-only evaluation of explicitly bound immutable provider receipts.
  * No acquisition, no provider clients, no arbitrary request JSON. Does not authorize PASS. */
 final class StoredImportEvaluator {
-    static final String REVISION="stored-import-evaluator-v1",REVISION_V2="stored-import-evaluator-v2",REVISION_V3="stored-import-evaluator-v3",REVISION_V4="stored-import-evaluator-v4",REVISION_V5="stored-import-evaluator-v5",REVISION_V6="stored-import-evaluator-v6",REVISION_V7="stored-import-evaluator-v7",REVISION_V8="stored-import-evaluator-v8",REVISION_V9="stored-import-evaluator-v9",REVISION_V10="stored-import-evaluator-v10",REVISION_V11="stored-import-evaluator-v11",REVISION_V12="stored-import-evaluator-v12",REVISION_V13="stored-import-evaluator-v13",REVISION_V14="stored-import-evaluator-v14",REVISION_V15="stored-import-evaluator-v15",REVISION_V16="stored-import-evaluator-v16",REVISION_V17="stored-import-evaluator-v17";
+    static final String REVISION="stored-import-evaluator-v1",REVISION_V2="stored-import-evaluator-v2",REVISION_V3="stored-import-evaluator-v3",REVISION_V4="stored-import-evaluator-v4",REVISION_V5="stored-import-evaluator-v5",REVISION_V6="stored-import-evaluator-v6",REVISION_V7="stored-import-evaluator-v7",REVISION_V8="stored-import-evaluator-v8",REVISION_V9="stored-import-evaluator-v9",REVISION_V10="stored-import-evaluator-v10",REVISION_V11="stored-import-evaluator-v11",REVISION_V12="stored-import-evaluator-v12",REVISION_V13="stored-import-evaluator-v13",REVISION_V14="stored-import-evaluator-v14",REVISION_V15="stored-import-evaluator-v15",REVISION_V16="stored-import-evaluator-v16",REVISION_V17="stored-import-evaluator-v17",REVISION_V18="stored-import-evaluator-v18";
     static final Set<String> SUPPORTED=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2");
     private static final Set<Integer> REDIRECTS=Set.of(301,302,307,308);
     private static final Set<String> CRAWL=Set.of("CRAWLSEO","OPENSEO","CANONRY");
@@ -40,6 +40,9 @@ final class StoredImportEvaluator {
 
     List<Outcome> evaluate(Plan plan,List<SourceData> receipts){
         Objects.requireNonNull(plan);Objects.requireNonNull(receipts);
+        if(REVISION_V18.equals(plan.evaluatorRevision()))return evaluateTraffic(plan,receipts);
+        if(plan.sources().stream().anyMatch(x->x.canonryTrafficEvents()!=null||CanonryTrafficEventsStoredEvaluator.SOURCE.equals(x.source()))||
+            receipts.stream().anyMatch(x->x.canonryTrafficEvents()!=null||x.source().canonryTrafficEvents()!=null||CanonryTrafficEventsStoredEvaluator.SOURCE.equals(x.source().source())))throw invalid();
         if(REVISION_V17.equals(plan.evaluatorRevision()))return evaluateHar(plan,receipts);
         if(plan.sources().stream().anyMatch(x->x.harImageResponse()!=null||HarImageResponseStoredEvaluator.SOURCE.equals(x.source()))||
             receipts.stream().anyMatch(x->x.harImageResponse()!=null||x.source().harImageResponse()!=null||HarImageResponseStoredEvaluator.SOURCE.equals(x.source().source())))throw invalid();
@@ -300,6 +303,7 @@ final class StoredImportEvaluator {
     }
     private static Set<String> planSupported(String revision,List<String> rules,List<SourceSnapshot> src){
         return switch(revision){
+            case REVISION_V18 -> trafficPlanSupported(rules,src);
             case REVISION_V17 -> harPlanSupported(rules,src);
             case REVISION_V16 -> deliveryPlanSupported(rules,src);
             case REVISION_V15,REVISION_V14 -> serpPlanSupported(revision,rules,src);
@@ -341,6 +345,7 @@ final class StoredImportEvaluator {
         return names.size()<=cap;
     }
     static boolean lighthouseRevision(String outer,List<String> selected,List<SourceSnapshot> sources){
+        if(REVISION_V18.equals(outer))return lighthouseRevision(trafficPriorRevision(selected,sources),trafficLegacyRules(selected),trafficLegacySources(sources));
         if(REVISION_V17.equals(outer))return lighthouseRevision(harPriorRevision(selected,sources),harLegacyRules(selected),harLegacySources(sources));
         if(REVISION_V16.equals(outer))return lighthouseRevision(deliveryPriorRevision(selected,sources),deliveryLegacyRules(selected),deliveryLegacySources(sources));
         if(serpRevision(outer))return lighthouseRevision(serpPriorRevision(outer,selected,sources),serpLegacyRules(outer,selected),serpLegacySources(sources));
@@ -350,6 +355,7 @@ final class StoredImportEvaluator {
         return REVISION_V8.equals(outer)||REVISION_V9.equals(outer)&&REVISION_V8.equals(v9LegacyRevision(selected,sources));
     }
     static boolean jointRevision(String outer,List<String> selected,List<SourceSnapshot> sources){
+        if(REVISION_V18.equals(outer))return jointRevision(trafficPriorRevision(selected,sources),trafficLegacyRules(selected),trafficLegacySources(sources));
         if(REVISION_V17.equals(outer))return jointRevision(harPriorRevision(selected,sources),harLegacyRules(selected),harLegacySources(sources));
         if(REVISION_V16.equals(outer))return jointRevision(deliveryPriorRevision(selected,sources),deliveryLegacyRules(selected),deliveryLegacySources(sources));
         if(serpRevision(outer))return jointRevision(serpPriorRevision(outer,selected,sources),serpLegacyRules(outer,selected),serpLegacySources(sources));
@@ -360,6 +366,7 @@ final class StoredImportEvaluator {
         return REVISION_V7.equals(outer)||REVISION_V8.equals(outer)&&REVISION_V7.equals(v8LegacyRevision(selected,sources));
     }
     static String graphRevision(String outer,List<String> selected,List<SourceSnapshot> sources){
+        if(REVISION_V18.equals(outer))return graphRevision(trafficPriorRevision(selected,sources),trafficLegacyRules(selected),trafficLegacySources(sources));
         if(REVISION_V17.equals(outer))return graphRevision(harPriorRevision(selected,sources),harLegacyRules(selected),harLegacySources(sources));
         if(REVISION_V16.equals(outer))return graphRevision(deliveryPriorRevision(selected,sources),deliveryLegacyRules(selected),deliveryLegacySources(sources));
         if(serpRevision(outer))return graphRevision(serpPriorRevision(outer,selected,sources),serpLegacyRules(outer,selected),serpLegacySources(sources));
@@ -409,6 +416,7 @@ final class StoredImportEvaluator {
         var out=new HashSet<>(planSupported(v10LegacyRevision(selected,sources),v10LegacyRules(selected),sources));out.add(ElmoLeaderStoredEvaluator.RULE);return Set.copyOf(out);
     }
     static boolean ga4Revision(String revision,List<String> rules,List<SourceSnapshot> sources){
+        if(REVISION_V18.equals(revision))return ga4Revision(trafficPriorRevision(rules,sources),trafficLegacyRules(rules),trafficLegacySources(sources));
         if(REVISION_V17.equals(revision))return ga4Revision(harPriorRevision(rules,sources),harLegacyRules(rules),harLegacySources(sources));
         if(REVISION_V16.equals(revision))return ga4Revision(deliveryPriorRevision(rules,sources),deliveryLegacyRules(rules),deliveryLegacySources(sources));
         if(serpRevision(revision))return ga4Revision(serpPriorRevision(revision,rules,sources),serpLegacyRules(revision,rules),serpLegacySources(sources));
@@ -447,6 +455,7 @@ final class StoredImportEvaluator {
         return old.stream().anyMatch(CanonryWitnessEvaluator.SUPPORTED::contains)?REVISION_V6:effectiveLegacyRevision(old,legacy);
     }
     static boolean elmoLeaderRevision(String revision,List<String> rules,List<SourceSnapshot> sources){
+        if(REVISION_V18.equals(revision))return elmoLeaderRevision(trafficPriorRevision(rules,sources),trafficLegacyRules(rules),trafficLegacySources(sources));
         if(REVISION_V17.equals(revision))return elmoLeaderRevision(harPriorRevision(rules,sources),harLegacyRules(rules),harLegacySources(sources));
         if(REVISION_V16.equals(revision))return elmoLeaderRevision(deliveryPriorRevision(rules,sources),deliveryLegacyRules(rules),deliveryLegacySources(sources));
         if(serpRevision(revision))return elmoLeaderRevision(serpPriorRevision(revision,rules,sources),serpLegacyRules(revision,rules),serpLegacySources(sources));
@@ -456,7 +465,7 @@ final class StoredImportEvaluator {
     static boolean v11SelectionsAllowed(List<String> chosen,List<SourceSelection> selections){return browserSelectionsAllowed(REVISION_V11,chosen,selections);}
     static boolean browserSelectionsAllowed(String revision,List<String> chosen,List<SourceSelection> selections){
         if(!browserActivation(revision,chosen)||selections==null||selections.isEmpty()||selections.size()>13||
-            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES.contains(x.source())||HarImageResponseStoredEvaluator.SOURCE.equals(x.source())||SerpAdvancedStoredEvaluator.SOURCE.equals(x.source())||LighthouseDeliveryStoredEvaluator.SOURCE.equals(x.source()))||
+            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES_V17.contains(x.source())||HarImageResponseStoredEvaluator.SOURCE.equals(x.source())||SerpAdvancedStoredEvaluator.SOURCE.equals(x.source())||LighthouseDeliveryStoredEvaluator.SOURCE.equals(x.source()))||
             selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
             selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())return false;
         var old=browserLegacyRules(revision,chosen);
@@ -467,7 +476,7 @@ final class StoredImportEvaluator {
     }
     private static boolean legacySelectionsAllowed(List<String> old,List<SourceSelection> legacy){
         if(legacy.isEmpty())return false;
-        if(legacy.stream().anyMatch(x->BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())||LighthouseDeliveryStoredEvaluator.SOURCE.equals(x.source())||HarImageResponseStoredEvaluator.SOURCE.equals(x.source())))return false;
+        if(legacy.stream().anyMatch(x->BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())||LighthouseDeliveryStoredEvaluator.SOURCE.equals(x.source())||HarImageResponseStoredEvaluator.SOURCE.equals(x.source())||CanonryTrafficEventsStoredEvaluator.SOURCE.equals(x.source())))return false;
         if(old.contains(ElmoLeaderStoredEvaluator.RULE))return v10SelectionsAllowed(old,legacy);
         if(old.contains(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE))return v9SelectionsAllowed(old,legacy);
         var names=legacy.stream().map(SourceSelection::source).collect(java.util.stream.Collectors.toCollection(HashSet::new));
@@ -541,6 +550,8 @@ final class StoredImportEvaluator {
         return out;
     }
     static void validateV11Partition(Plan plan,List<Outcome> outcomes){
+        if(REVISION_V18.equals(plan.evaluatorRevision())){validateTrafficPartition(plan,outcomes);return;}
+        if(outcomes.stream().anyMatch(o->o.trafficOutcome()!=null||o.evidence().stream().anyMatch(r->CanonryTrafficEventsStoredEvaluator.SOURCE.equals(r.source())||CanonryTrafficEventsStoredEvaluator.KIND.equals(r.kind()))))throw invalid();
         if(REVISION_V17.equals(plan.evaluatorRevision())){validateHarPartition(plan,outcomes);return;}
         if(outcomes.stream().anyMatch(o->o.harOutcome()!=null||o.evidence().stream().anyMatch(r->HarImageResponseStoredEvaluator.SOURCE.equals(r.source())||HarImageResponseStoredEvaluator.KIND.equals(r.kind()))))throw invalid();
         var previous=new HashSet<EvidenceRef>();var browser=new HashSet<EvidenceRef>();var serp=new HashSet<EvidenceRef>();var delivery=new HashSet<EvidenceRef>();
@@ -581,8 +592,100 @@ final class StoredImportEvaluator {
         int serpCap=serpent?(((REVISION_V16.equals(plan.evaluatorRevision())||serpRevision(plan.evaluatorRevision()))&&currentSerpFamily(plan.ruleIds())?300:0)+((REVISION_V16.equals(plan.evaluatorRevision())||REVISION_V15.equals(plan.evaluatorRevision()))&&plan.ruleIds().contains("S-12")?100:0)):0;
         if(previous.size()>v11LegacyEvidenceLimit(plan)||browser.size()>(selected?200:0)||serp.size()>serpCap||delivery.size()>(REVISION_V16.equals(plan.evaluatorRevision())&&plan.sources().stream().anyMatch(x->LighthouseDeliveryStoredEvaluator.SOURCE.equals(x.source()))?100:0))throw invalid();
     }
+    static boolean currentTrafficFamily(List<String> rules){return rules!=null&&rules.contains(CanonryTrafficEventsStoredEvaluator.RULE);}
+    static boolean trafficRule(String revision,String rule){return REVISION_V18.equals(revision)&&CanonryTrafficEventsStoredEvaluator.RULE.equals(rule);}
+    static List<String> trafficLegacyRules(List<String> rules){return rules.stream().filter(x->!CanonryTrafficEventsStoredEvaluator.RULE.equals(x)).toList();}
+    static List<SourceSnapshot> trafficLegacySources(List<SourceSnapshot> sources){return sources.stream().filter(x->!CanonryTrafficEventsStoredEvaluator.SOURCE.equals(x.source())).toList();}
+    static String trafficPriorRevision(List<String> rules,List<SourceSnapshot> sources){
+        var old=trafficLegacyRules(rules);var legacy=trafficLegacySources(sources);
+        if(currentHarFamily(old))return REVISION_V17;
+        if(currentDeliveryFamily(old))return REVISION_V16;
+        String serp=currentSerpRevision(old);if(serp!=null)return serp;
+        return currentCanonryFamily(old)?REVISION_V13:canonryPriorRevision(old,legacy);
+    }
+    static boolean trafficSelectionsAllowed(List<String> rules,List<SourceSelection> selections){
+        if(!currentTrafficFamily(rules)||selections==null||selections.isEmpty()||selections.size()>17||
+            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES.contains(x.source()))||
+            selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
+            selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())return false;
+        var old=trafficLegacyRules(rules);var legacy=selections.stream().filter(x->!CanonryTrafficEventsStoredEvaluator.SOURCE.equals(x.source())).toList();
+        if(old.isEmpty())return legacy.isEmpty();
+        if(legacy.isEmpty())return false;
+        if(currentHarFamily(old))return harSelectionsAllowed(old,legacy);
+        if(legacy.stream().anyMatch(x->HarImageResponseStoredEvaluator.SOURCE.equals(x.source())))return false;
+        if(currentDeliveryFamily(old))return deliverySelectionsAllowed(old,legacy);
+        String serp=currentSerpRevision(old);if(serp!=null)return serpSelectionsAllowed(serp,old,legacy);
+        if(legacy.stream().anyMatch(x->SerpAdvancedStoredEvaluator.SOURCE.equals(x.source())))return false;
+        if(currentCanonryFamily(old))return canonrySelectionsAllowed(old,legacy);
+        String browser=currentBrowserRevision(old);return browser!=null?browserSelectionsAllowed(browser,old,legacy):legacySelectionsAllowed(old,legacy);
+    }
+    static Set<String> trafficPlanSupported(List<String> rules,List<SourceSnapshot> sources){
+        if(!trafficSelectionsAllowed(rules,sources.stream().map(x->new SourceSelection(x.source(),x.importId())).toList()))throw invalid();
+        var old=trafficLegacyRules(rules);var admitted=new HashSet<String>(CanonryTrafficEventsStoredEvaluator.SUPPORTED);
+        if(!old.isEmpty())admitted.addAll(planSupported(trafficPriorRevision(rules,sources),old,trafficLegacySources(sources)));
+        return Set.copyOf(admitted);
+    }
+    static Outcome trafficOutcome(String rule,CanonryTrafficEventsStoredEvaluator.Verified source){
+        var outcome=CanonryTrafficEventsStoredEvaluator.evaluate(rule,source);var refs=new ArrayList<EvidenceRef>();
+        for(var ref:outcome.evidence()){if(source==null)throw invalid();refs.add(new EvidenceRef(CanonryTrafficEventsStoredEvaluator.SOURCE,source.snapshot().importId(),ref.kind(),ref.ordinal()));}
+        return new Outcome(rule,"COMPLETED",outcome.verdict(),false,outcome.reasonCodes(),outcome.missingSources(),refs,
+            outcome.matchedEvidenceCount(),outcome.omittedEvidenceCount(),null,null,null,null,null,null,null,outcome);
+    }
+    private static Plan trafficPriorPlan(Plan plan){
+        var old=trafficLegacyRules(plan.ruleIds());var oldSources=trafficLegacySources(plan.sources());String prior=trafficPriorRevision(plan.ruleIds(),plan.sources());
+        var admitted=planSupported(prior,old,oldSources);
+        return new Plan(plan.planId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),plan.planHash(),plan.createdAt(),plan.expiresAt(),
+            old,oldSources,plan.maxAgeDays(),plan.importantUrlSha256(),old.stream().filter(admitted::contains).toList(),old.stream().filter(x->!admitted.contains(x)).toList(),
+            prior,plan.graphPolicies(),plan.witnessPolicies(),plan.jointPolicies(),plan.elmoLeaderPolicy());
+    }
+    private List<Outcome> evaluateTraffic(Plan plan,List<SourceData> receipts){
+        if(plan.sources().size()!=receipts.size()||!trafficSelectionsAllowed(plan.ruleIds(),plan.sources().stream().map(s->new SourceSelection(s.source(),s.importId())).toList()))throw invalid();
+        String graph=graphRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources());
+        if(elmoLeaderRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())!=(plan.elmoLeaderPolicy()!=null)||
+            jointRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())!=(plan.jointPolicies()!=null)||
+            !REVISION_V5.equals(graph)&&!REVISION_V6.equals(graph)&&!plan.graphPolicies().isEmpty()||!REVISION_V6.equals(graph)&&!plan.witnessPolicies().isEmpty())throw invalid();
+        var names=new HashSet<String>();var legacyData=new ArrayList<SourceData>();CanonryTrafficEventsStoredEvaluator.Verified traffic=null;
+        for(var d:receipts){
+            var ss=d.source();if(!plan.sources().contains(ss)||!names.add(ss.source())||!plan.configVersionId().equals(ss.configVersionId()))throw invalid();
+            if(CanonryTrafficEventsStoredEvaluator.SOURCE.equals(ss.source())){
+                traffic=d.canonryTrafficEvents();
+                if(traffic==null||d.receipt()!=null||d.workspaceId()==null||d.joint()!=null||d.lighthouse()!=null||d.ga4AiReferral()!=null||d.browserComparison()!=null||d.canonryPageFinding()!=null||d.serpAdvanced()!=null||d.lighthouseDelivery()!=null||d.harImageResponse()!=null||!canonryTrafficEventsSnapshot(traffic.snapshot()).equals(ss))throw invalid();
+                var ctx=traffic.context();
+                var expected=new CanonryTrafficEventsStoredEvaluator.Context(d.workspaceId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),ss.importId(),plan.createdAt(),plan.maxAgeDays(),ctx.expectedOriginSha256());
+                if(!expected.equals(ctx))throw invalid();
+            }else{
+                if(d.canonryTrafficEvents()!=null||ss.canonryTrafficEvents()!=null)throw invalid();legacyData.add(d);
+            }
+        }
+        var original=new HashMap<String,Outcome>();
+        if(!trafficLegacyRules(plan.ruleIds()).isEmpty())evaluate(trafficPriorPlan(plan),List.copyOf(legacyData)).forEach(x->original.put(x.ruleId(),x));
+        var verified=traffic;var result=plan.ruleIds().stream().map(id->trafficRule(plan.evaluatorRevision(),id)?trafficOutcome(id,verified):Objects.requireNonNull(original.get(id))).toList();
+        validateV11Partition(plan,result);return result;
+    }
+    private static void validateTrafficPartition(Plan plan,List<Outcome> outcomes){
+        var legacy=new ArrayList<Outcome>();int count=0;boolean seen=false;
+        var source=plan.sources().stream().filter(x->CanonryTrafficEventsStoredEvaluator.SOURCE.equals(x.source())).findFirst().orElse(null);
+        for(var o:outcomes){
+            if(trafficRule(plan.evaluatorRevision(),o.ruleId())){
+                if(seen||o.trafficOutcome()==null||o.complete()||!"COMPLETED".equals(o.status())||!Set.of("PARTIAL","NO_DATA").contains(o.verdict())||
+                    o.browserOutcome()!=null||o.canonryOutcome()!=null||o.serpOutcome()!=null||o.deliveryOutcome()!=null||o.harOutcome()!=null||o.witnessGroups()!=null||o.jointWitnessGroups()!=null||
+                    o.matchedEvidenceCount()!=o.evidence().size()||o.omittedEvidenceCount()!=0||o.evidence().size()>100)throw invalid();
+                seen=true;int last=0;
+                for(var ref:o.evidence()){
+                    if(source==null||!CanonryTrafficEventsStoredEvaluator.SOURCE.equals(ref.source())||!CanonryTrafficEventsStoredEvaluator.KIND.equals(ref.kind())||
+                        !source.importId().equals(ref.importId())||ref.ordinal()==null||ref.ordinal()<=last||ref.ordinal()>2000)throw invalid();
+                    last=ref.ordinal();count++;
+                }
+            }else{
+                if(o.trafficOutcome()!=null||o.evidence().stream().anyMatch(r->CanonryTrafficEventsStoredEvaluator.SOURCE.equals(r.source())||CanonryTrafficEventsStoredEvaluator.KIND.equals(r.kind())))throw invalid();
+                legacy.add(o);
+            }
+        }
+        if(!seen||count>(source==null?0:100)||legacy.size()!=trafficLegacyRules(plan.ruleIds()).size())throw invalid();
+        if(!legacy.isEmpty())validateV11Partition(trafficPriorPlan(plan),List.copyOf(legacy));
+    }
     static boolean currentHarFamily(List<String> rules){return rules!=null&&rules.contains(HarImageResponseStoredEvaluator.RULE);}
-    static boolean harRule(String revision,String rule){return REVISION_V17.equals(revision)&&HarImageResponseStoredEvaluator.RULE.equals(rule);}
+    static boolean harRule(String revision,String rule){return (REVISION_V18.equals(revision)||REVISION_V17.equals(revision))&&HarImageResponseStoredEvaluator.RULE.equals(rule);}
     static List<String> harLegacyRules(List<String> rules){return rules.stream().filter(x->!HarImageResponseStoredEvaluator.RULE.equals(x)).toList();}
     static List<SourceSnapshot> harLegacySources(List<SourceSnapshot> sources){return sources.stream().filter(x->!HarImageResponseStoredEvaluator.SOURCE.equals(x.source())).toList();}
     static String harPriorRevision(List<String> rules,List<SourceSnapshot> sources){
@@ -593,7 +696,7 @@ final class StoredImportEvaluator {
     }
     static boolean harSelectionsAllowed(List<String> rules,List<SourceSelection> selections){
         if(!currentHarFamily(rules)||selections==null||selections.isEmpty()||selections.size()>16||
-            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES.contains(x.source()))||
+            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES_V17.contains(x.source()))||
             selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
             selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())return false;
         var old=harLegacyRules(rules);var legacy=selections.stream().filter(x->!HarImageResponseStoredEvaluator.SOURCE.equals(x.source())).toList();
@@ -671,7 +774,7 @@ final class StoredImportEvaluator {
         if(!legacy.isEmpty())validateV11Partition(harPriorPlan(plan),List.copyOf(legacy));
     }
     static boolean currentDeliveryFamily(List<String> rules){return rules!=null&&rules.contains(LighthouseDeliveryStoredEvaluator.RULE);}
-    static boolean deliveryRule(String revision,String rule){return (REVISION_V17.equals(revision)||REVISION_V16.equals(revision))&&LighthouseDeliveryStoredEvaluator.RULE.equals(rule);}
+    static boolean deliveryRule(String revision,String rule){return (REVISION_V18.equals(revision)||REVISION_V17.equals(revision)||REVISION_V16.equals(revision))&&LighthouseDeliveryStoredEvaluator.RULE.equals(rule);}
     static List<String> deliveryLegacyRules(List<String> rules){return rules.stream().filter(x->!LighthouseDeliveryStoredEvaluator.RULE.equals(x)).toList();}
     static List<SourceSnapshot> deliveryLegacySources(List<SourceSnapshot> sources){return sources.stream().filter(x->!LighthouseDeliveryStoredEvaluator.SOURCE.equals(x.source())).toList();}
     static String deliveryPriorRevision(List<String> rules,List<SourceSnapshot> sources){
@@ -681,7 +784,7 @@ final class StoredImportEvaluator {
     }
     static boolean deliverySelectionsAllowed(List<String> rules,List<SourceSelection> selections){
         if(!currentDeliveryFamily(rules)||selections==null||selections.isEmpty()||selections.size()>15||
-            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES.contains(x.source())||HarImageResponseStoredEvaluator.SOURCE.equals(x.source()))||
+            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES_V17.contains(x.source())||HarImageResponseStoredEvaluator.SOURCE.equals(x.source()))||
             selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
             selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())return false;
         var old=deliveryLegacyRules(rules);var legacy=selections.stream().filter(x->!LighthouseDeliveryStoredEvaluator.SOURCE.equals(x.source())).toList();
@@ -738,9 +841,9 @@ final class StoredImportEvaluator {
     static boolean serpRevision(String revision){return REVISION_V14.equals(revision)||REVISION_V15.equals(revision);}
     static String currentSerpRevision(List<String> rules){return rules!=null&&rules.contains("S-12")?REVISION_V15:currentSerpFamily(rules)?REVISION_V14:null;}
     static Set<String> serpFamily(String revision){return REVISION_V15.equals(revision)?SerpAdvancedStoredEvaluator.SUPPORTED_V15:REVISION_V14.equals(revision)?SerpAdvancedStoredEvaluator.SUPPORTED:Set.of();}
-    static boolean serpRule(String revision,String rule){return (REVISION_V17.equals(revision)||REVISION_V16.equals(revision))?SerpAdvancedStoredEvaluator.SUPPORTED_V15.contains(rule):serpFamily(revision).contains(rule);}
-    static boolean serpGroupRule(String revision,String rule){return (REVISION_V17.equals(revision)||REVISION_V16.equals(revision)||serpRevision(revision))&&SerpAdvancedStoredEvaluator.SUPPORTED.contains(rule);}
-    static boolean serpPositionRule(String revision,String rule){return (REVISION_V17.equals(revision)||REVISION_V16.equals(revision)||REVISION_V15.equals(revision))&&"S-12".equals(rule);}
+    static boolean serpRule(String revision,String rule){return (REVISION_V18.equals(revision)||REVISION_V17.equals(revision)||REVISION_V16.equals(revision))?SerpAdvancedStoredEvaluator.SUPPORTED_V15.contains(rule):serpFamily(revision).contains(rule);}
+    static boolean serpGroupRule(String revision,String rule){return (REVISION_V18.equals(revision)||REVISION_V17.equals(revision)||REVISION_V16.equals(revision)||serpRevision(revision))&&SerpAdvancedStoredEvaluator.SUPPORTED.contains(rule);}
+    static boolean serpPositionRule(String revision,String rule){return (REVISION_V18.equals(revision)||REVISION_V17.equals(revision)||REVISION_V16.equals(revision)||REVISION_V15.equals(revision))&&"S-12".equals(rule);}
     static List<String> serpLegacyRules(List<String> rules){return serpLegacyRules(REVISION_V14,rules);}
     static List<String> serpLegacyRules(String revision,List<String> rules){return rules.stream().filter(x->!serpFamily(revision).contains(x)).toList();}
     static List<SourceSnapshot> serpLegacySources(List<SourceSnapshot> sources){return sources.stream().filter(x->!SerpAdvancedStoredEvaluator.SOURCE.equals(x.source())).toList();}
@@ -752,7 +855,7 @@ final class StoredImportEvaluator {
     static boolean serpSelectionsAllowed(List<String> rules,List<SourceSelection> selections){return serpSelectionsAllowed(REVISION_V14,rules,selections);}
     static boolean serpSelectionsAllowed(String revision,List<String> rules,List<SourceSelection> selections){
         if(!serpRevision(revision)||!(REVISION_V15.equals(revision)?rules!=null&&rules.contains("S-12"):currentSerpFamily(rules))||selections==null||selections.isEmpty()||selections.size()>14||
-            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES.contains(x.source())||HarImageResponseStoredEvaluator.SOURCE.equals(x.source())||LighthouseDeliveryStoredEvaluator.SOURCE.equals(x.source()))||
+            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES_V17.contains(x.source())||HarImageResponseStoredEvaluator.SOURCE.equals(x.source())||LighthouseDeliveryStoredEvaluator.SOURCE.equals(x.source()))||
             selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
             selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())return false;
         var old=serpLegacyRules(revision,rules);var legacy=selections.stream().filter(x->!SerpAdvancedStoredEvaluator.SOURCE.equals(x.source())).toList();
@@ -770,7 +873,7 @@ final class StoredImportEvaluator {
     static Outcome serpOutcome(String rule,SerpAdvancedStoredEvaluator.Verified source){return serpOutcome(REVISION_V14,rule,source);}
     static Outcome serpOutcome(String revision,String rule,SerpAdvancedStoredEvaluator.Verified source){
         if(!serpRule(revision,rule))throw invalid();
-        var outcome=REVISION_V15.equals(revision)||REVISION_V16.equals(revision)||REVISION_V17.equals(revision)?SerpAdvancedStoredEvaluator.evaluateV15(rule,source):SerpAdvancedStoredEvaluator.evaluate(rule,source);var refs=new ArrayList<EvidenceRef>();
+        var outcome=REVISION_V15.equals(revision)||REVISION_V16.equals(revision)||REVISION_V17.equals(revision)||REVISION_V18.equals(revision)?SerpAdvancedStoredEvaluator.evaluateV15(rule,source):SerpAdvancedStoredEvaluator.evaluate(rule,source);var refs=new ArrayList<EvidenceRef>();
         for(var ref:outcome.evidence()){if(source==null)throw invalid();refs.add(new EvidenceRef(SerpAdvancedStoredEvaluator.SOURCE,source.snapshot().importId(),ref.kind(),ref.ordinal()));}
         return new Outcome(rule,"COMPLETED",outcome.verdict(),false,outcome.reasonCodes(),outcome.missingSources(),refs,
             outcome.matchedEvidenceCount(),outcome.omittedEvidenceCount(),null,null,null,null,outcome);
@@ -806,11 +909,12 @@ final class StoredImportEvaluator {
         var verified=serp;var result=plan.ruleIds().stream().map(id->serpRule(plan.evaluatorRevision(),id)?serpOutcome(plan.evaluatorRevision(),id,verified):Objects.requireNonNull(original.get(id))).toList();
         validateV11Partition(plan,result);return result;
     }
-    static boolean extendedRevision(String revision){return REVISION_V17.equals(revision)||REVISION_V16.equals(revision)||serpRevision(revision)||REVISION_V13.equals(revision)||browserRevision(revision);}
-    static boolean canonryRule(String revision,String rule){return (REVISION_V13.equals(revision)||REVISION_V17.equals(revision)||REVISION_V16.equals(revision)||serpRevision(revision))&&CanonryPageFindingStoredEvaluator.SUPPORTED.contains(rule);}
+    static boolean extendedRevision(String revision){return REVISION_V18.equals(revision)||REVISION_V17.equals(revision)||REVISION_V16.equals(revision)||serpRevision(revision)||REVISION_V13.equals(revision)||browserRevision(revision);}
+    static boolean canonryRule(String revision,String rule){return (REVISION_V18.equals(revision)||REVISION_V13.equals(revision)||REVISION_V17.equals(revision)||REVISION_V16.equals(revision)||serpRevision(revision))&&CanonryPageFindingStoredEvaluator.SUPPORTED.contains(rule);}
     static boolean currentCanonryFamily(List<String> rules){return rules!=null&&rules.stream().anyMatch(x->x!=null&&CanonryPageFindingStoredEvaluator.SUPPORTED.contains(x));}
     static List<String> canonryLegacyRules(List<String> rules){return rules.stream().filter(x->!CanonryPageFindingStoredEvaluator.SUPPORTED.contains(x)).toList();}
     static String effectiveBrowserRevision(String revision,List<String> rules){
+        if(REVISION_V18.equals(revision))return effectiveBrowserRevision(REVISION_V17,trafficLegacyRules(rules));
         if(REVISION_V17.equals(revision))return currentBrowserRevision(canonryLegacyRules(serpLegacyRules(REVISION_V15,deliveryLegacyRules(harLegacyRules(rules)))));
         if(REVISION_V16.equals(revision))return currentBrowserRevision(canonryLegacyRules(serpLegacyRules(REVISION_V15,deliveryLegacyRules(rules))));
         if(serpRevision(revision))return currentBrowserRevision(canonryLegacyRules(serpLegacyRules(revision,rules)));
@@ -834,7 +938,7 @@ final class StoredImportEvaluator {
     }
     static boolean canonrySelectionsAllowed(List<String> chosen,List<SourceSelection> selections){
         if(!currentCanonryFamily(chosen)||selections==null||selections.isEmpty()||selections.size()>13||
-            selections.stream().anyMatch(s->s==null||s.importId()==null||s.source()==null||!SOURCES.contains(s.source())||HarImageResponseStoredEvaluator.SOURCE.equals(s.source())||SerpAdvancedStoredEvaluator.SOURCE.equals(s.source())||LighthouseDeliveryStoredEvaluator.SOURCE.equals(s.source()))||
+            selections.stream().anyMatch(s->s==null||s.importId()==null||s.source()==null||!SOURCES_V17.contains(s.source())||HarImageResponseStoredEvaluator.SOURCE.equals(s.source())||SerpAdvancedStoredEvaluator.SOURCE.equals(s.source())||LighthouseDeliveryStoredEvaluator.SOURCE.equals(s.source()))||
             selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
             selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())return false;
         var old=canonryLegacyRules(chosen);String browser=currentBrowserRevision(old);

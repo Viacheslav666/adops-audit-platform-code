@@ -3,14 +3,14 @@ import {catalogFixture} from './test-fixture';
 import {parseCatalog,type Catalog} from './model';
 import {parseEvaluationPathsV2} from './evaluationPathsV2';
 import {v6RuleIds} from './liveAiRobotsPolicy';
-import {supportedStoredRulesV17,planRequest,evaluatorForPlan,supportedForPlan,type SourceSelection} from './storedImport';
+import {supportedStoredRulesV18,planRequest,evaluatorForPlan,supportedForPlan,type SourceSelection} from './storedImport';
 import {buildStoredPreset,currentStoredPaths,presetSections,presetAdvisory,presetCommitment,F17_BLOCKER,CANONRY_BLOCKER,type PresetCapability,type PresetSelector,type PresetTransitions} from './storedPreset';
-const stored:string[]=[...supportedStoredRulesV17].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1'].sort();
+const stored:string[]=[...supportedStoredRulesV18].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1'].sort();
 const known=[...union,...Array.from({length:184-union.length},(_,i)=>'X-'+(1000+i))];
 // All test sections/titles synthetic, not a catalog export. Literal ALL is a distinct section.
 const catalog=parseCatalog({...catalogFixture,rules:catalogFixture.rules.map((r,i)=>({...r,id:known[i]!,section:i%3===0?'ALL':i%3===1?'Synthetic alpha':'Synthetic beta',title:'Synthetic '+(i+1)}))});
 const value=parseEvaluationPathsV2({catalogVersionId:catalog.version,totalRules:184,supportedEvaluationPaths:union,supportedEvaluationPathCount:union.length,
- liveHttp:{revision:'live-http-audit-v6',ruleIds:live,requiresExplicitEnablement:true},storedImport:{revision:'stored-import-evaluator-v17',ruleIds:stored,requiresStoredEvidence:true},fullRuleCompletionAssumed:false,contractRevision:'evaluation-paths-v2',
+ liveHttp:{revision:'live-http-audit-v6',ruleIds:live,requiresExplicitEnablement:true},storedImport:{revision:'stored-import-evaluator-v18',ruleIds:stored,requiresStoredEvidence:true},fullRuleCompletionAssumed:false,contractRevision:'evaluation-paths-v2',
  storedGeoSample:{revision:'elmo-local-observed-sample-v1',ruleIds:['M-V1'],requiresStoredEvidence:true,authorizesMetricPass:false}},catalog);
 const paths:PresetCapability={kind:'ready',value,catalog,generation:1};
 const empty:PresetTransitions={elmoChoice:'',elmoManual:'',leaderHashes:'',canonryChoice:'',canonryManual:''};
@@ -91,4 +91,12 @@ describe('UI10 exact catalog-driven additive preset, advisory only',()=>{
   expect(presetCommitment({a:1,b:2})).toBe(presetCommitment({b:2,a:1}));expect(presetCommitment({a:undefined})).not.toBe(presetCommitment({}));expect(presetCommitment({a:null})).not.toBe(presetCommitment({a:undefined}));
   const circular:Record<string,unknown>={};circular.self=circular;expect(()=>presetCommitment(circular)).toThrow();expect(()=>presetCommitment(new Date())).toThrow()
  })
+ it('V18 capability adds only the rule, never the source; advisory remains unformed until explicit compatible source, detail generation changes commitment',()=>{
+  const existing=['M-07'],trafficSelector:PresetSelector={section:{kind:'section',value:catalog.rules.find(r=>r.id==='M-65')!.section},mode:'ALL',strategy:'STORED_PATH_ONLY'},preview=buildStoredPreset(catalog,paths,trafficSelector,existing,empty);
+  expect(preview.includedIds).toContain('M-65');expect(preview.previousIds).toEqual(existing);
+  const none:SourceSelection[]=[],traffic:SourceSelection={source:'CANONRY_TRAFFIC_EVENTS_OWNER',importId:uuid};
+  const missing=presetAdvisory(none,['M-65'],ids=>planRequest(cfg,ids,none,30,[],known));expect(missing.revision).toBe('stored-import-evaluator-v18');expect(missing.requestFormed).toBe(false);
+  const chosen=presetAdvisory([traffic],['M-65'],ids=>planRequest(cfg,ids,[traffic],30,[],known));expect(chosen.requestFormed).toBe(true);
+  const state={choice:uuid,detailGeneration:'generation:1',verified:{source:'CANONRY_TRAFFIC_EVENTS_OWNER',importId:uuid}};expect(presetCommitment(state)).not.toBe(presetCommitment({...state,detailGeneration:'generation:2'}));expect(presetCommitment(state)).not.toBe(presetCommitment({...state,verified:null}))
+ });
 });

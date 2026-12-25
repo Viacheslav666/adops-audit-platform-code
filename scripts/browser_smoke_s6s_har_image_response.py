@@ -226,6 +226,6 @@ with sync_playwright() as pw:
         viewer=True;reselect();open_stored();expect(stored.get_by_text("Режим чтения: локальные планы и запуски создаёт только владелец.",exact=True)).to_be_visible(timeout=20000);expect(chooser).to_have_count(0);expect(prepare).to_have_count(0)
         stored.get_by_role("button",name=re.compile(re.escape(rid)+"$")).click();expect(result.get_by_role("heading",name="Доказательства (6)",exact=True)).to_be_visible(timeout=20000)
         assert len(uploads)==len(commits)==5 and len(plans)==4 and len(runs)==5 and runs[0]==runs[1] and read(run_path)["total"]==4 and not blocked and not leaks
-        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==89 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
+        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==90 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
         print("Browser S6s actual local API V17 synthetic retimed HAR derivative + V16 delivery, exact sealed stale source, empty/missing, frozen F5, masked UI8 export; mocked viewer UI only; no provider or target navigation.")
     finally:browser.close()
