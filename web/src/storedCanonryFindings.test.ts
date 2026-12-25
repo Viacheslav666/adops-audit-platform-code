@@ -1,8 +1,9 @@
 import {describe,it,expect} from 'vitest';
 import {type Receipt,type ImportRun,type Connection,type Issue,type Page} from './canonry';
+import {serpMissingFor,serpUnavailable} from './storedSerpAdvanced';
 import type {Project} from './s1';
 import {verifyCanonryFindingImport,pinnedCanonryFinding,deriveCanonryFindings,canonicalFindingId,canonryFindingRules,resolveCanonryFindingGroups,instantNanos,canonryFindingNoWitness,canonryFindingUnavailable} from './storedCanonryFindings';
-import {parsePlan,parseRule,planRequest,validateSnapshot,savePending,evaluatorV13,evaluatorV12,evaluatorV1,evaluatorForPlan,type SourceSnapshot,type StoredRule,type StoredPlan,type StoredRun,type StoredEvidence} from './storedImport';
+import {parsePlan,parseRule,planRequest,validateSnapshot,savePending,evaluatorV13,evaluatorV14,evaluatorV12,evaluatorV1,evaluatorForPlan,type SourceSnapshot,type StoredRule,type StoredPlan,type StoredRun,type StoredEvidence} from './storedImport';
 const w='10000000-0000-0000-0000-000000000001',p='20000000-0000-0000-0000-000000000001',c='30000000-0000-0000-0000-000000000001',cv='40000000-0000-0000-0000-000000000001',id='50000000-0000-0000-0000-000000000001',created='2026-12-23T12:00:00Z',fetched='2026-12-23T12:00:02Z',finished='2026-12-23T12:00:03Z',sha='a'.repeat(64),signal=new AbortController().signal;
 const connection:Connection={available:true,connectorId:c,sourceVersion:'v7.200.0',providerProjectId:'project-1',providerProjectName:'project-name',expectedDomain:'example.com',configVersionId:cv,bindingRevision:sha,blockers:[]};
 const project:Project={id:p,workspaceId:w,configVersionId:cv,createdAt:created,configVersion:1,name:'Synthetic',config:{siteUrl:'https://example.com/',market:'RU',language:'ru',device:'DESKTOP',timezone:'UTC',maxPages:100,maxDepth:2}};
@@ -58,3 +59,5 @@ describe('V044 retained exact page-finding groups, no provider semantics',()=>{
   expect(planRequest(cv,['M-76','M-23'],[{source:'BROWSER_COMPARISON_REPORT',importId:id}],30,[],known).ruleIds).toEqual(['M-76','M-23']);
  });
 });
+
+it('V14 missing SERP preserves exact V13 Canonry paired evidence and verified prior source',async()=>{const imported=await verifyCanonryFindingImport(await sample(),p,'example.com'),plan={...planOf([...canonryFindingRules,'N-44']),evaluatorRevision:evaluatorV14},r=pinnedCanonryFinding(source,imported,p,cv,planAt,30)!,x=resultOf(r,plan),noSerp:StoredRule={ruleId:'N-44',status:'COMPLETED',verdict:'NO_DATA',complete:false,reasonCodes:[serpUnavailable],missingSources:serpMissingFor('N-44',serpUnavailable),evidenceIds:[],matchedEvidenceCount:0,omittedEvidenceCount:0,authorizesMetricPass:false,serpWitnessGroups:[]},rules=[...x.rules,noSerp],run:StoredRun={...x.run,evaluatorRevision:evaluatorV14,selected:4,executionCounts:{COMPLETED:4},verdictCounts:{PARTIAL:3,NO_DATA:1},coverage:{numerator:0,denominator:4,value:0}};expect(validateSnapshot(run,parsePlan(plan,p,[...known,'N-44']),rules,x.evidence,undefined,undefined,undefined,undefined,undefined,undefined,imported).rules).toEqual(rules)});

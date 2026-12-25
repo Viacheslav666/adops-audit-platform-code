@@ -294,6 +294,10 @@ jobs:
         env:
           ADOPS_CANONRY_PAGE_FINDING_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6o_canonry_page_findings.py
+      - name: S6p stored owner-held SERP Advanced retained witnesses through local API (synthetic fixture only)
+        env:
+          ADOPS_SERP_ADVANCED_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6p_serp_advanced.py
       - name: S3o owner-held masked SERP Advanced import through local API (synthetic fixture only)
         env:
           ADOPS_SERP_ADVANCED_IMPORT_UI_SMOKE: fixture

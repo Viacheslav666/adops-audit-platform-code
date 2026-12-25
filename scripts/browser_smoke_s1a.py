@@ -88,7 +88,7 @@ with sync_playwright() as pw:
         expect(details.get_by_text("Обслуживание завершено частично", exact=True)).to_be_visible(timeout=30000)
         expect(details.get_by_text("Пропущено · Нет данных", exact=False)).to_be_visible()
         expect(details.get_by_text("Информативных проверок: 0 из 1.", exact=False)).to_be_visible()
-        expect(page.get_by_text("Реализован путь оценки: 83 из 184", exact=True)).to_be_visible(timeout=20000)
+        expect(page.get_by_text("Реализован путь оценки: 86 из 184", exact=True)).to_be_visible(timeout=20000)
         page.set_viewport_size({"width":390,"height":844})
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Horizontal page overflow"
         screenshot = os.environ.get("ADOPS_SMOKE_SCREENSHOT")

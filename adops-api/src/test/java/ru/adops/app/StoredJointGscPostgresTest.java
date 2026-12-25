@@ -483,6 +483,34 @@ class StoredJointGscPostgresTest {
         }
         var retainedV13Old=stored.evidence(ws,p,VIEWER,v13Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"BROWSER_COMPARISON_REPORT".equals(e.path("source").asText())&&!"CANONRY".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
         assertEquals(oldEvidence,retainedV13Old);
+
+        // V14 positive masked SERP source + true V13 shared Canonry, V12 browser and V10/V9/V8/V7/V6.
+        UUID serpId=StagingDatabaseRolesPostgresTest.seedV046Serp(db.getDataSource(),ws,p,cfg,OWNER,"fresh");
+        var v14Sources=new ArrayList<>(v13Sources);v14Sources.add(sel("SERP_ADVANCED_OWNER",serpId));
+        var v14Rules=new ArrayList<>(v13Rules);v14Rules.addAll(List.of("N-44","N-45","N-46"));
+        var v14=stored.createPlan(ws,p,OWNER,cfg,CAT,v14Rules,v14Sources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v14",v14.evaluatorRevision());
+        assertEquals("stored-import-evaluator-v13",scoped(ws,()->db.queryForObject("SELECT s6p_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v14.planId())));
+        assertEquals("stored-import-evaluator-v12",scoped(ws,()->db.queryForObject("SELECT s6p_browser_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v14.planId())));
+        assertEquals("stored-import-evaluator-v10",scoped(ws,()->db.queryForObject("SELECT s6m_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v14.planId())));
+        assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v14.planId())));
+        String v14Key=key();var v14Run=stored.launch(ws,p,OWNER,v14.planId(),v14.planHash(),v14Key,evaluator::evaluate);
+        assertEquals(Boolean.TRUE,scoped(ws,()->db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,v14Run.runId())));
+        var v14Rows=rules(v14Run.runId());assertEquals(new HashSet<>(v14Rules),v14Rows.keySet());
+        for(String rule:List.of("N-44","N-45","N-46"))assertEquals("PARTIAL",v14Rows.get(rule).verdict(),rule);
+        for(String rule:v13Rules){
+            var before=v13Rows.get(rule);var after=v14Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.reasonCodes(),after.reasonCodes(),rule);assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var priorV13Evidence=stored.evidence(ws,p,VIEWER,v13Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
+        var retainedV14Old=stored.evidence(ws,p,VIEWER,v14Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"SERP_ADVANCED_OWNER".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
+        assertEquals(priorV13Evidence,retainedV14Old);
+        assertEquals(v14Run.runId(),stored.launch(ws,p,OWNER,v14.planId(),v14.planHash(),v14Key,(a,b)->{throw new AssertionError("V14 replay must not reevaluate");}).runId());
+
         assertEquals(v13Run.runId(),stored.launch(ws,p,OWNER,v13.planId(),v13.planHash(),v13Key,(a,b)->{throw new AssertionError("V13 replay must not reevaluate");}).runId());
 
         assertEquals(v12Run.runId(),stored.launch(ws,p,OWNER,v12.planId(),v12.planHash(),v12Key,(a,b)->{throw new AssertionError("V12 replay must not reevaluate");}).runId());

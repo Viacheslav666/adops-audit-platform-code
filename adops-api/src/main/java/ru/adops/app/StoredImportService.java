@@ -25,7 +25,10 @@ final class StoredImportService {
         Instant createdAt,Instant expiresAt,String mode,List<String> ruleIds,List<? extends SourceProjection> sources,
         int maxAgeDays,List<String> importantUrlSha256,List<String> supportedRuleIds,List<String> unsupportedRuleIds,@JsonInclude(JsonInclude.Include.NON_NULL) String evaluatorRevision,@JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> graphPolicies){this(planId,planHash,projectId,configVersionId,catalogVersionId,createdAt,expiresAt,mode,ruleIds,sources,maxAgeDays,importantUrlSha256,supportedRuleIds,unsupportedRuleIds,evaluatorRevision,graphPolicies,null);}
     }
-    sealed interface SourceProjection permits SourceView,LighthouseSourceView,Ga4AiReferralSourceView,BrowserComparisonSourceView{}
+    sealed interface SourceProjection permits SourceView,LighthouseSourceView,Ga4AiReferralSourceView,BrowserComparisonSourceView,SerpAdvancedSourceView{}
+    record SerpAdvancedSourceView(SerpAdvancedStoredEvaluator.Snapshot snapshot) implements SourceProjection{
+        @com.fasterxml.jackson.annotation.JsonValue public SerpAdvancedStoredEvaluator.Snapshot wire(){return snapshot;}
+    }
     record BrowserComparisonSourceView(BrowserComparisonStoredEvaluator.Snapshot snapshot) implements SourceProjection{
         @com.fasterxml.jackson.annotation.JsonValue public BrowserComparisonStoredEvaluator.Snapshot wire(){return snapshot;}
     }
@@ -58,7 +61,8 @@ final class StoredImportService {
       @JsonInclude(JsonInclude.Include.NON_NULL) String sessionMedium,@JsonInclude(JsonInclude.Include.NON_NULL) Boolean confirmSingleWebHostname,@JsonInclude(JsonInclude.Include.NON_NULL) Boolean confirmOnlyDeclaredFilters,
       @JsonInclude(JsonInclude.Include.NON_NULL) String thresholding,@JsonInclude(JsonInclude.Include.NON_NULL) String sampling){this(source,importId,configVersionId,sourceVersion,normalizerRevision,bindingRevision,normalizedSha256,importedAt,observationAt,ageBasis,freshness,sourceTrust,propertySha256,expectedDomain,searchType,scope,startDate,endDate,ownerDeclaredFinal,propertyKind,country,device,attribution,propertyIdSha256,originSha256,expectedOrigin,propertyTimezone,sessionSource,sessionMedium,confirmSingleWebHostname,confirmOnlyDeclaredFilters,thresholding,sampling,null,null,null,null,null,null,null);}
     }
-    record EvidenceView(UUID evidenceId,String source,UUID importId,String normalizedSha256,String kind,Integer ordinal,@JsonInclude(JsonInclude.Include.NON_NULL) String sourceTrust,@JsonInclude(JsonInclude.Include.NON_NULL) JsonNode analyticsRow,@JsonInclude(JsonInclude.Include.NON_NULL) JsonNode graphRow,@JsonInclude(JsonInclude.Include.NON_NULL) JsonNode jointRow,@JsonInclude(JsonInclude.Include.NON_NULL) LighthouseStoredEvaluator.Resource lighthouseResource,@JsonInclude(JsonInclude.Include.NON_NULL) LighthouseStoredEvaluator.AuditMeta lighthouseAudit,@JsonInclude(JsonInclude.Include.NON_NULL) Ga4AiReferralStoredEvaluator.EvidenceRow ga4AiReferralRow,@JsonInclude(JsonInclude.Include.NON_NULL) BrowserComparisonStoredEvaluator.BrowserProfile browserProfile){
+    record EvidenceView(UUID evidenceId,String source,UUID importId,String normalizedSha256,String kind,Integer ordinal,@JsonInclude(JsonInclude.Include.NON_NULL) String sourceTrust,@JsonInclude(JsonInclude.Include.NON_NULL) JsonNode analyticsRow,@JsonInclude(JsonInclude.Include.NON_NULL) JsonNode graphRow,@JsonInclude(JsonInclude.Include.NON_NULL) JsonNode jointRow,@JsonInclude(JsonInclude.Include.NON_NULL) LighthouseStoredEvaluator.Resource lighthouseResource,@JsonInclude(JsonInclude.Include.NON_NULL) LighthouseStoredEvaluator.AuditMeta lighthouseAudit,@JsonInclude(JsonInclude.Include.NON_NULL) Ga4AiReferralStoredEvaluator.EvidenceRow ga4AiReferralRow,@JsonInclude(JsonInclude.Include.NON_NULL) BrowserComparisonStoredEvaluator.BrowserProfile browserProfile,@JsonInclude(JsonInclude.Include.NON_NULL) SerpAdvancedStoredEvaluator.SerpRow serpRow){
+        EvidenceView(UUID evidenceId,String source,UUID importId,String normalizedSha256,String kind,Integer ordinal,String sourceTrust,JsonNode analyticsRow,JsonNode graphRow,JsonNode jointRow,LighthouseStoredEvaluator.Resource lighthouseResource,LighthouseStoredEvaluator.AuditMeta lighthouseAudit,Ga4AiReferralStoredEvaluator.EvidenceRow ga4AiReferralRow,BrowserComparisonStoredEvaluator.BrowserProfile browserProfile){this(evidenceId,source,importId,normalizedSha256,kind,ordinal,sourceTrust,analyticsRow,graphRow,jointRow,lighthouseResource,lighthouseAudit,ga4AiReferralRow,browserProfile,null);}
         EvidenceView(UUID evidenceId,String source,UUID importId,String normalizedSha256,String kind,Integer ordinal,String sourceTrust,JsonNode analyticsRow,JsonNode graphRow,JsonNode jointRow,LighthouseStoredEvaluator.Resource lighthouseResource,LighthouseStoredEvaluator.AuditMeta lighthouseAudit,Ga4AiReferralStoredEvaluator.EvidenceRow ga4AiReferralRow){this(evidenceId,source,importId,normalizedSha256,kind,ordinal,sourceTrust,analyticsRow,graphRow,jointRow,lighthouseResource,lighthouseAudit,ga4AiReferralRow,null);}
         EvidenceView(UUID evidenceId,String source,UUID importId,String normalizedSha256,String kind,Integer ordinal,String sourceTrust,JsonNode analyticsRow,JsonNode graphRow,JsonNode jointRow,LighthouseStoredEvaluator.Resource lighthouseResource,LighthouseStoredEvaluator.AuditMeta lighthouseAudit){
             this(evidenceId,source,importId,normalizedSha256,kind,ordinal,sourceTrust,analyticsRow,graphRow,jointRow,lighthouseResource,lighthouseAudit,null);
@@ -78,7 +82,7 @@ final class StoredImportService {
         UUID config=uuid(raw,"configVersionId");String catalog=str(raw,"catalogVersionId",128);
         List<String> rules=PlanOnlyValidation.ids(strings(raw,"ruleIds",184,64));
         String currentBrowserRevision=StoredImportEvaluator.currentBrowserRevision(rules);
-        boolean v11=currentBrowserRevision!=null,v13=StoredImportEvaluator.currentCanonryFamily(rules);
+        boolean v11=currentBrowserRevision!=null,v13=StoredImportEvaluator.currentCanonryFamily(rules),v14=StoredImportEvaluator.currentSerpFamily(rules);
         boolean v10=rules.contains(ElmoLeaderStoredEvaluator.RULE);
         if(v10!=hasLeader)throw bad();
         ElmoLeaderStoredEvaluator.Policy leader=null;
@@ -87,16 +91,16 @@ final class StoredImportService {
         boolean v8=rules.stream().anyMatch(LighthouseStoredEvaluator.SUPPORTED::contains);
         boolean v7=rules.stream().anyMatch(GscJointStoredEvaluator.SUPPORTED::contains);
         if(!v7&&hasJointPolicies)throw invalidJoint();
-        var input=array(raw,"sourceImports",v13||v11?13:v9?12:v8?11:v7?10:9);if(input.isEmpty())throw bad();
+        var input=array(raw,"sourceImports",v14?14:v13||v11?13:v9?12:v8?11:v7?10:9);if(input.isEmpty())throw bad();
         List<SourceSelection> sources=new ArrayList<>();Set<String> seen=new HashSet<>();Set<UUID> ga4Ids=new HashSet<>();
         for(var s:input){exact(s,"source","importId");String source=str(s,"source",32);
-            if(!SOURCES.contains(source)||!seen.add(source)||!v11&&BrowserComparisonStoredEvaluator.SOURCE.equals(source)||!v8&&LighthouseStoredEvaluator.SOURCE.equals(source)||!v9&&Ga4AiReferralStoredEvaluator.SOURCE.equals(source))throw bad();if(!v7&&GscJointStoredEvaluator.SOURCE.equals(source))throw invalidJoint();
+            if(!SOURCES.contains(source)||!seen.add(source)||!v14&&SerpAdvancedStoredEvaluator.SOURCE.equals(source)||!v11&&BrowserComparisonStoredEvaluator.SOURCE.equals(source)||!v8&&LighthouseStoredEvaluator.SOURCE.equals(source)||!v9&&Ga4AiReferralStoredEvaluator.SOURCE.equals(source))throw bad();if(!v7&&GscJointStoredEvaluator.SOURCE.equals(source))throw invalidJoint();
             UUID id=uuid(s,"importId");if(source.startsWith("GA4_")&&!ga4Ids.add(id))throw bad();sources.add(new SourceSelection(source,id));}
-        if(v13&&!StoredImportEvaluator.canonrySelectionsAllowed(rules,sources)||!v13&&v11&&!StoredImportEvaluator.browserSelectionsAllowed(currentBrowserRevision,rules,sources))throw new Problem(400,"INVALID_STORED_PLAN");
-        if(!v13&&!v11&&(v10&&!StoredImportEvaluator.v10SelectionsAllowed(rules,sources)||v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,sources)))throw bad();
+        if(v14&&!StoredImportEvaluator.serpSelectionsAllowed(rules,sources)||!v14&&(v13&&!StoredImportEvaluator.canonrySelectionsAllowed(rules,sources)||!v13&&v11&&!StoredImportEvaluator.browserSelectionsAllowed(currentBrowserRevision,rules,sources)))throw new Problem(400,"INVALID_STORED_PLAN");
+        if(!v14&&!v13&&!v11&&(v10&&!StoredImportEvaluator.v10SelectionsAllowed(rules,sources)||v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,sources)))throw bad();
         boolean v6=rules.stream().anyMatch(CanonryWitnessEvaluator.SUPPORTED::contains);
         boolean v5=seen.contains("CANONRY_GRAPH")||rules.stream().anyMatch(CanonryGraphEvaluator.SUPPORTED::contains);
-        if(!v5&&!v6&&(hasGraphPolicies||sources.stream().filter(x->!GscJointStoredEvaluator.SOURCE.equals(x.source())&&!LighthouseStoredEvaluator.SOURCE.equals(x.source())&&!Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source())&&!BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())).count()>8))throw bad();
+        if(!v5&&!v6&&(hasGraphPolicies||sources.stream().filter(x->!GscJointStoredEvaluator.SOURCE.equals(x.source())&&!LighthouseStoredEvaluator.SOURCE.equals(x.source())&&!Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source())&&!BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())&&!SerpAdvancedStoredEvaluator.SOURCE.equals(x.source())).count()>8))throw bad();
         GraphPolicies parsed=v6&&hasGraphPolicies?graphPoliciesV6(raw,rules):new GraphPolicies(hasGraphPolicies?graphPolicies(raw,rules):List.of(),List.of());
         List<CanonryGraphEvaluator.Policy> graphPolicies=parsed.previous();
         var age=raw.get("maxAgeDays");if(!age.isIntegralNumber()||!age.canConvertToInt()||age.intValue()<1||age.intValue()>90)throw bad();
@@ -104,7 +108,7 @@ final class StoredImportService {
         if(hashes.stream().anyMatch(x->!x.matches("[a-f0-9]{64}"))||new HashSet<>(hashes).size()!=hashes.size())throw bad();
         var orderedSources=sources.stream().sorted(Comparator.comparing(SourceSelection::source)).toList();
         var orderedHashes=hashes.stream().sorted().toList();
-        if(v13||v11||v10)return plan(repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added(),v7?(hasJointPolicies?parseJointPoliciesArray(raw.get("jointPolicies"),rules):List.of()):null,leader));
+        if(v14||v13||v11||v10)return plan(repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added(),v7?(hasJointPolicies?parseJointPoliciesArray(raw.get("jointPolicies"),rules):List.of()):null,leader));
         if(v7)return plan(repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added(),hasJointPolicies?parseJointPoliciesArray(raw.get("jointPolicies"),rules):List.of()));
         return plan(v6?repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added()):v5?repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies):
             repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes));
@@ -127,6 +131,13 @@ final class StoredImportService {
     ScopeModels.Items<EvidenceView> evidence(UUID ws,UUID project,String actor,UUID runId){var list=repo.evidence(ws,project,actor,runId);return new ScopeModels.Items<>(list.stream().map(StoredImportService::evidenceView).toList(),list.size());}
 
     private static EvidenceView evidenceView(Evidence x){
+        if(SerpAdvancedStoredEvaluator.SOURCE.equals(x.source())){
+            var row=x.serpRow();
+            if(x.analyticsRow()!=null||x.graphRow()!=null||x.jointRow()!=null||x.lighthouseResource()!=null||x.lighthouseAudit()!=null||x.ga4AiReferralRow()!=null||x.browserProfile()!=null||
+                row==null||x.ordinal()==null||row.flatOrdinal()!=x.ordinal()||!SerpAdvancedStoredEvaluator.KIND.equals(x.kind())||x.normalizedSha256()==null||!x.normalizedSha256().matches("[a-f0-9]{64}"))throw new Problem(500,"INVALID_STORED_SOURCE");
+            return new EvidenceView(x.evidenceId(),x.source(),x.importId(),x.normalizedSha256(),x.kind(),x.ordinal(),"OWNER_UPLOADED_UNVERIFIED",null,null,null,null,null,null,null,row);
+        }
+        if(x.serpRow()!=null||SerpAdvancedStoredEvaluator.KIND.equals(x.kind()))throw new Problem(500,"INVALID_STORED_SOURCE");
         if(BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())){
             var row=x.browserProfile();
             if(x.analyticsRow()!=null||x.graphRow()!=null||x.jointRow()!=null||x.lighthouseResource()!=null||x.lighthouseAudit()!=null||x.ga4AiReferralRow()!=null||
@@ -271,6 +282,7 @@ final class StoredImportService {
     private static String revision(String r){return StoredImportEvaluator.REVISION_V2.equals(r)||StoredImportEvaluator.REVISION_V3.equals(r)||StoredImportEvaluator.REVISION_V4.equals(r)||StoredImportEvaluator.REVISION_V5.equals(r)||StoredImportEvaluator.REVISION_V6.equals(r)||StoredImportEvaluator.REVISION_V7.equals(r)||StoredImportEvaluator.REVISION_V8.equals(r)||StoredImportEvaluator.REVISION_V9.equals(r)||StoredImportEvaluator.REVISION_V10.equals(r)||StoredImportEvaluator.extendedRevision(r)?r:null;}
     private static SourceProjection source(SourceSnapshot s){
         Object projection=snapshotProjection(s);
+        if(projection instanceof SerpAdvancedStoredEvaluator.Snapshot serp)return new SerpAdvancedSourceView(serp);
         if(projection instanceof BrowserComparisonStoredEvaluator.Snapshot browser)return new BrowserComparisonSourceView(browser);
         if(projection instanceof LighthouseStoredEvaluator.Snapshot lighthouse)return new LighthouseSourceView(lighthouse);
         if(projection instanceof Ga4AiReferralStoredEvaluator.Snapshot ga4)return new Ga4AiReferralSourceView(ga4);
