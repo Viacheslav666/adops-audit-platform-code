@@ -335,6 +335,10 @@ jobs:
         env:
           ADOPS_HAR_IMAGE_RESPONSE_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6s_har_image_response.py
+      - name: S5e guided stored rule preset through local UI (synthetic fixture only)
+        env:
+          ADOPS_STORED_RULE_PRESET_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s5e_stored_rule_preset.py
       - name: S6f local stored GEO sample browser fixture (no provider traffic)
         env:
           ADOPS_GEO_SAMPLE_UI_MOCK: fixture
