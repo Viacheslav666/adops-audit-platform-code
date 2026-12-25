@@ -339,11 +339,12 @@ class StoredJointGscPostgresTest {
         assertEquals("stored-import-evaluator-v10",v10.evaluatorRevision());
         assertEquals(v9.sources().stream().map(StoredImportRepository.SourceSnapshot::importId).toList(),v10.sources().stream().map(StoredImportRepository.SourceSnapshot::importId).toList());
         assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v10.planId())));
-        var v10Forged=assertThrows(DataAccessException.class,()->stored.launch(ws,p,OWNER,v10.planId(),v10.planHash(),key(),(pl,src)->{
+        var v10Forged=assertThrows(StoredImportRepository.Problem.class,()->stored.launch(ws,p,OWNER,v10.planId(),v10.planHash(),key(),(pl,src)->{
             var results=new ArrayList<>(evaluator.evaluate(pl,src));int n=index(results,"F-17");var old=results.get(n);
             results.set(n,new StoredImportRepository.Outcome(old.ruleId(),old.status(),old.verdict(),old.complete(),List.of("OWNER_DECLARED_LEADER_SAME_RESPONSE_PROVIDER_LABEL_CANDIDATE"),old.missingSources(),old.evidence(),old.matchedEvidenceCount(),old.omittedEvidenceCount()));return results;
         }));
-        assertTrue(v10Forged.getMostSpecificCause().getMessage().contains("S6l exact retained Elmo same-response witness"));
+        assertEquals(500,v10Forged.status());assertEquals("INVALID_EVALUATOR_EVIDENCE",v10Forged.code());
+        assertEquals(3,count(ws,"s6_stored_run"));
         String v10Key=key();var v10Run=stored.launch(ws,p,OWNER,v10.planId(),v10.planHash(),v10Key,evaluator::evaluate);
         assertEquals("stored-import-evaluator-v10",v10Run.evaluatorRevision());
         var v10Rows=rules(v10Run.runId());assertEquals(new HashSet<>(v10Rules),v10Rows.keySet());
