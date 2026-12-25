@@ -16,7 +16,7 @@ const signal=new AbortController().signal;
 const json=(data:unknown,status=200,ct='application/json')=>new Response(JSON.stringify(data),{status,headers:{'content-type':ct,'cache-control':'no-store'}});
 const csrf={token:'fixture',headerName:'X-CSRF-TOKEN',parameterName:'_csrf'};
 const problem={type:'about:blank',title:'Conflict',status:409,detail:'Browser comparison import conflict',code:'BROWSER_COMPARISON_PREVIEW_STALE',groupOrdinal:null,profileOrdinal:null};
-function storage(){const m=new Map<string,string>();return {m,storage:{getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>m.set(k,v),removeItem:(k:string)=>m.delete(k)} as Storage}}
+function storage(){const m=new Map<string,string>();const storage:Storage={get length(){return m.size},clear:()=>m.clear(),key:(index:number)=>Array.from(m.keys())[index]??null,getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v)},removeItem:(k:string)=>{m.delete(k)}};return {m,storage}}
 afterEach(()=>vi.unstubAllGlobals());
 describe('V041 strict browser comparison owner report contract',()=>{
  it('exact token vectors, typed receipt, valid measured empty, failed state and declared pair',async()=>{
@@ -45,7 +45,7 @@ describe('V041 strict browser comparison owner report contract',()=>{
   for(const x of ['http://example.com/','https://127.0.0.1/','https://example.com/?q=1','https://user:pass@example.com/','https://example.com:8443/','https://example.com/a%2Fb','https://example.com/a/../b','https://example.com/a/./b','https://example.com/a//b','https://example.com/a;b','https://example.com/a\\\\b','https://example.private/','https://example.com/'+ 'x'.repeat(2049)])expect(()=>projectOrigin(x)).toThrow();
   const f=new Blob(['{"a":1,"a":2}']);expect(await describeFile(f)).toEqual({sha256:await textSha('{"a":1,"a":2}'),bytes:f.size});
   for(const bytes of [new Uint8Array([0xef,0xbb,0xbf,0x7b,0x7d]),new Uint8Array([0xc3,0x28]),new Uint8Array(0)])await expect(describeFile(new Blob([bytes]))).rejects.toThrow();
-  const oversized={size:MAX_FILE+1,arrayBuffer:()=>{throw Error('must not read')}} as Blob;await expect(describeFile(oversized)).rejects.toThrow();expect((await describeFile(new Blob([new Uint8Array(MAX_FILE).fill(32)]))).bytes).toBe(MAX_FILE);
+  const oversized=new Blob([new Uint8Array(MAX_FILE+1)]);const read=vi.spyOn(oversized,'arrayBuffer').mockImplementation(()=>{throw Error('must not read')});await expect(describeFile(oversized)).rejects.toThrow();expect(read).not.toHaveBeenCalled();expect((await describeFile(new Blob([new Uint8Array(MAX_FILE).fill(32)]))).bytes).toBe(MAX_FILE);
  });
  it('exact original bytes submitted only with consent and response pinned by original SHA/size/config/origin',async()=>{
   const f=new Blob(['{"a":1,"a":2}']),d=await describeFile(f),r=await reseal({...await receipt(),expectedOriginSha256:await textSha('https://example.com'),rawFileSha256:d.sha256,rawFileBytes:d.bytes}),calls:unknown[]=[];
