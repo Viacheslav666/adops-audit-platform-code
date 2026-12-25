@@ -24,8 +24,8 @@ class StoredImportRepository {
     static final Set<String> SUPPORTED_V2=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2","M-X7");
     static final Set<String> SUPPORTED_V3=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2","M-X7","N-07","N-11");
     static final Set<String> SUPPORTED=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2","M-X7","N-07","N-11","M-12","M-16","M-X2","F-03","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09");
-    static final Set<String> SUPPORTED_V5,SUPPORTED_V6,SUPPORTED_V7,SUPPORTED_V8,SUPPORTED_V9,SUPPORTED_V10,SUPPORTED_V11,SUPPORTED_V12;
-    static {var all=new HashSet<>(SUPPORTED);all.addAll(CanonryGraphEvaluator.SUPPORTED);SUPPORTED_V5=Set.copyOf(all);all.addAll(CanonryWitnessEvaluator.SUPPORTED);SUPPORTED_V6=Set.copyOf(all);all.addAll(GscJointStoredEvaluator.SUPPORTED);SUPPORTED_V7=Set.copyOf(all);all.addAll(LighthouseStoredEvaluator.SUPPORTED);SUPPORTED_V8=Set.copyOf(all);all.add(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE);SUPPORTED_V9=Set.copyOf(all);all.add(ElmoLeaderStoredEvaluator.RULE);SUPPORTED_V10=Set.copyOf(all);all.addAll(BrowserComparisonStoredEvaluator.SUPPORTED);SUPPORTED_V11=Set.copyOf(all);all.addAll(BrowserComparisonStoredEvaluator.SUPPORTED_V12);SUPPORTED_V12=Set.copyOf(all);}
+    static final Set<String> SUPPORTED_V5,SUPPORTED_V6,SUPPORTED_V7,SUPPORTED_V8,SUPPORTED_V9,SUPPORTED_V10,SUPPORTED_V11,SUPPORTED_V12,SUPPORTED_V13;
+    static {var all=new HashSet<>(SUPPORTED);all.addAll(CanonryGraphEvaluator.SUPPORTED);SUPPORTED_V5=Set.copyOf(all);all.addAll(CanonryWitnessEvaluator.SUPPORTED);SUPPORTED_V6=Set.copyOf(all);all.addAll(GscJointStoredEvaluator.SUPPORTED);SUPPORTED_V7=Set.copyOf(all);all.addAll(LighthouseStoredEvaluator.SUPPORTED);SUPPORTED_V8=Set.copyOf(all);all.add(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE);SUPPORTED_V9=Set.copyOf(all);all.add(ElmoLeaderStoredEvaluator.RULE);SUPPORTED_V10=Set.copyOf(all);all.addAll(BrowserComparisonStoredEvaluator.SUPPORTED);SUPPORTED_V11=Set.copyOf(all);all.addAll(BrowserComparisonStoredEvaluator.SUPPORTED_V12);SUPPORTED_V12=Set.copyOf(all);all.addAll(CanonryPageFindingStoredEvaluator.SUPPORTED);SUPPORTED_V13=Set.copyOf(all);}
     static final Set<String> LEGACY_SOURCES=Set.of("CRAWLSEO","CANONRY","OPENSEO","ELMO","GSC_PAGE_CSV","GSC_QUERY_CSV","GA4_LANDING_CURRENT_CSV","GA4_LANDING_BASELINE_CSV","CANONRY_GRAPH",GscJointStoredEvaluator.SOURCE,LighthouseStoredEvaluator.SOURCE,Ga4AiReferralStoredEvaluator.SOURCE);
     static final Set<String> SOURCES;
     static{var set=new HashSet<>(LEGACY_SOURCES);set.add(BrowserComparisonStoredEvaluator.SOURCE);SOURCES=Set.copyOf(set);}
@@ -38,7 +38,8 @@ class StoredImportRepository {
         SourceSnapshot(String source,UUID importId,UUID configVersionId,String sourceVersion,String normalizerRevision,String bindingRevision,String normalizedSha256,Instant importedAt,Instant observationAt,String ageBasis,String freshness,String sourceTrust,String propertySha256,String expectedDomain,String searchType,String scope,LocalDate startDate,LocalDate endDate,Boolean ownerDeclaredFinal){this(source,importId,configVersionId,sourceVersion,normalizerRevision,bindingRevision,normalizedSha256,importedAt,observationAt,ageBasis,freshness,sourceTrust,propertySha256,expectedDomain,searchType,scope,startDate,endDate,ownerDeclaredFinal,null,null,null,null,null,null,null,null,null,null,null,null,null,null);}
         SourceSnapshot(String source,UUID importId,UUID configVersionId,String sourceVersion,String normalizerRevision,String bindingRevision,String normalizedSha256,Instant importedAt,Instant observationAt,String ageBasis,String freshness){this(source,importId,configVersionId,sourceVersion,normalizerRevision,bindingRevision,normalizedSha256,importedAt,observationAt,ageBasis,freshness,null,null,null,null,null,null,null,null);}
     }
-    record SourceData(SourceSnapshot source,JsonNode receipt,UUID workspaceId,@JsonInclude(JsonInclude.Include.NON_NULL) GscJointStoredEvaluator.Verified joint,@com.fasterxml.jackson.annotation.JsonIgnore LighthouseStoredEvaluator.Verified lighthouse,@com.fasterxml.jackson.annotation.JsonIgnore Ga4AiReferralStoredEvaluator.Verified ga4AiReferral,@com.fasterxml.jackson.annotation.JsonIgnore BrowserComparisonStoredEvaluator.Verified browserComparison){
+    record SourceData(SourceSnapshot source,JsonNode receipt,UUID workspaceId,@JsonInclude(JsonInclude.Include.NON_NULL) GscJointStoredEvaluator.Verified joint,@com.fasterxml.jackson.annotation.JsonIgnore LighthouseStoredEvaluator.Verified lighthouse,@com.fasterxml.jackson.annotation.JsonIgnore Ga4AiReferralStoredEvaluator.Verified ga4AiReferral,@com.fasterxml.jackson.annotation.JsonIgnore BrowserComparisonStoredEvaluator.Verified browserComparison,@com.fasterxml.jackson.annotation.JsonIgnore CanonryPageFindingStoredEvaluator.Verified canonryPageFinding){
+        SourceData(SourceSnapshot source,JsonNode receipt,UUID workspaceId,GscJointStoredEvaluator.Verified joint,LighthouseStoredEvaluator.Verified lighthouse,Ga4AiReferralStoredEvaluator.Verified ga4AiReferral,BrowserComparisonStoredEvaluator.Verified browserComparison){this(source,receipt,workspaceId,joint,lighthouse,ga4AiReferral,browserComparison,null);}
         SourceData(SourceSnapshot source,JsonNode receipt,UUID workspaceId,GscJointStoredEvaluator.Verified joint,LighthouseStoredEvaluator.Verified lighthouse,Ga4AiReferralStoredEvaluator.Verified ga4AiReferral){this(source,receipt,workspaceId,joint,lighthouse,ga4AiReferral,null);}
         SourceData(SourceSnapshot source,JsonNode receipt,UUID workspaceId,GscJointStoredEvaluator.Verified joint,LighthouseStoredEvaluator.Verified lighthouse){this(source,receipt,workspaceId,joint,lighthouse,null);}
         SourceData(SourceSnapshot source,JsonNode receipt,UUID workspaceId,GscJointStoredEvaluator.Verified joint){this(source,receipt,workspaceId,joint,null);}
@@ -54,7 +55,8 @@ class StoredImportRepository {
         Plan{ruleIds=List.copyOf(ruleIds);sources=List.copyOf(sources);importantUrlSha256=List.copyOf(importantUrlSha256);supportedRuleIds=List.copyOf(supportedRuleIds);unsupportedRuleIds=List.copyOf(unsupportedRuleIds);graphPolicies=List.copyOf(graphPolicies);witnessPolicies=List.copyOf(witnessPolicies);if(jointPolicies!=null)jointPolicies=List.copyOf(jointPolicies);}
     }
     record EvidenceRef(String source,UUID importId,String kind,Integer ordinal){}
-    record Outcome(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<EvidenceRef> evidence,int matchedEvidenceCount,int omittedEvidenceCount,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) List<CanonryWitnessEvaluator.Group> witnessGroups,@JsonInclude(JsonInclude.Include.NON_NULL) List<GscJointStoredEvaluator.Group> jointWitnessGroups,@com.fasterxml.jackson.annotation.JsonIgnore BrowserComparisonStoredEvaluator.Outcome browserOutcome){
+    record Outcome(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<EvidenceRef> evidence,int matchedEvidenceCount,int omittedEvidenceCount,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) List<CanonryWitnessEvaluator.Group> witnessGroups,@JsonInclude(JsonInclude.Include.NON_NULL) List<GscJointStoredEvaluator.Group> jointWitnessGroups,@com.fasterxml.jackson.annotation.JsonIgnore BrowserComparisonStoredEvaluator.Outcome browserOutcome,@com.fasterxml.jackson.annotation.JsonIgnore CanonryPageFindingStoredEvaluator.Outcome canonryOutcome){
+        Outcome(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<EvidenceRef> evidence,int matchedEvidenceCount,int omittedEvidenceCount,List<CanonryWitnessEvaluator.Group> witnessGroups,List<GscJointStoredEvaluator.Group> jointWitnessGroups,BrowserComparisonStoredEvaluator.Outcome browserOutcome){this(ruleId,status,verdict,complete,reasonCodes,missingSources,evidence,matchedEvidenceCount,omittedEvidenceCount,witnessGroups,jointWitnessGroups,browserOutcome,null);}
         Outcome(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<EvidenceRef> evidence,int matchedEvidenceCount,int omittedEvidenceCount,List<CanonryWitnessEvaluator.Group> witnessGroups,List<GscJointStoredEvaluator.Group> jointWitnessGroups){this(ruleId,status,verdict,complete,reasonCodes,missingSources,evidence,matchedEvidenceCount,omittedEvidenceCount,witnessGroups,jointWitnessGroups,null);}
         Outcome(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<EvidenceRef> evidence,int matchedEvidenceCount,int omittedEvidenceCount,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) List<CanonryWitnessEvaluator.Group> witnessGroups){this(ruleId,status,verdict,complete,reasonCodes,missingSources,evidence,matchedEvidenceCount,omittedEvidenceCount,witnessGroups,null);}
         Outcome(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<EvidenceRef> evidence,int matchedEvidenceCount,int omittedEvidenceCount){this(ruleId,status,verdict,complete,reasonCodes,missingSources,evidence,matchedEvidenceCount,omittedEvidenceCount,null);}
@@ -62,7 +64,8 @@ class StoredImportRepository {
     }
     record RuleView(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<UUID> evidenceIds,int matchedEvidenceCount,int omittedEvidenceCount,
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) JsonNode witnessGroups,
-        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Boolean authorizesMetricPass,@JsonInclude(JsonInclude.Include.NON_NULL) JsonNode jointWitnessGroups,@JsonInclude(JsonInclude.Include.NON_NULL) List<BrowserComparisonStoredEvaluator.PublicGroup> browserWitnessGroups){
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Boolean authorizesMetricPass,@JsonInclude(JsonInclude.Include.NON_NULL) JsonNode jointWitnessGroups,@JsonInclude(JsonInclude.Include.NON_NULL) List<BrowserComparisonStoredEvaluator.PublicGroup> browserWitnessGroups,@JsonInclude(JsonInclude.Include.NON_NULL) List<CanonryPageFindingStoredEvaluator.PublicGroup> canonryIssueWitnessGroups){
+        RuleView(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<UUID> evidenceIds,int matchedEvidenceCount,int omittedEvidenceCount,JsonNode witnessGroups,Boolean authorizesMetricPass,JsonNode jointWitnessGroups,List<BrowserComparisonStoredEvaluator.PublicGroup> browserWitnessGroups){this(ruleId,status,verdict,complete,reasonCodes,missingSources,evidenceIds,matchedEvidenceCount,omittedEvidenceCount,witnessGroups,authorizesMetricPass,jointWitnessGroups,browserWitnessGroups,null);}
         RuleView(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<UUID> evidenceIds,int matchedEvidenceCount,int omittedEvidenceCount,JsonNode witnessGroups,Boolean authorizesMetricPass,JsonNode jointWitnessGroups){this(ruleId,status,verdict,complete,reasonCodes,missingSources,evidenceIds,matchedEvidenceCount,omittedEvidenceCount,witnessGroups,authorizesMetricPass,jointWitnessGroups,null);}
         RuleView(String ruleId,String status,String verdict,boolean complete,List<String> reasonCodes,List<String> missingSources,List<UUID> evidenceIds,int matchedEvidenceCount,int omittedEvidenceCount,
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) JsonNode witnessGroups,
@@ -87,19 +90,20 @@ class StoredImportRepository {
     Plan createPlan(UUID ws,UUID p,String actor,UUID config,String catalog,List<String> rules,List<SourceSelection> selections,int maxAgeDays,List<String> hashes,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies,List<GscJointStoredEvaluator.Policy> jointPolicies){return createPlan(ws,p,actor,config,catalog,rules,selections,maxAgeDays,hashes,graphPolicies,witnessPolicies,jointPolicies,null);}
     Plan createPlan(UUID ws,UUID p,String actor,UUID config,String catalog,List<String> rules,List<SourceSelection> selections,int maxAgeDays,List<String> hashes,List<CanonryGraphEvaluator.Policy> graphPolicies,List<CanonryWitnessEvaluator.Policy> witnessPolicies,List<GscJointStoredEvaluator.Policy> jointPolicies,ElmoLeaderStoredEvaluator.Policy elmoLeaderPolicy){
         String currentBrowserRevision=StoredImportEvaluator.currentBrowserRevision(rules);
-        boolean v11=currentBrowserRevision!=null;
+        boolean v11=currentBrowserRevision!=null,v13=StoredImportEvaluator.currentCanonryFamily(rules);
+        String recordedRevision=v13?StoredImportEvaluator.REVISION_V13:currentBrowserRevision;
         boolean v10=rules!=null&&rules.contains(ElmoLeaderStoredEvaluator.RULE);
         if(v10!=(elmoLeaderPolicy!=null))throw problem(400,"INVALID_STORED_PLAN");
         boolean v9=rules!=null&&rules.contains(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE);
         boolean v8=rules!=null&&rules.stream().anyMatch(x->x!=null&&LighthouseStoredEvaluator.SUPPORTED.contains(x));
         boolean v7=rules!=null&&rules.stream().anyMatch(x->x!=null&&GscJointStoredEvaluator.SUPPORTED.contains(x));
         if(config==null||!CatalogSnapshot.BASELINE.equals(catalog)||rules==null||rules.isEmpty()||rules.size()>184||rules.stream().anyMatch(x->x==null||!x.matches("[A-Za-z0-9_-]{1,64}"))||new HashSet<>(rules).size()!=rules.size()||
-            selections==null||selections.isEmpty()||selections.size()>(v11?13:v9?12:v8?11:v7?10:9)||selections.stream().anyMatch(x->x==null||!SOURCES.contains(x.source())||x.importId()==null)||selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
+            selections==null||selections.isEmpty()||selections.size()>(v13||v11?13:v9?12:v8?11:v7?10:9)||selections.stream().anyMatch(x->x==null||!SOURCES.contains(x.source())||x.importId()==null)||selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
             maxAgeDays<1||maxAgeDays>90||hashes==null||hashes.size()>100||hashes.stream().anyMatch(x->x==null||!x.matches("[0-9a-f]{64}"))||new HashSet<>(hashes).size()!=hashes.size())throw problem(400,"INVALID_STORED_PLAN");
         if(!v11&&selections.stream().anyMatch(x->BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())))throw problem(400,"INVALID_STORED_PLAN");
         if(!v8&&selections.stream().anyMatch(x->LighthouseStoredEvaluator.SOURCE.equals(x.source())))throw problem(400,"INVALID_STORED_PLAN");
         if(!v9&&selections.stream().anyMatch(x->Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source()))||v9&&selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())throw problem(400,"INVALID_STORED_PLAN");
-        if(v11&&!StoredImportEvaluator.browserSelectionsAllowed(currentBrowserRevision,rules,selections)||!v11&&(v10&&!StoredImportEvaluator.v10SelectionsAllowed(rules,selections)||v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,selections)))throw problem(400,"INVALID_STORED_PLAN");
+        if(v13&&!StoredImportEvaluator.canonrySelectionsAllowed(rules,selections)||!v13&&(v11&&!StoredImportEvaluator.browserSelectionsAllowed(currentBrowserRevision,rules,selections)||!v11&&(v10&&!StoredImportEvaluator.v10SelectionsAllowed(rules,selections)||v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,selections))))throw problem(400,"INVALID_STORED_PLAN");
         if(!v7&&(jointPolicies!=null||selections.stream().anyMatch(x->GscJointStoredEvaluator.SOURCE.equals(x.source()))))throw problem(400,"INVALID_JOINT_POLICY");
         List<GscJointStoredEvaluator.Policy> joint;
         try{joint=v7?GscJointStoredEvaluator.canonicalPolicies(rules,jointPolicies==null?List.of():jointPolicies,null):List.of();}
@@ -133,14 +137,14 @@ class StoredImportRepository {
             // Precheck selected sources against DB independently of Java; SQL insert trigger repeats.
             Instant at=now();GscJointStoredEvaluator.Verified chosen=null;
             for(SourceSelection s:selections)try{
-                SourceData data=v10&&ElmoLeaderStoredEvaluator.SOURCE.equals(s.source())?elmoSourceData(ws,p,config,s.importId(),at,maxAgeDays,true):sourceData(ws,p,config,catalog,s.source(),s.importId(),at,maxAgeDays,true,currentBrowserRevision);
+                SourceData data=v10&&ElmoLeaderStoredEvaluator.SOURCE.equals(s.source())?elmoSourceData(ws,p,config,s.importId(),at,maxAgeDays,true):sourceData(ws,p,config,catalog,s.source(),s.importId(),at,maxAgeDays,true,recordedRevision,currentBrowserRevision);
                 if(GscJointStoredEvaluator.SOURCE.equals(s.source()))chosen=data.joint();
-            }catch(org.springframework.dao.DataAccessException e){var mapped=v11?typedSourceSqlProblem(e):null;if(mapped!=null)throw mapped;throw problem(409,"SOURCE_IMPORT_UNAVAILABLE");}
+            }catch(org.springframework.dao.DataAccessException e){var mapped=v13||v11?typedSourceSqlProblem(e):null;if(mapped!=null)throw mapped;throw problem(409,"SOURCE_IMPORT_UNAVAILABLE");}
             try{
-            if(v11||v10){
+            if(v13||v11||v10){
                 if(v7)try{GscJointStoredEvaluator.canonicalPolicies(rules,joint,chosen);}catch(IllegalArgumentException e){throw problem(400,"INVALID_JOINT_POLICY");}
                 Plan created=db.queryForObject("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,graph_policies,joint_policies,elmo_leader_policy,expires_at,plan_hash) VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,clock_timestamp(),?) RETURNING "+PLAN_COLS,this::plan,ws,p,UUID.randomUUID(),config,catalog,actor,encode(rules),encode(selections),maxAgeDays,encode(hashes),encode(allGraphRows),v7?encode(jointPolicyRows(joint)):null,v10?encode(elmoLeaderPolicy):null,"0".repeat(64));
-                if(v11)validateBrowserPlan(ws,p,created,true);
+                if(v13||v11)validateExtendedPlan(ws,p,created,true);
                 return created;
             }
             if(v7){
@@ -150,7 +154,7 @@ class StoredImportRepository {
             if(v5||v6)return db.queryForObject("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,graph_policies,expires_at,plan_hash) VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,clock_timestamp(),?) RETURNING "+PLAN_COLS,this::plan,ws,p,UUID.randomUUID(),config,catalog,actor,encode(rules),encode(selections),maxAgeDays,encode(hashes),encode(allGraphRows),"0".repeat(64));
             return db.queryForObject("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb,?,?::jsonb,clock_timestamp(),?) RETURNING "+PLAN_COLS,this::plan,ws,p,UUID.randomUUID(),config,catalog,actor,encode(rules),encode(selections),maxAgeDays,encode(hashes),"0".repeat(64));
             }catch(org.springframework.dao.DataAccessException e){
-                if(v8||v9||v10||v11){var mapped=typedSourceSqlProblem(e);if(mapped!=null)throw mapped;}
+                if(v8||v9||v10||v11||v13){var mapped=typedSourceSqlProblem(e);if(mapped!=null)throw mapped;}
                 throw e;
             }
         });
@@ -166,24 +170,29 @@ class StoredImportRepository {
             if(!actor.equals(owner)||!planHash.equals(plan.planHash()))throw problem(409,"STORED_PLAN_MISMATCH");
             if(!plan.expiresAt().isAfter(now())||!plan.configVersionId().equals(current(ws,p))||!CatalogSnapshot.BASELINE.equals(plan.catalogVersionId()))throw problem(409,"STORED_PLAN_STALE");
             if(count("SELECT count(*)::int FROM s6_stored_run WHERE workspace_id=? AND project_id=? AND plan_id=?",ws,p,planId)>0)throw problem(409,"STORED_PLAN_ALREADY_USED");
-            if(StoredImportEvaluator.browserRevision(plan.evaluatorRevision()))validateBrowserPlan(ws,p,plan,true);
+            if(StoredImportEvaluator.extendedRevision(plan.evaluatorRevision()))validateExtendedPlan(ws,p,plan,true);
             var data=new ArrayList<SourceData>();
             for(var s:plan.sources()){
                 var row=planSourceData(ws,p,plan,s,true);
                 if(!row.source().equals(s))throw Ga4AiReferralStoredEvaluator.SOURCE.equals(s.source())||BrowserComparisonStoredEvaluator.SOURCE.equals(s.source())||StoredImportEvaluator.elmoLeaderRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())&&ElmoLeaderStoredEvaluator.SOURCE.equals(s.source())?problem(500,"INVALID_STORED_SOURCE"):problem(409,"STORED_SOURCE_MISMATCH");data.add(row);
             }
             List<Outcome> outcomes;
-            try{outcomes=Objects.requireNonNull(evaluator.evaluate(plan,List.copyOf(data)));}catch(IllegalArgumentException invalid){if(StoredImportEvaluator.browserRevision(plan.evaluatorRevision()))throw problem(500,"INVALID_STORED_SOURCE");throw invalid;}
+            try{outcomes=Objects.requireNonNull(evaluator.evaluate(plan,List.copyOf(data)));}catch(IllegalArgumentException invalid){if(StoredImportEvaluator.extendedRevision(plan.evaluatorRevision()))throw problem(500,"INVALID_STORED_SOURCE");throw invalid;}
             if(outcomes.size()!=plan.ruleIds().size()||!new HashSet<>(outcomes.stream().map(Outcome::ruleId).toList()).equals(new HashSet<>(plan.ruleIds())))throw problem(500,"INVALID_EVALUATOR_RESULT");
             if(StoredImportEvaluator.elmoLeaderRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())){
                 var expected=ElmoLeaderStoredEvaluator.evaluate(plan,data.stream().filter(d->ElmoLeaderStoredEvaluator.SOURCE.equals(d.source().source())).findFirst().orElse(null));
                 if(!outcomes.contains(expected)||outcomes.stream().flatMap(o->o.evidence().stream()).filter(ref->!BrowserComparisonStoredEvaluator.SOURCE.equals(ref.source())).distinct().count()>(StoredImportEvaluator.ga4Revision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())?3600:3500))throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
             }
-            boolean v11=StoredImportEvaluator.browserRevision(plan.evaluatorRevision());
-            if(v11){
+            boolean extended=StoredImportEvaluator.extendedRevision(plan.evaluatorRevision());
+            if(extended){
                 try{StoredImportEvaluator.validateV11Partition(plan,outcomes);}catch(IllegalArgumentException invalid){throw problem(500,"INVALID_EVALUATOR_EVIDENCE");}
                 var selected=data.stream().filter(d->BrowserComparisonStoredEvaluator.SOURCE.equals(d.source().source())).findFirst().orElse(null);
-                for(var o:outcomes)if(StoredImportEvaluator.browserRule(plan.evaluatorRevision(),o.ruleId())&&!o.equals(StoredImportEvaluator.browserOutcome(plan.evaluatorRevision(),o.ruleId(),selected==null?null:selected.browserComparison())))throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
+                String browserRevision=StoredImportEvaluator.effectiveBrowserRevision(plan.evaluatorRevision(),plan.ruleIds());
+                var canonry=data.stream().filter(d->"CANONRY".equals(d.source().source())).findFirst().orElse(null);
+                for(var o:outcomes){
+                    if(StoredImportEvaluator.browserRule(browserRevision,o.ruleId())&&!o.equals(StoredImportEvaluator.browserOutcome(browserRevision,o.ruleId(),selected==null?null:selected.browserComparison())))throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
+                    if(StoredImportEvaluator.canonryRule(plan.evaluatorRevision(),o.ruleId())&&!o.equals(StoredImportEvaluator.canonryOutcome(o.ruleId(),canonry==null?null:canonry.canonryPageFinding())))throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
+                }
             }
             UUID id=UUID.randomUUID();
             db.update("INSERT INTO s6_stored_run(workspace_id,project_id,id,plan_id,created_by,plan_hash,idem_key,request_sha256,finished_at) VALUES(?,?,?,?,?,?,?,?,clock_timestamp())",ws,p,id,planId,actor,planHash,key,"0".repeat(64));
@@ -191,7 +200,7 @@ class StoredImportRepository {
             for(var o:outcomes){
                 if(o.evidence().size()>100||new HashSet<>(o.evidence()).size()!=o.evidence().size()||o.evidence().stream().anyMatch(ref->
                     BrowserComparisonStoredEvaluator.SOURCE.equals(ref.source())!=BrowserComparisonStoredEvaluator.KIND.equals(ref.kind())||
-                    BrowserComparisonStoredEvaluator.SOURCE.equals(ref.source())&&(!v11||!StoredImportEvaluator.browserRule(plan.evaluatorRevision(),o.ruleId()))||
+                    BrowserComparisonStoredEvaluator.SOURCE.equals(ref.source())&&(!extended||!StoredImportEvaluator.browserRuleForPlan(plan.evaluatorRevision(),plan.ruleIds(),o.ruleId()))||
                     Ga4AiReferralStoredEvaluator.SOURCE.equals(ref.source())!=Ga4AiReferralStoredEvaluator.KIND.equals(ref.kind())||
                     Ga4AiReferralStoredEvaluator.SOURCE.equals(ref.source())&&(!StoredImportEvaluator.ga4Revision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())||!Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(o.ruleId()))))throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
                 var ids=new ArrayList<UUID>();
@@ -204,7 +213,7 @@ class StoredImportRepository {
                     }
                     ids.add(eid);
                 }
-                if((!v11||!StoredImportEvaluator.browserRule(plan.evaluatorRevision(),o.ruleId()))&&o.browserOutcome()!=null)throw problem(500,"INVALID_EVALUATOR_WITNESS");
+                if((!extended||!StoredImportEvaluator.browserRuleForPlan(plan.evaluatorRevision(),plan.ruleIds(),o.ruleId()))&&o.browserOutcome()!=null||!StoredImportEvaluator.canonryRule(plan.evaluatorRevision(),o.ruleId())&&o.canonryOutcome()!=null)throw problem(500,"INVALID_EVALUATOR_WITNESS");
                 boolean jointRule=StoredImportEvaluator.jointRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())&&GscJointStoredEvaluator.SUPPORTED.contains(o.ruleId());
                 boolean witness=StoredImportEvaluator.REVISION_V6.equals(StoredImportEvaluator.graphRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources()))&&CanonryWitnessEvaluator.SUPPORTED.contains(o.ruleId());
                 if(StoredImportEvaluator.lighthouseRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())&&LighthouseStoredEvaluator.SUPPORTED.contains(o.ruleId())&&
@@ -218,7 +227,14 @@ class StoredImportRepository {
                         !o.reasonCodes().equals(expected.reasonCodes())||!o.missingSources().equals(expected.missingSources())||!o.evidence().equals(expectedRefs)||
                         o.matchedEvidenceCount()!=expected.matchedEvidenceCount()||o.omittedEvidenceCount()!=expected.omittedEvidenceCount())throw problem(500,"INVALID_EVALUATOR_EVIDENCE");
                 }
-                if(v11&&StoredImportEvaluator.browserRule(plan.evaluatorRevision(),o.ruleId())){
+                if(StoredImportEvaluator.canonryRule(plan.evaluatorRevision(),o.ruleId())){
+                    if(o.canonryOutcome()==null||o.witnessGroups()!=null||o.jointWitnessGroups()!=null||o.browserOutcome()!=null)throw problem(500,"INVALID_EVALUATOR_WITNESS");
+                    var publicGroups=CanonryPageFindingStoredEvaluator.projectGroups(o.canonryOutcome(),ref->{
+                        var matches=o.evidence().stream().filter(e->"CANONRY".equals(e.source())&&ref.kind().equals(e.kind())&&Objects.equals(ref.ordinal(),e.ordinal())).toList();
+                        if(matches.size()!=1)throw problem(500,"INVALID_EVALUATOR_WITNESS");return evidence.get(matches.getFirst());
+                    });
+                    db.update("INSERT INTO s6_stored_rule_result(workspace_id,project_id,run_id,rule_id,catalog_version,status,verdict,complete,reason_codes,missing_sources,evidence_ids,matched_evidence_count,omitted_evidence_count,canonry_issue_witness_groups) VALUES(?,?,?,?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,?::jsonb)",ws,p,id,o.ruleId(),plan.catalogVersionId(),o.status(),o.verdict(),o.complete(),encode(o.reasonCodes()),encode(o.missingSources()),encode(ids),o.matchedEvidenceCount(),o.omittedEvidenceCount(),encode(publicGroups));
+                }else if(extended&&StoredImportEvaluator.browserRuleForPlan(plan.evaluatorRevision(),plan.ruleIds(),o.ruleId())){
                     if(o.browserOutcome()==null||o.witnessGroups()!=null||o.jointWitnessGroups()!=null)throw problem(500,"INVALID_EVALUATOR_WITNESS");
                     var publicGroups=BrowserComparisonStoredEvaluator.projectGroups(o.browserOutcome(),ordinal->{
                         var matches=o.evidence().stream().filter(ref->Objects.equals(ref.ordinal(),ordinal)).toList();
@@ -241,8 +257,8 @@ class StoredImportRepository {
     }
     private record Prior(UUID id,UUID planId,String hash){}
     Plan getPlan(UUID ws,UUID p,String actor,UUID id){return in(ws,()->{member(ws,p,actor,false);Plan plan=findPlan(ws,p,id);
-        if(StoredImportEvaluator.browserRevision(plan.evaluatorRevision()))validateBrowserPlan(ws,p,plan,false);
-        if(StoredImportEvaluator.browserRevision(plan.evaluatorRevision())||StoredImportEvaluator.REVISION_V10.equals(plan.evaluatorRevision())||StoredImportEvaluator.REVISION_V8.equals(plan.evaluatorRevision())||StoredImportEvaluator.ga4Revision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources()))for(var src:plan.sources())if(LighthouseStoredEvaluator.SOURCE.equals(src.source())||Ga4AiReferralStoredEvaluator.SOURCE.equals(src.source())||StoredImportEvaluator.elmoLeaderRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())&&ElmoLeaderStoredEvaluator.SOURCE.equals(src.source())){
+        if(StoredImportEvaluator.extendedRevision(plan.evaluatorRevision()))validateExtendedPlan(ws,p,plan,false);
+        if(StoredImportEvaluator.extendedRevision(plan.evaluatorRevision())||StoredImportEvaluator.REVISION_V10.equals(plan.evaluatorRevision())||StoredImportEvaluator.REVISION_V8.equals(plan.evaluatorRevision())||StoredImportEvaluator.ga4Revision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources()))for(var src:plan.sources())if(LighthouseStoredEvaluator.SOURCE.equals(src.source())||Ga4AiReferralStoredEvaluator.SOURCE.equals(src.source())||StoredImportEvaluator.elmoLeaderRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())&&ElmoLeaderStoredEvaluator.SOURCE.equals(src.source())){
             var data=planSourceData(ws,p,plan,src,false);
             if(StoredImportEvaluator.elmoLeaderRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())&&ElmoLeaderStoredEvaluator.SOURCE.equals(src.source()))ElmoLeaderStoredEvaluator.eligible(plan,data);
             if(!src.equals(data.source())||LighthouseStoredEvaluator.SOURCE.equals(src.source())&&data.lighthouse()==null||Ga4AiReferralStoredEvaluator.SOURCE.equals(src.source())&&data.ga4AiReferral()==null)throw problem(500,"INVALID_STORED_SOURCE");
@@ -250,23 +266,24 @@ class StoredImportRepository {
         return plan;});}
     Run getRun(UUID ws,UUID p,String actor,UUID id){return in(ws,()->{member(ws,p,actor,false);return validatedRun(ws,p,id);});}
     History listRuns(UUID ws,UUID p,String actor){return in(ws,()->{member(ws,p,actor,false);int total=count("SELECT count(*)::int FROM s6_stored_run WHERE workspace_id=? AND project_id=?",ws,p);return new History(db.queryForList("SELECT id FROM s6_stored_run WHERE workspace_id=? AND project_id=? ORDER BY created_at DESC,id LIMIT 100",UUID.class,ws,p).stream().map(id->run(ws,p,id)).toList(),total);});}
-    List<RuleView> rules(UUID ws,UUID p,String actor,UUID id){return in(ws,()->{member(ws,p,actor,false);assertRun(ws,p,id);var state=browserRead(ws,p,id);return state==null?rules(ws,p,id):state.rules();});}
-    List<Evidence> evidence(UUID ws,UUID p,String actor,UUID id){return in(ws,()->{member(ws,p,actor,false);assertRun(ws,p,id);var state=browserRead(ws,p,id);return projectEvidence(ws,p,id,state);});}
+    List<RuleView> rules(UUID ws,UUID p,String actor,UUID id){return in(ws,()->{member(ws,p,actor,false);assertRun(ws,p,id);var state=extendedRead(ws,p,id);return state==null?rules(ws,p,id):state.rules();});}
+    List<Evidence> evidence(UUID ws,UUID p,String actor,UUID id){return in(ws,()->{member(ws,p,actor,false);assertRun(ws,p,id);var state=extendedRead(ws,p,id);return projectEvidence(ws,p,id,state);});}
     private List<Evidence> rawEvidence(UUID ws,UUID p,UUID id){return db.query("SELECT id,source,import_id,normalized_sha256,kind,ordinal FROM s6_stored_evidence WHERE workspace_id=? AND project_id=? AND run_id=? ORDER BY source,kind,ordinal,id",(r,n)->new Evidence(r.getObject(1,UUID.class),r.getString(2),r.getObject(3,UUID.class),r.getString(4),r.getString(5),r.getObject(6,Integer.class)),ws,p,id);}
-    private List<Evidence> projectEvidence(UUID ws,UUID p,UUID id,BrowserRead state){
+    private List<Evidence> projectEvidence(UUID ws,UUID p,UUID id,ExtendedRead state){
         var rows=state==null?rawEvidence(ws,p,id):state.evidence();
         String revision=db.queryForObject("SELECT p.evaluator_revision FROM s6_stored_run r JOIN s6_stored_plan p ON (r.workspace_id,r.project_id,r.plan_id)=(p.workspace_id,p.project_id,p.id) WHERE r.workspace_id=? AND r.project_id=? AND r.id=?",String.class,ws,p,id);
-        boolean v11=StoredImportEvaluator.browserRevision(revision);
-        boolean v10=StoredImportEvaluator.REVISION_V10.equals(revision)||v11&&StoredImportEvaluator.elmoLeaderRevision(revision,state.plan().ruleIds(),state.plan().sources());
-        Plan v10Plan=v11?state.plan():v10?findPlan(ws,p,db.queryForObject("SELECT plan_id FROM s6_stored_run WHERE workspace_id=? AND project_id=? AND id=?",UUID.class,ws,p,id)):null;
-        boolean v9=StoredImportEvaluator.REVISION_V9.equals(revision)||(v10||v11)&&StoredImportEvaluator.ga4Revision(revision,v10Plan.ruleIds(),v10Plan.sources());
+        boolean extended=StoredImportEvaluator.extendedRevision(revision);
+        boolean v11=extended&&StoredImportEvaluator.effectiveBrowserRevision(revision,state.plan().ruleIds())!=null;
+        boolean v10=StoredImportEvaluator.REVISION_V10.equals(revision)||extended&&StoredImportEvaluator.elmoLeaderRevision(revision,state.plan().ruleIds(),state.plan().sources());
+        Plan v10Plan=extended?state.plan():v10?findPlan(ws,p,db.queryForObject("SELECT plan_id FROM s6_stored_run WHERE workspace_id=? AND project_id=? AND id=?",UUID.class,ws,p,id)):null;
+        boolean v9=StoredImportEvaluator.REVISION_V9.equals(revision)||(v10||extended)&&StoredImportEvaluator.ga4Revision(revision,v10Plan.ruleIds(),v10Plan.sources());
         if(rows.stream().filter(r->!BrowserComparisonStoredEvaluator.SOURCE.equals(r.source())).count()>(v9?3600:3500)||rows.stream().anyMatch(r->BrowserComparisonStoredEvaluator.SOURCE.equals(r.source())!=BrowserComparisonStoredEvaluator.KIND.equals(r.kind())||!v11&&BrowserComparisonStoredEvaluator.SOURCE.equals(r.source())||LighthouseStoredEvaluator.SOURCE.equals(r.source())!=
             (LighthouseStoredEvaluator.RESOURCE_KIND.equals(r.kind())||LighthouseStoredEvaluator.AUDIT_KIND.equals(r.kind()))||
             Ga4AiReferralStoredEvaluator.SOURCE.equals(r.source())!=Ga4AiReferralStoredEvaluator.KIND.equals(r.kind())||
             !v9&&Ga4AiReferralStoredEvaluator.SOURCE.equals(r.source())))throw problem(500,"INVALID_STORED_SOURCE");
         if(!v11&&!v9&&!v10&&rows.stream().noneMatch(r->r.kind().equals("QUERY")||r.kind().equals("LANDING")||r.source().equals("CANONRY_GRAPH")||GscJointStoredEvaluator.SOURCE.equals(r.source())||LighthouseStoredEvaluator.SOURCE.equals(r.source())))return rows;
-        Plan plan=v11?state.plan():findPlan(ws,p,db.queryForObject("SELECT plan_id FROM s6_stored_run WHERE workspace_id=? AND project_id=? AND id=?",UUID.class,ws,p,id));
-        if(v10&&!v11)validateElmoHistory(ws,p,id,plan,rows);
+        Plan plan=extended?state.plan():findPlan(ws,p,db.queryForObject("SELECT plan_id FROM s6_stored_run WHERE workspace_id=? AND project_id=? AND id=?",UUID.class,ws,p,id));
+        if(v10&&!extended)validateElmoHistory(ws,p,id,plan,rows);
         var analytics=new HashMap<String,JsonNode>();var projected=new ArrayList<Evidence>();GscJointStoredEvaluator.Verified joint=null;LighthouseStoredEvaluator.Verified lighthouse=null;Ga4AiReferralStoredEvaluator.Verified ga4=null;
         if(v9){
             // Revalidate the exact historical receipt even if its rule has no positive evidence.
@@ -338,25 +355,32 @@ class StoredImportRepository {
         }return List.copyOf(projected);}
     private List<RuleView> rules(UUID ws,UUID p,UUID id){
         String revision=db.queryForObject("SELECT p.evaluator_revision FROM s6_stored_run r JOIN s6_stored_plan p ON (r.workspace_id,r.project_id,r.plan_id)=(p.workspace_id,p.project_id,p.id) WHERE r.workspace_id=? AND r.project_id=? AND r.id=?",String.class,ws,p,id);
-        return db.query("SELECT rule_id,status,verdict,complete,reason_codes::text,missing_sources::text,evidence_ids::text,matched_evidence_count,omitted_evidence_count,(to_jsonb(s6_stored_rule_result)->'witness_groups')::text,(to_jsonb(s6_stored_rule_result)->'joint_witness_groups')::text,(to_jsonb(s6_stored_rule_result)->'browser_witness_groups')::text FROM s6_stored_rule_result WHERE workspace_id=? AND project_id=? AND run_id=? ORDER BY rule_id",(r,n)->{
-        JsonNode graph=witnessGroups(r.getString(10)),joint=witnessGroups(r.getString(11)),browser=witnessGroups(r.getString(12));
-        boolean browserRule=StoredImportEvaluator.browserRule(revision,r.getString(1));
+        List<String> selected=StoredImportEvaluator.REVISION_V13.equals(revision)?decode(db.queryForObject("SELECT p.rule_ids::text FROM s6_stored_run r JOIN s6_stored_plan p ON (r.workspace_id,r.project_id,r.plan_id)=(p.workspace_id,p.project_id,p.id) WHERE r.workspace_id=? AND r.project_id=? AND r.id=?",String.class,ws,p,id),new TypeReference<List<String>>(){}):List.of();
+        String browserRevision=StoredImportEvaluator.effectiveBrowserRevision(revision,selected);
+        return db.query("SELECT rule_id,status,verdict,complete,reason_codes::text,missing_sources::text,evidence_ids::text,matched_evidence_count,omitted_evidence_count,(to_jsonb(s6_stored_rule_result)->'witness_groups')::text,(to_jsonb(s6_stored_rule_result)->'joint_witness_groups')::text,(to_jsonb(s6_stored_rule_result)->'browser_witness_groups')::text,(to_jsonb(s6_stored_rule_result)->'canonry_issue_witness_groups')::text FROM s6_stored_rule_result WHERE workspace_id=? AND project_id=? AND run_id=? ORDER BY rule_id",(r,n)->{
+        JsonNode graph=witnessGroups(r.getString(10)),joint=witnessGroups(r.getString(11)),browser=witnessGroups(r.getString(12)),canonry=witnessGroups(r.getString(13));
+        boolean browserRule=StoredImportEvaluator.browserRule(browserRevision,r.getString(1)),canonryRule=StoredImportEvaluator.canonryRule(revision,r.getString(1));
+        if(canonryRule!=(canonry!=null)||canonryRule&&(graph!=null||joint!=null||browser!=null||r.getBoolean(4)||!"COMPLETED".equals(r.getString(2))||!Set.of("PARTIAL","NO_DATA").contains(r.getString(3))))throw problem(500,"INVALID_STORED_RESULT");
+        List<CanonryPageFindingStoredEvaluator.PublicGroup> canonryGroups=null;
+        if(canonryRule)try{canonryGroups=CanonryPageFindingStoredEvaluator.parsePublicGroups(canonry,r.getString(1));}
+        catch(RuntimeException invalid){throw problem(500,"INVALID_STORED_RESULT");}
         if(browserRule!=(browser!=null)||browserRule&&(graph!=null||joint!=null||r.getBoolean(4)||!"COMPLETED".equals(r.getString(2))||!Set.of("PARTIAL","NO_DATA").contains(r.getString(3))))throw problem(500,"INVALID_STORED_RESULT");
         List<BrowserComparisonStoredEvaluator.PublicGroup> groups=null;
         if(browserRule)try{groups=BrowserComparisonStoredEvaluator.parsePublicGroups(browser);
-            boolean crossPage=StoredImportEvaluator.REVISION_V12.equals(revision)&&"M-23".equals(r.getString(1));
+            boolean crossPage=StoredImportEvaluator.REVISION_V12.equals(browserRevision)&&"M-23".equals(r.getString(1));
             if(groups.stream().anyMatch(g->crossPage!=(g instanceof BrowserComparisonStoredEvaluator.CrossPageMainTextEqualView))||crossPage&&(groups.size()>49||r.getInt(8)>50||r.getInt(9)!=0))throw problem(500,"INVALID_STORED_RESULT");
         }catch(RuntimeException invalid){throw problem(500,"INVALID_STORED_RESULT");}
-        boolean lighthouse=(StoredImportEvaluator.REVISION_V8.equals(revision)||StoredImportEvaluator.REVISION_V9.equals(revision)||StoredImportEvaluator.REVISION_V10.equals(revision)||StoredImportEvaluator.browserRevision(revision))&&LighthouseStoredEvaluator.SUPPORTED.contains(r.getString(1));
-        boolean ga4=(StoredImportEvaluator.REVISION_V9.equals(revision)||StoredImportEvaluator.REVISION_V10.equals(revision)||StoredImportEvaluator.browserRevision(revision))&&Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(r.getString(1));
+        boolean lighthouse=(StoredImportEvaluator.REVISION_V8.equals(revision)||StoredImportEvaluator.REVISION_V9.equals(revision)||StoredImportEvaluator.REVISION_V10.equals(revision)||StoredImportEvaluator.extendedRevision(revision))&&LighthouseStoredEvaluator.SUPPORTED.contains(r.getString(1));
+        boolean ga4=(StoredImportEvaluator.REVISION_V9.equals(revision)||StoredImportEvaluator.REVISION_V10.equals(revision)||StoredImportEvaluator.extendedRevision(revision))&&Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(r.getString(1));
         if(graph!=null&&joint!=null||(lighthouse||ga4)&&(graph!=null||joint!=null))throw problem(500,"STORED_DECODING_ERROR");
         if(ga4&&(r.getBoolean(4)||!"COMPLETED".equals(r.getString(2))||!Set.of("PARTIAL","NO_DATA").contains(r.getString(3))))throw problem(500,"INVALID_STORED_SOURCE");
-        return new RuleView(r.getString(1),r.getString(2),r.getString(3),r.getBoolean(4),decode(r.getString(5),new TypeReference<List<String>>(){}),decode(r.getString(6),new TypeReference<List<String>>(){}),decode(r.getString(7),new TypeReference<List<UUID>>(){}),r.getInt(8),r.getInt(9),graph,graph!=null||joint!=null||lighthouse||ga4||browserRule?Boolean.FALSE:null,joint,groups);
+        return new RuleView(r.getString(1),r.getString(2),r.getString(3),r.getBoolean(4),decode(r.getString(5),new TypeReference<List<String>>(){}),decode(r.getString(6),new TypeReference<List<String>>(){}),decode(r.getString(7),new TypeReference<List<UUID>>(){}),r.getInt(8),r.getInt(9),graph,graph!=null||joint!=null||lighthouse||ga4||browserRule||canonryRule?Boolean.FALSE:null,joint,groups,canonryGroups);
     },ws,p,id);}
-    private record BrowserRead(Plan plan,List<RuleView> rules,List<Evidence> evidence,BrowserComparisonStoredEvaluator.Verified browser){}
-    private BrowserComparisonStoredEvaluator.Verified validateBrowserPlan(UUID ws,UUID p,Plan plan,boolean strict){
+    private record ExtendedRead(Plan plan,List<RuleView> rules,List<Evidence> evidence,BrowserComparisonStoredEvaluator.Verified browser){}
+    private BrowserComparisonStoredEvaluator.Verified validateExtendedPlan(UUID ws,UUID p,Plan plan,boolean strict){
         try{
             if(!Boolean.TRUE.equals(db.queryForObject("SELECT s6m_plan_proof(p) FROM s6_stored_plan p WHERE p.workspace_id=? AND p.project_id=? AND p.id=?",Boolean.class,ws,p,plan.planId())))throw problem(500,"INVALID_STORED_SOURCE");
+            if(StoredImportEvaluator.REVISION_V13.equals(plan.evaluatorRevision()))loadCanonrySnapshot(ws,p,plan,strict);
             return loadBrowserSnapshot(ws,p,plan,strict);
         }catch(org.springframework.dao.DataAccessException e){
             var mapped=typedSourceSqlProblem(e);if(mapped!=null&&strict)throw mapped;throw problem(500,"INVALID_STORED_SOURCE");
@@ -369,22 +393,30 @@ class StoredImportRepository {
         if(data.browserComparison()==null||!data.source().equals(selected))throw problem(500,"INVALID_STORED_SOURCE");
         return data.browserComparison();
     }
+    private SourceData loadCanonrySnapshot(UUID ws,UUID p,Plan plan,boolean strict){
+        var selected=plan.sources().stream().filter(src->"CANONRY".equals(src.source())).findFirst().orElse(null);
+        if(selected==null)return null;
+        var data=planSourceData(ws,p,plan,selected,strict);
+        if(data.canonryPageFinding()==null||!data.source().equals(selected))throw problem(500,"INVALID_STORED_SOURCE");
+        return data;
+    }
     private Run validatedRun(UUID ws,UUID p,UUID id){
-        var run=run(ws,p,id);if(StoredImportEvaluator.browserRevision(run.evaluatorRevision()))browserRead(ws,p,id);
+        var run=run(ws,p,id);if(StoredImportEvaluator.extendedRevision(run.evaluatorRevision()))extendedRead(ws,p,id);
         return run;
     }
     /** Dedicated read-only validation. Neither run proof nor raw readers call public endpoint methods. */
-    private BrowserRead browserRead(UUID ws,UUID p,UUID id){
+    private ExtendedRead extendedRead(UUID ws,UUID p,UUID id){
         String revision=db.queryForObject("SELECT p.evaluator_revision FROM s6_stored_run r JOIN s6_stored_plan p ON (r.workspace_id,r.project_id,r.plan_id)=(p.workspace_id,p.project_id,p.id) WHERE r.workspace_id=? AND r.project_id=? AND r.id=?",String.class,ws,p,id);
-        if(!StoredImportEvaluator.browserRevision(revision))return null;
+        if(!StoredImportEvaluator.extendedRevision(revision))return null;
         try{
             if(!Boolean.TRUE.equals(db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,id)))throw problem(500,"INVALID_STORED_RESULT");
             Plan plan=findPlan(ws,p,db.queryForObject("SELECT plan_id FROM s6_stored_run WHERE workspace_id=? AND project_id=? AND id=?",UUID.class,ws,p,id));
             var selected=plan.sources().stream().filter(x->BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())).findFirst().orElse(null);
             var browser=loadBrowserSnapshot(ws,p,plan,false);
+            var canonry=StoredImportEvaluator.REVISION_V13.equals(revision)?loadCanonrySnapshot(ws,p,plan,false):null;
             var inputs=new ArrayList<SourceData>();
             for(var source:plan.sources()){
-                var data=source.equals(selected)?new SourceData(selected,null,ws,null,null,null,browser):planSourceData(ws,p,plan,source,false);
+                var data=source.equals(selected)?new SourceData(selected,null,ws,null,null,null,browser):canonry!=null&&source.equals(canonry.source())?canonry:planSourceData(ws,p,plan,source,false);
                 if(!data.source().equals(source))throw problem(500,"INVALID_STORED_SOURCE");inputs.add(data);
             }
             // Recompute only recorded V11 with exactly frozen receipts and residual revision. Never re-evaluate older runs.
@@ -413,10 +445,14 @@ class StoredImportRepository {
                     var groups=BrowserComparisonStoredEvaluator.projectGroups(outcome.browserOutcome(),ord->byRef.get(new EvidenceRef(BrowserComparisonStoredEvaluator.SOURCE,selected.importId(),BrowserComparisonStoredEvaluator.KIND,ord)));
                     if(!Boolean.FALSE.equals(view.authorizesMetricPass())||!groups.equals(view.browserWitnessGroups()))throw problem(500,"INVALID_STORED_RESULT");
                 }else if(view.browserWitnessGroups()!=null||view.evidenceIds().stream().anyMatch(e->BrowserComparisonStoredEvaluator.SOURCE.equals(byId.get(e).source())))throw problem(500,"INVALID_STORED_RESULT");
+                if(outcome.canonryOutcome()!=null){
+                    var groups=CanonryPageFindingStoredEvaluator.projectGroups(outcome.canonryOutcome(),ref->byRef.get(new EvidenceRef("CANONRY",canonry.source().importId(),ref.kind(),ref.ordinal())));
+                    if(!Boolean.FALSE.equals(view.authorizesMetricPass())||!groups.equals(view.canonryIssueWitnessGroups()))throw problem(500,"INVALID_STORED_RESULT");
+                }else if(view.canonryIssueWitnessGroups()!=null)throw problem(500,"INVALID_STORED_RESULT");
             }
             if(!used.equals(byId.keySet())||!seenRules.equals(new HashSet<>(plan.ruleIds())))throw problem(500,"INVALID_STORED_RESULT");
             StoredImportEvaluator.validateV11Partition(plan,expected);
-            return new BrowserRead(plan,List.copyOf(views),List.copyOf(rows),browser);
+            return new ExtendedRead(plan,List.copyOf(views),List.copyOf(rows),browser);
         }catch(org.springframework.dao.DataAccessException e){var mapped=typedSourceSqlProblem(e);if(mapped!=null&&mapped.status()==500)throw mapped;throw problem(500,"INVALID_STORED_RESULT");}
         catch(IllegalArgumentException ex){throw problem(500,"INVALID_STORED_SOURCE");}
     }
@@ -431,10 +467,10 @@ class StoredImportRepository {
     private record BaseRun(UUID id,UUID projectId,UUID planId,UUID configId,String catalog,String status,Instant created,Instant finished,int selected,String evaluatorRevision){}
     private Plan findPlan(UUID ws,UUID p,UUID id){var rows=db.query("SELECT "+PLAN_COLS+" FROM s6_stored_plan WHERE workspace_id=? AND project_id=? AND id=?",this::plan,ws,p,id);if(rows.isEmpty())throw problem(404,"STORED_PLAN_NOT_FOUND");return rows.getFirst();}
     private Plan plan(ResultSet r,int n)throws SQLException{
-        try{return decodePlan(r,n);}catch(IllegalArgumentException invalid){if(StoredImportEvaluator.browserRevision(r.getString(12)))throw problem(500,"INVALID_STORED_SOURCE");throw invalid;}
+        try{return decodePlan(r,n);}catch(IllegalArgumentException invalid){if(StoredImportEvaluator.extendedRevision(r.getString(12)))throw problem(500,"INVALID_STORED_SOURCE");throw invalid;}
     }
     private Plan decodePlan(ResultSet r,int n)throws SQLException{
-        List<String> rules=decode(r.getString(8),new TypeReference<List<String>>(){});String revision=r.getString(12);List<SourceSnapshot> src=decodeSources(r.getString(9),revision);Set<String> supported=switch(revision){case "stored-import-evaluator-v12","stored-import-evaluator-v11"->StoredImportEvaluator.browserPlanSupported(revision,rules,src);case "stored-import-evaluator-v10"->StoredImportEvaluator.v10PlanSupported(rules,src);case "stored-import-evaluator-v9"->StoredImportEvaluator.v9PlanSupported(rules,src);case "stored-import-evaluator-v8"->StoredImportEvaluator.v8PlanSupported(rules,src);case "stored-import-evaluator-v7"->StoredImportEvaluator.v7PlanSupported(rules,src);case "stored-import-evaluator-v6"->StoredImportEvaluator.v6PlanSupported(rules,src);case "stored-import-evaluator-v5"->SUPPORTED_V5;case "stored-import-evaluator-v4"->SUPPORTED;case "stored-import-evaluator-v3"->SUPPORTED_V3;case "stored-import-evaluator-v2"->SUPPORTED_V2;case "stored-import-evaluator-v1"->SUPPORTED_V1;default->throw problem(500,"INVALID_STORED_REVISION");};List<CanonryGraphEvaluator.Policy> previous;List<CanonryWitnessEvaluator.Policy> witnesses;
+        List<String> rules=decode(r.getString(8),new TypeReference<List<String>>(){});String revision=r.getString(12);List<SourceSnapshot> src=decodeSources(r.getString(9),revision,rules);Set<String> supported=switch(revision){case "stored-import-evaluator-v13"->StoredImportEvaluator.canonryPlanSupported(rules,src);case "stored-import-evaluator-v12","stored-import-evaluator-v11"->StoredImportEvaluator.browserPlanSupported(revision,rules,src);case "stored-import-evaluator-v10"->StoredImportEvaluator.v10PlanSupported(rules,src);case "stored-import-evaluator-v9"->StoredImportEvaluator.v9PlanSupported(rules,src);case "stored-import-evaluator-v8"->StoredImportEvaluator.v8PlanSupported(rules,src);case "stored-import-evaluator-v7"->StoredImportEvaluator.v7PlanSupported(rules,src);case "stored-import-evaluator-v6"->StoredImportEvaluator.v6PlanSupported(rules,src);case "stored-import-evaluator-v5"->SUPPORTED_V5;case "stored-import-evaluator-v4"->SUPPORTED;case "stored-import-evaluator-v3"->SUPPORTED_V3;case "stored-import-evaluator-v2"->SUPPORTED_V2;case "stored-import-evaluator-v1"->SUPPORTED_V1;default->throw problem(500,"INVALID_STORED_REVISION");};List<CanonryGraphEvaluator.Policy> previous;List<CanonryWitnessEvaluator.Policy> witnesses;
         if(StoredImportEvaluator.REVISION_V6.equals(StoredImportEvaluator.graphRevision(revision,rules,src))){
             try{
                 var old=new ArrayList<CanonryGraphEvaluator.Policy>();var added=new ArrayList<CanonryWitnessEvaluator.Policy>();var rows=json.readTree(r.getString(13));
@@ -459,10 +495,12 @@ class StoredImportRepository {
         String leaderRaw=r.getString(15);try{if(StoredImportEvaluator.elmoLeaderRevision(revision,rules,src)){leader=ElmoLeaderStoredEvaluator.policy(json.readTree(leaderRaw),true);}else if(leaderRaw!=null&&!"null".equals(leaderRaw))throw new IllegalArgumentException();}catch(Exception e){throw problem(500,"STORED_DECODING_ERROR");}
         return new Plan(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getString(4),r.getString(5),instant(r,6),instant(r,7),rules,src,r.getInt(10),decode(r.getString(11),new TypeReference<List<String>>(){}),rules.stream().filter(supported::contains).toList(),rules.stream().filter(x->!supported.contains(x)).toList(),revision,previous,witnesses,joint,leader);
     }
-    private List<SourceSnapshot> decodeSources(String raw,String revision){
-        boolean v11=StoredImportEvaluator.browserRevision(revision);
+    private List<SourceSnapshot> decodeSources(String raw,String revision,List<String> rules){
+        boolean v13=StoredImportEvaluator.REVISION_V13.equals(revision);
+        String browserRevision=StoredImportEvaluator.effectiveBrowserRevision(revision,rules);
+        boolean v11=browserRevision!=null;
         boolean v10=StoredImportEvaluator.REVISION_V10.equals(revision);
-        boolean v9=StoredImportEvaluator.REVISION_V9.equals(revision)||v10||v11;
+        boolean v9=StoredImportEvaluator.REVISION_V9.equals(revision)||v10||v11||v13;
         if(!StoredImportEvaluator.REVISION_V8.equals(revision)&&!v9){
             List<SourceSnapshot> rows=decode(raw,new TypeReference<List<SourceSnapshot>>(){});
             if(rows.stream().anyMatch(x->LighthouseStoredEvaluator.SOURCE.equals(x.source())||Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source())||BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())))throw problem(500,"INVALID_STORED_SOURCE");
@@ -470,15 +508,15 @@ class StoredImportRepository {
         }
         try{
             JsonNode rows=jointJson.readTree(raw);
-            if(!rows.isArray()||rows.isEmpty()||rows.size()>(v11?13:v9?12:11))throw new IllegalArgumentException();
+            if(!rows.isArray()||rows.isEmpty()||rows.size()>(v11||v13?13:v9?12:11))throw new IllegalArgumentException();
             var out=new ArrayList<SourceSnapshot>();var names=new HashSet<String>();var ids=new HashSet<UUID>();
             for(JsonNode row:rows){
                 String name=row.path("source").asText();
                 if(!v9&&Ga4AiReferralStoredEvaluator.SOURCE.equals(name)||!v11&&BrowserComparisonStoredEvaluator.SOURCE.equals(name))throw new IllegalArgumentException();
                 SourceSnapshot source=BrowserComparisonStoredEvaluator.SOURCE.equals(name)?browserComparisonSnapshot(BrowserComparisonStoredReceiptDecoder.snapshot(row)):Ga4AiReferralStoredEvaluator.SOURCE.equals(name)?ga4AiReferralSnapshot(Ga4AiReferralStoredReceiptDecoder.snapshot(row)):
                     LighthouseStoredEvaluator.SOURCE.equals(name)?lighthouseSnapshot(LighthouseStoredReceiptDecoder.snapshot(row)):json.treeToValue(row,SourceSnapshot.class);
-                if(!names.add(source.source())||(v11||v9&&!v10)&&!ids.add(source.importId()))throw new IllegalArgumentException();
-                if(StoredImportEvaluator.REVISION_V12.equals(revision)&&source.browserComparison()!=null)BrowserComparisonStoredReceiptDecoder.validateSnapshotV12(source.browserComparison());
+                if(!names.add(source.source())||(v13||v11||v9&&!v10)&&!ids.add(source.importId()))throw new IllegalArgumentException();
+                if(StoredImportEvaluator.REVISION_V12.equals(browserRevision)&&source.browserComparison()!=null)BrowserComparisonStoredReceiptDecoder.validateSnapshotV12(source.browserComparison());
                 out.add(source);
             }
             return List.copyOf(out);
@@ -506,6 +544,9 @@ class StoredImportRepository {
         Ga4AiReferralStoredEvaluator.validateSnapshot(s);
         return new SourceSnapshot(s.source(),s.importId(),s.configVersionId(),s.sourceVersion(),s.normalizerRevision(),s.bindingRevision(),s.normalizedSha256(),s.importedAt(),s.observationAt(),s.ageBasis(),s.freshness(),s.sourceTrust().name(),null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,s.populationCoverageKnown(),s.authorizesMetricPass(),null,s);
     }
+    static SourceSnapshot canonryFindingSnapshot(CanonryPageFindingStoredEvaluator.Snapshot s){
+        return new SourceSnapshot(s.source(),s.importId(),s.configVersionId(),s.sourceVersion(),s.normalizerRevision(),s.bindingRevision(),s.normalizedSha256(),s.importedAt(),s.observationAt(),s.ageBasis(),s.freshness());
+    }
     static SourceSnapshot browserComparisonSnapshot(BrowserComparisonStoredEvaluator.Snapshot s){
         return new SourceSnapshot(s.source(),s.importId(),s.configVersionId(),s.sourceVersion(),s.normalizerRevision(),s.bindingRevision(),s.normalizedSha256(),Instant.parse(s.importedAt()),Instant.parse(s.observationAt()),s.ageBasis(),s.freshness(),s.sourceTrust(),null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,s);
     }
@@ -528,7 +569,19 @@ class StoredImportRepository {
         return source;
     }
     private SourceData sourceData(UUID ws,UUID p,UUID cfg,String catalog,String src,UUID id,Instant at,int age,boolean strictCurrent){return sourceData(ws,p,cfg,catalog,src,id,at,age,strictCurrent,null);}
-    private SourceData sourceData(UUID ws,UUID p,UUID cfg,String catalog,String src,UUID id,Instant at,int age,boolean strictCurrent,String recordedRevision){
+    private SourceData sourceData(UUID ws,UUID p,UUID cfg,String catalog,String src,UUID id,Instant at,int age,boolean strictCurrent,String recordedRevision){return sourceData(ws,p,cfg,catalog,src,id,at,age,strictCurrent,recordedRevision,recordedRevision);}
+    private SourceData sourceData(UUID ws,UUID p,UUID cfg,String catalog,String src,UUID id,Instant at,int age,boolean strictCurrent,String recordedRevision,String browserRevision){
+        if("CANONRY".equals(src)&&StoredImportEvaluator.REVISION_V13.equals(recordedRevision)){
+            try{
+                String data=db.queryForObject("SELECT s6o_canonry_source_data(?,?,?,?,?,?,?)::text",String.class,ws,p,cfg,id,OffsetDateTime.ofInstant(at,ZoneOffset.UTC),age,strictCurrent);
+                String domain=db.queryForObject("SELECT substring(payload->>'siteUrl' FROM '^https?://([^/:?#]+)') FROM s1_config WHERE workspace_id=? AND project_id=? AND id=?",String.class,ws,p,cfg);
+                var context=new CanonryPageFindingStoredEvaluator.Context(ws,p,cfg,id,at,age,domain);
+                var normalized=jointJson.readTree(data);var verified=CanonryPageFindingStoredReceiptDecoder.decode(context,normalized);
+                return new SourceData(canonryFindingSnapshot(verified.snapshot()),normalized.get("receipt").deepCopy(),ws,null,null,null,null,verified);
+            }catch(org.springframework.dao.DataAccessException e){
+                var mapped=typedSourceSqlProblem(e);throw strictCurrent&&mapped!=null?mapped:problem(500,"INVALID_STORED_SOURCE");
+            }catch(Exception invalid){throw problem(500,"INVALID_STORED_SOURCE");}
+        }
         if(BrowserComparisonStoredEvaluator.SOURCE.equals(src)){
             try{
                 String data=db.queryForObject("SELECT s6m_browser_comparison_source_data(?,?,?,?,?,?,?,?)::text",String.class,ws,p,cfg,catalog,id,OffsetDateTime.ofInstant(at,ZoneOffset.UTC),age,strictCurrent);
@@ -537,7 +590,7 @@ class StoredImportRepository {
                 String originSha=ru.adops.app.connector.browser.BrowserComparisonReportParser.shaUtf8(origin);
                 var context=new BrowserComparisonStoredEvaluator.Context(ws,p,cfg,catalog,id,at,age,originSha);
                 var normalized=jointJson.readTree(data);
-                var verified=StoredImportEvaluator.REVISION_V12.equals(recordedRevision)?BrowserComparisonStoredReceiptDecoder.decodeV12(context,normalized):BrowserComparisonStoredReceiptDecoder.decode(context,normalized);
+                var verified=StoredImportEvaluator.REVISION_V12.equals(browserRevision)?BrowserComparisonStoredReceiptDecoder.decodeV12(context,normalized):BrowserComparisonStoredReceiptDecoder.decode(context,normalized);
                 return new SourceData(browserComparisonSnapshot(verified.snapshot()),null,ws,null,null,null,verified);
             }catch(org.springframework.dao.DataAccessException e){
                 var mapped=typedSourceSqlProblem(e);throw strictCurrent&&mapped!=null?mapped:problem(500,"INVALID_STORED_SOURCE");
@@ -592,7 +645,7 @@ class StoredImportRepository {
     }
     private SourceData planSourceData(UUID ws,UUID p,Plan plan,SourceSnapshot src,boolean strict){
         if(StoredImportEvaluator.elmoLeaderRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())&&ElmoLeaderStoredEvaluator.SOURCE.equals(src.source()))return elmoSourceData(ws,p,plan.configVersionId(),src.importId(),plan.createdAt(),plan.maxAgeDays(),strict);
-        return sourceData(ws,p,plan.configVersionId(),plan.catalogVersionId(),src.source(),src.importId(),plan.createdAt(),plan.maxAgeDays(),strict,plan.evaluatorRevision());
+        return sourceData(ws,p,plan.configVersionId(),plan.catalogVersionId(),src.source(),src.importId(),plan.createdAt(),plan.maxAgeDays(),strict,plan.evaluatorRevision(),StoredImportEvaluator.effectiveBrowserRevision(plan.evaluatorRevision(),plan.ruleIds()));
     }
     private void validateElmoHistory(UUID ws,UUID p,UUID runId,Plan plan,List<Evidence> rows){
         var source=plan.sources().stream().filter(s->ElmoLeaderStoredEvaluator.SOURCE.equals(s.source())).findFirst().orElse(null);

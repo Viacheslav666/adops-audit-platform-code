@@ -78,7 +78,7 @@ final class StoredImportService {
         UUID config=uuid(raw,"configVersionId");String catalog=str(raw,"catalogVersionId",128);
         List<String> rules=PlanOnlyValidation.ids(strings(raw,"ruleIds",184,64));
         String currentBrowserRevision=StoredImportEvaluator.currentBrowserRevision(rules);
-        boolean v11=currentBrowserRevision!=null;
+        boolean v11=currentBrowserRevision!=null,v13=StoredImportEvaluator.currentCanonryFamily(rules);
         boolean v10=rules.contains(ElmoLeaderStoredEvaluator.RULE);
         if(v10!=hasLeader)throw bad();
         ElmoLeaderStoredEvaluator.Policy leader=null;
@@ -87,13 +87,13 @@ final class StoredImportService {
         boolean v8=rules.stream().anyMatch(LighthouseStoredEvaluator.SUPPORTED::contains);
         boolean v7=rules.stream().anyMatch(GscJointStoredEvaluator.SUPPORTED::contains);
         if(!v7&&hasJointPolicies)throw invalidJoint();
-        var input=array(raw,"sourceImports",v11?13:v9?12:v8?11:v7?10:9);if(input.isEmpty())throw bad();
+        var input=array(raw,"sourceImports",v13||v11?13:v9?12:v8?11:v7?10:9);if(input.isEmpty())throw bad();
         List<SourceSelection> sources=new ArrayList<>();Set<String> seen=new HashSet<>();Set<UUID> ga4Ids=new HashSet<>();
         for(var s:input){exact(s,"source","importId");String source=str(s,"source",32);
             if(!SOURCES.contains(source)||!seen.add(source)||!v11&&BrowserComparisonStoredEvaluator.SOURCE.equals(source)||!v8&&LighthouseStoredEvaluator.SOURCE.equals(source)||!v9&&Ga4AiReferralStoredEvaluator.SOURCE.equals(source))throw bad();if(!v7&&GscJointStoredEvaluator.SOURCE.equals(source))throw invalidJoint();
             UUID id=uuid(s,"importId");if(source.startsWith("GA4_")&&!ga4Ids.add(id))throw bad();sources.add(new SourceSelection(source,id));}
-        if(v11&&!StoredImportEvaluator.browserSelectionsAllowed(currentBrowserRevision,rules,sources))throw new Problem(400,"INVALID_STORED_PLAN");
-        if(!v11&&(v10&&!StoredImportEvaluator.v10SelectionsAllowed(rules,sources)||v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,sources)))throw bad();
+        if(v13&&!StoredImportEvaluator.canonrySelectionsAllowed(rules,sources)||!v13&&v11&&!StoredImportEvaluator.browserSelectionsAllowed(currentBrowserRevision,rules,sources))throw new Problem(400,"INVALID_STORED_PLAN");
+        if(!v13&&!v11&&(v10&&!StoredImportEvaluator.v10SelectionsAllowed(rules,sources)||v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,sources)))throw bad();
         boolean v6=rules.stream().anyMatch(CanonryWitnessEvaluator.SUPPORTED::contains);
         boolean v5=seen.contains("CANONRY_GRAPH")||rules.stream().anyMatch(CanonryGraphEvaluator.SUPPORTED::contains);
         if(!v5&&!v6&&(hasGraphPolicies||sources.stream().filter(x->!GscJointStoredEvaluator.SOURCE.equals(x.source())&&!LighthouseStoredEvaluator.SOURCE.equals(x.source())&&!Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source())&&!BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())).count()>8))throw bad();
@@ -104,7 +104,7 @@ final class StoredImportService {
         if(hashes.stream().anyMatch(x->!x.matches("[a-f0-9]{64}"))||new HashSet<>(hashes).size()!=hashes.size())throw bad();
         var orderedSources=sources.stream().sorted(Comparator.comparing(SourceSelection::source)).toList();
         var orderedHashes=hashes.stream().sorted().toList();
-        if(v11||v10)return plan(repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added(),v7?(hasJointPolicies?parseJointPoliciesArray(raw.get("jointPolicies"),rules):List.of()):null,leader));
+        if(v13||v11||v10)return plan(repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added(),v7?(hasJointPolicies?parseJointPoliciesArray(raw.get("jointPolicies"),rules):List.of()):null,leader));
         if(v7)return plan(repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added(),hasJointPolicies?parseJointPoliciesArray(raw.get("jointPolicies"),rules):List.of()));
         return plan(v6?repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies,parsed.added()):v5?repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes,graphPolicies):
             repo.createPlan(ws,project,actor,config,catalog,rules,orderedSources,age.intValue(),orderedHashes));
@@ -268,7 +268,7 @@ final class StoredImportService {
             default->throw new IllegalStateException("Unknown stored graph policy");
         };
     }
-    private static String revision(String r){return StoredImportEvaluator.REVISION_V2.equals(r)||StoredImportEvaluator.REVISION_V3.equals(r)||StoredImportEvaluator.REVISION_V4.equals(r)||StoredImportEvaluator.REVISION_V5.equals(r)||StoredImportEvaluator.REVISION_V6.equals(r)||StoredImportEvaluator.REVISION_V7.equals(r)||StoredImportEvaluator.REVISION_V8.equals(r)||StoredImportEvaluator.REVISION_V9.equals(r)||StoredImportEvaluator.REVISION_V10.equals(r)||StoredImportEvaluator.browserRevision(r)?r:null;}
+    private static String revision(String r){return StoredImportEvaluator.REVISION_V2.equals(r)||StoredImportEvaluator.REVISION_V3.equals(r)||StoredImportEvaluator.REVISION_V4.equals(r)||StoredImportEvaluator.REVISION_V5.equals(r)||StoredImportEvaluator.REVISION_V6.equals(r)||StoredImportEvaluator.REVISION_V7.equals(r)||StoredImportEvaluator.REVISION_V8.equals(r)||StoredImportEvaluator.REVISION_V9.equals(r)||StoredImportEvaluator.REVISION_V10.equals(r)||StoredImportEvaluator.extendedRevision(r)?r:null;}
     private static SourceProjection source(SourceSnapshot s){
         Object projection=snapshotProjection(s);
         if(projection instanceof BrowserComparisonStoredEvaluator.Snapshot browser)return new BrowserComparisonSourceView(browser);

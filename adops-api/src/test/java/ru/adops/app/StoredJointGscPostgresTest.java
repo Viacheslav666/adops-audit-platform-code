@@ -55,7 +55,7 @@ class StoredJointGscPostgresTest {
         provision(ws,OWNER,"OWNER");provision(ws,VIEWER,"VIEWER");provision(ws,OTHER,"OWNER");provision(ws2,OWNER,"OWNER");
         var runtime=source(stage,"adops_runtime",PW);db=new JdbcTemplate(runtime);tm=new DataSourceTransactionManager(runtime);tx=new TransactionTemplate(tm);
         new StagingDatabaseRoleGuard(db).verify();
-        scoped(ws,()->{db.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Joint witness fixture')",ws,p);db.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws,p,cfg);db.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",cfg,ws,p);return true;});
+        scoped(ws,()->{db.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V044 Synthetic Fixture joint witness')",ws,p);db.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws,p,cfg);db.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",cfg,ws,p);return true;});
         imports=new CanonryGraphImportRepository(db,json,tm);stored=new StoredImportRepository(db,json,tm);joint=new GscJointImportRepository(db,json,tm);
         binding=new CanonryGraphConnector.Binding(ws,p,UUID.randomUUID(),URI.create("https://canonry.internal:8443"),"fixture-ref",CanonryGraphConnector.VERSION,"project1","provider-project","example.com","example.com",cfg);
     }
@@ -456,6 +456,35 @@ class StoredJointGscPostgresTest {
         }
         var retainedV12Old=stored.evidence(ws,p,VIEWER,v12Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"BROWSER_COMPARISON_REPORT".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
         assertEquals(oldEvidence,retainedV12Old);
+
+        // V13 strict CANONRY shared PAGE + true V12 positive browser and deepest prior V10→V9→V8→V7→V6.
+        UUID canonryId=StagingDatabaseRolesPostgresTest.seedV044Fixture(db.getDataSource(),ws,p,cfg,OWNER,"fresh");
+        var v13Sources=new ArrayList<>(browserMixedSources);v13Sources.add(sel("CANONRY",canonryId));
+        var v13Rules=new ArrayList<>(v12Rules);v13Rules.addAll(List.of("M-76","F-12","N-43","M-12"));
+        var v13=stored.createPlan(ws,p,OWNER,cfg,CAT,v13Rules,v13Sources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v13",v13.evaluatorRevision());
+        assertEquals("stored-import-evaluator-v12",scoped(ws,()->db.queryForObject("SELECT s6o_browser_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v13.planId())));
+        assertEquals("stored-import-evaluator-v10",scoped(ws,()->db.queryForObject("SELECT s6m_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v13.planId())));
+        assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v13.planId())));
+        String v13Key=key();var v13Run=stored.launch(ws,p,OWNER,v13.planId(),v13.planHash(),v13Key,evaluator::evaluate);
+        assertEquals(Boolean.TRUE,scoped(ws,()->db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,v13Run.runId())));
+        var v13Rows=rules(v13Run.runId());assertEquals(new HashSet<>(v13Rules),v13Rows.keySet());
+        var retainedPage=stored.evidence(ws,p,VIEWER,v13Run.runId()).stream().filter(e->e.source().equals("CANONRY")&&e.kind().equals("PAGE")).findFirst().orElseThrow();
+        for(String rule:List.of("M-76","F-12","N-43","M-12")){
+            var row=v13Rows.get(rule);assertEquals("PARTIAL",row.verdict(),rule);assertTrue(row.evidenceIds().contains(retainedPage.evidenceId()),rule);
+        }
+        for(String rule:v12Rules){
+            var before=v12Rows.get(rule);var after=v13Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.reasonCodes(),after.reasonCodes(),rule);assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var retainedV13Old=stored.evidence(ws,p,VIEWER,v13Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"BROWSER_COMPARISON_REPORT".equals(e.path("source").asText())&&!"CANONRY".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
+        assertEquals(oldEvidence,retainedV13Old);
+        assertEquals(v13Run.runId(),stored.launch(ws,p,OWNER,v13.planId(),v13.planHash(),v13Key,(a,b)->{throw new AssertionError("V13 replay must not reevaluate");}).runId());
+
         assertEquals(v12Run.runId(),stored.launch(ws,p,OWNER,v12.planId(),v12.planHash(),v12Key,(a,b)->{throw new AssertionError("V12 replay must not reevaluate");}).runId());
 
 
