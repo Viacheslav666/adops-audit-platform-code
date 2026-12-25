@@ -258,6 +258,10 @@ jobs:
         env:
           ADOPS_LIGHTHOUSE_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s3l_lighthouse.py
+      - name: S6j stored native Lighthouse diagnostic witnesses through local API (synthetic fixture only)
+        env:
+          ADOPS_LIGHTHOUSE_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6j_lighthouse.py
       - name: S6f local stored GEO sample browser fixture (no provider traffic)
         env:
           ADOPS_GEO_SAMPLE_UI_MOCK: fixture

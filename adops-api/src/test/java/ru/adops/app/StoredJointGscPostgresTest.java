@@ -157,6 +157,117 @@ class StoredJointGscPostgresTest {
         assertTrue(stored.evidence(ws,p,VIEWER,run.runId()).stream().anyMatch(e->SRC.equals(e.source())));
     }
 
+    @Test void v8PositiveMixedJointGraphAndNativeLighthouseWitnessesCommitTogether()throws Exception{
+        // Re-use the exact V7 owner CSV and connector workflow fixtures. All persisted source
+        // receipts are acquired through their actual local import paths, not fabricated result rows.
+        var jointReceipt=receipt(LocalDate.now(GscQueryPageDayCsvParser.PACIFIC).minusDays(1));
+        var jointPreview=joint.preview(ws,p,OWNER,cfg,DOMAIN,jointReceipt);
+        var jointImport=joint.confirm(ws,p,OWNER,jointPreview.previewId(),jointPreview.previewHash(),key());
+        var graph=store("reciprocal",2,List.of(new int[]{0,1},new int[]{1,0},new int[]{0,1}));
+        var root=page(graph,0);var child=page(graph,1);
+        var own=new CanonryWitnessEvaluator.Policy("N-17",List.of(child.urlSha256()),null);
+        var reciprocal=new CanonryWitnessEvaluator.Policy("F-07",null,List.of(new CanonryWitnessEvaluator.ReciprocalPair(root.urlSha256(),child.urlSha256())));
+        var graphPolicy=new CanonryGraphEvaluator.Policy("M-38",null,List.of(child.urlSha256()),null);
+        var policies=maxPolicies();
+        List<String> oldRules=List.of("N-05","F-08","N-17","F-07","M-38","M-X7");
+        var oldSources=List.of(sel(SRC,jointImport.importId()),sel("CANONRY_GRAPH",graph.id()));
+        var evaluator=new StoredImportEvaluator();
+        var legacy=plan(oldRules,oldSources,90,List.of(graphPolicy),List.of(own,reciprocal),policies);
+        assertEquals("stored-import-evaluator-v7",legacy.evaluatorRevision());
+        var legacyRun=stored.launch(ws,p,OWNER,legacy.planId(),legacy.planHash(),key(),evaluator::evaluate);
+        var baseline=rules(legacyRun.runId());
+        for(String rule:List.of("N-05","F-08","N-17","F-07","M-38"))assertEquals("PARTIAL",baseline.get(rule).verdict());
+
+        var lhRepo=new LighthouseReportImportRepository(db,json,tm);
+        var lhParser=new ru.adops.app.connector.lighthouse.LighthouseNativeReportParser(
+            new ru.adops.app.connector.lighthouse.LighthouseNativeReportParser.Binding(ws,p,cfg,CAT,DOMAIN),Clock.systemUTC());
+        String page="https://example.com/synthetic-ci-lighthouse";
+        ObjectNode file=json.createObjectNode().put("lighthouseVersion","12.8.2").put("gatherMode","navigation")
+              .put("requestedUrl",page).put("mainDocumentUrl",page).put("finalDisplayedUrl",page).put("finalUrl",page)
+              .put("fetchTime",Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.MICROS).toString());
+        file.putArray("runWarnings");file.putNull("runtimeError");
+        file.putObject("configSettings").put("formFactor","mobile").putObject("screenEmulation")
+            .put("disabled",false).put("mobile",true).put("width",412).put("height",823).put("deviceScaleFactor",1.75);
+        ObjectNode nativeAudits=file.putObject("audits");
+        for(String name:List.of("unused-javascript","unused-css-rules","uses-responsive-images")){
+            var items=nativeAudits.putObject(name).put("id",name).put("scoreDisplayMode","metricSavings").put("score",0.5)
+                .putObject("details").put("type","opportunity").putArray("items");
+            if(name.equals("unused-javascript"))items.addObject().put("url","https://cdn.example.net/synthetic.js").put("totalBytes",2000).put("wastedBytes",100);
+        }
+        var lhReceipt=lhParser.parse(new ru.adops.app.connector.lighthouse.LighthouseNativeReportParser.Metadata(
+            ru.adops.app.connector.lighthouse.LighthouseNativeReportParser.DeclaredOrigin.NATIVE_LOCAL,true),file.toString().getBytes(StandardCharsets.UTF_8));
+        var lhPreview=lhRepo.preview(ws,p,OWNER,cfg,DOMAIN,lhReceipt);
+        var lhImport=lhRepo.confirm(ws,p,OWNER,lhPreview.previewId(),lhPreview.previewHash(),key());
+        assertEquals(lhReceipt.normalizedSha256(),lhImport.receipt().normalizedSha256());
+
+        var mixedRules=new ArrayList<>(oldRules);mixedRules.addAll(List.of("M-13","S-04"));
+        var mixedSources=new ArrayList<>(oldSources);mixedSources.add(sel("LIGHTHOUSE_REPORT",lhImport.importId()));
+        var mixed=plan(mixedRules,mixedSources,90,List.of(graphPolicy),List.of(own,reciprocal),policies);
+        assertEquals("stored-import-evaluator-v8",mixed.evaluatorRevision());
+        assertEquals(new HashSet<>(mixedRules),new HashSet<>(mixed.supportedRuleIds()));
+
+        // Outer V8 must not bypass either existing exact whole-witness SQL guard.
+        var forgedJoint=assertThrows(DataAccessException.class,()->stored.launch(ws,p,OWNER,mixed.planId(),mixed.planHash(),key(),(pl,src)->{
+            var results=new ArrayList<>(evaluator.evaluate(pl,src));int n=index(results,"N-05");var old=results.get(n);
+            var groups=new ArrayList<>(old.jointWitnessGroups());var a=(GscJointStoredEvaluator.MismatchGroup)groups.getFirst();
+            groups.set(0,new GscJointStoredEvaluator.MismatchGroup(a.querySha256(),a.country(),a.device(),a.expectedUrlSha256(),a.allowedAlternativeUrlSha256(),"f".repeat(64),a.refs()));
+            results.set(n,copy(old,groups,old.evidence(),old.matchedEvidenceCount()));return results;
+        }));
+        assertTrue(forgedJoint.getMostSpecificCause().getMessage().contains("S6i exact whole retained joint witness aggregate"));
+        var forgedGraph=assertThrows(DataAccessException.class,()->stored.launch(ws,p,OWNER,mixed.planId(),mixed.planHash(),key(),(pl,src)->{
+            var results=new ArrayList<>(evaluator.evaluate(pl,src));int n=index(results,"N-17");var old=results.get(n);
+            var group=(CanonryWitnessEvaluator.NavigationWitness)old.witnessGroups().getFirst();
+            results.set(n,new StoredImportRepository.Outcome(old.ruleId(),old.status(),old.verdict(),old.complete(),old.reasonCodes(),old.missingSources(),old.evidence(),old.matchedEvidenceCount(),old.omittedEvidenceCount(),
+                List.of(new CanonryWitnessEvaluator.NavigationWitness("f".repeat(64),group.refs())),null));return results;
+        }));
+        assertTrue(forgedGraph.getMostSpecificCause().getMessage().contains("S6h exact whole retained graph witness aggregate"));
+
+        String idem=key();var actual=stored.launch(ws,p,OWNER,mixed.planId(),mixed.planHash(),idem,evaluator::evaluate);
+        assertEquals("stored-import-evaluator-v8",actual.evaluatorRevision());
+        var rows=rules(actual.runId());assertEquals(new HashSet<>(mixedRules),rows.keySet());
+        // The SAME old inputs yield identical old result semantics and exact witness groups in V8.
+        for(String rule:oldRules){
+            var before=baseline.get(rule);var after=rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.complete(),after.complete(),rule);assertEquals(before.reasonCodes(),after.reasonCodes(),rule);
+            assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);
+            assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);
+            assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        assertEquals(20,rows.get("N-05").jointWitnessGroups().size());
+        assertEquals(10,rows.get("F-08").jointWitnessGroups().size());
+        assertEquals(1,rows.get("N-17").witnessGroups().size());
+        assertEquals(1,rows.get("F-07").witnessGroups().size());
+
+        Map<UUID,JsonNode> evidence=new HashMap<>();
+        for(var e:stored.evidence(ws,p,VIEWER,actual.runId()))evidence.put(e.evidenceId(),json.valueToTree(e));
+        assertEquals(80L,evidence.values().stream().filter(e->SRC.equals(e.path("source").asText())).count());
+        assertTrue(evidence.values().stream().anyMatch(e->"CANONRY_GRAPH".equals(e.path("source").asText())));
+        assertEquals(4L,evidence.values().stream().filter(e->"LIGHTHOUSE_REPORT".equals(e.path("source").asText())).count());
+        var resource=rows.get("M-13");var availability=rows.get("S-04");
+        assertEquals("PARTIAL",resource.verdict());assertEquals(1,resource.matchedEvidenceCount());assertEquals(Boolean.FALSE,resource.authorizesMetricPass());
+        assertEquals("PARTIAL",availability.verdict());assertEquals(3,availability.matchedEvidenceCount());assertEquals(Boolean.FALSE,availability.authorizesMetricPass());
+        for(var r:List.of(resource,availability)){
+            assertNull(r.witnessGroups());assertNull(r.jointWitnessGroups());assertEquals(0,r.omittedEvidenceCount());
+            for(UUID id:r.evidenceIds()){
+                JsonNode e=evidence.get(id);assertEquals("LIGHTHOUSE_REPORT",e.path("source").asText());assertEquals(lhReceipt.normalizedSha256(),e.path("normalizedSha256").asText());
+                assertEquals(lhImport.importId().toString(),e.path("importId").asText());
+                assertFalse(e.hasNonNull("jointRow"));assertFalse(e.hasNonNull("graphRow"));assertFalse(e.hasNonNull("analyticsRow"));
+            }
+        }
+        JsonNode js=evidence.get(resource.evidenceIds().getFirst());
+        assertEquals("LIGHTHOUSE_RESOURCE",js.path("kind").asText());assertEquals(1,js.path("ordinal").asInt());
+        assertEquals(1,js.path("lighthouseResource").path("ordinal").asInt());
+        assertEquals(List.of("JS_UNUSED","CSS_UNUSED","IMAGE_RESPONSIVE"),availability.evidenceIds().stream()
+            .map(id->evidence.get(id).path("lighthouseAudit").path("auditKind").asText()).toList());
+        // Exactly two runs committed; failed forged results rolled back atomically.
+        assertEquals(2,count(ws,"s6_stored_run"));assertEquals(0,count(ws2,"s6_stored_run"));
+        assertEquals(actual.runId(),stored.launch(ws,p,OWNER,mixed.planId(),mixed.planHash(),idem,(a,b)->{throw new AssertionError("Replay must not reevaluate");}).runId());
+    }
+
     @Test void staleMissingInventoryMarketAndLegacyIsolationFailClosed()throws Exception{
         LocalDate today=LocalDate.now(GscQueryPageDayCsvParser.PACIFIC);
         var raw=receipt(today.minusDays(1));var preview=joint.preview(ws,p,OWNER,cfg,DOMAIN,raw);var committed=joint.confirm(ws,p,OWNER,preview.previewId(),preview.previewHash(),key());

@@ -18,7 +18,7 @@ class StoredImportJointContractTest {
     private static final UUID GRAPH=UUID.randomUUID();
     private static Plan plan(List<String> rules,List<SourceSnapshot> sources,String revision,List<CanonryGraphEvaluator.Policy> graph,
                              List<CanonryWitnessEvaluator.Policy> witnesses,List<GscJointStoredEvaluator.Policy> joint){
-        Set<String> supported=V7.equals(revision)?StoredImportEvaluator.v7PlanSupported(rules,sources):
+        Set<String> supported=StoredImportEvaluator.REVISION_V8.equals(revision)?StoredImportEvaluator.v8PlanSupported(rules,sources):V7.equals(revision)?StoredImportEvaluator.v7PlanSupported(rules,sources):
             StoredImportEvaluator.REVISION_V6.equals(revision)?StoredImportEvaluator.v6PlanSupported(rules,sources):StoredImportEvaluator.legacySupported(revision);
         return new Plan(UUID.randomUUID(),P,CFG,CATALOG,h("plan"),PLAN,PLAN.plusSeconds(600),rules,sources,90,List.of(),
             rules.stream().filter(supported::contains).toList(),rules.stream().filter(x->!supported.contains(x)).toList(),revision,graph,witnesses,joint);
@@ -74,6 +74,43 @@ class StoredImportJointContractTest {
         assertEquals("PARTIAL",actual.get(0).verdict());assertFalse(actual.get(0).witnessGroups().isEmpty());assertNull(actual.get(0).jointWitnessGroups());
         assertEquals("PARTIAL",actual.get(2).verdict());assertNull(actual.get(2).witnessGroups());assertEquals(1,actual.get(2).jointWitnessGroups().size());
         assertEquals("PARTIAL",actual.get(3).verdict());assertFalse(actual.get(3).witnessGroups().isEmpty());
+    }
+    @Test void v8PreservesMixedV7AndV6WitnessGroups(){
+        var v=LighthouseStoredEvaluatorTest.verified(LighthouseStoredEvaluatorTest.emptyReport());
+        var lh=new SourceData(lighthouseSnapshot(v.snapshot()),null,v.context().workspaceId(),null,v);
+        // Existing graph and joint test contexts differ in confirmation/plan time; the mixed plan must not
+        // accept a report bound to another context. Use the same exact receipt with the existing
+        // joint/graph context for this integration and recompute both digests.
+        var oldReceipt=v.receipt();
+        var nativeReceipt=new ru.adops.app.connector.lighthouse.LighthouseNativeReportParser.Receipt(
+            oldReceipt.normalizerRevision(),oldReceipt.sourceVersion(),oldReceipt.sourceTrust(),WS,P,CFG,CATALOG,"example.com",oldReceipt.declaredOrigin(),
+            oldReceipt.pageUrlSha256(),PREVIEW.minusSeconds(1),oldReceipt.rawFileSha256(),oldReceipt.rawFileBytes(),oldReceipt.formFactor(),oldReceipt.configuredViewport(),
+            false,false,oldReceipt.audits(),null);
+        nativeReceipt=LighthouseStoredEvaluatorTest.copy(nativeReceipt,nativeReceipt.audits(),ru.adops.app.connector.lighthouse.LighthouseNativeReportParser.normalizedSha(nativeReceipt));
+        var context=new LighthouseStoredEvaluator.Context(WS,P,CFG,CATALOG,"example.com",PLAN,90,UUID.randomUUID());
+        var snapshot=new LighthouseStoredEvaluator.Snapshot(LighthouseStoredEvaluator.SOURCE,context.selectedImportId(),CFG,nativeReceipt.sourceVersion(),nativeReceipt.normalizerRevision(),
+            LighthouseStoredEvaluator.declarationSha(nativeReceipt),nativeReceipt.normalizedSha256(),CONFIRMED,nativeReceipt.observedAt(),LighthouseStoredEvaluator.AGE_BASIS,"FRESH",
+            nativeReceipt.sourceTrust(),"example.com",nativeReceipt.declaredOrigin(),nativeReceipt.pageUrlSha256(),nativeReceipt.rawFileSha256(),nativeReceipt.rawFileBytes(),
+            nativeReceipt.formFactor(),nativeReceipt.configuredViewport(),LighthouseStoredEvaluator.summaries(nativeReceipt),false,false);
+        var verified=LighthouseStoredEvaluator.verify(context,snapshot,new LighthouseStoredEvaluator.Confirmed(context.selectedImportId(),nativeReceipt.normalizedSha256(),true,true,
+            PREVIEW,PREVIEW.plusSeconds(900),CONFIRMED,nativeReceipt));
+        SourceData data=new SourceData(lighthouseSnapshot(snapshot),null,WS,null,verified);
+        SourceData j=joint(),g=graph();
+        var oldPolicy=new CanonryGraphEvaluator.Policy("M-38",null,List.of(gh(2)),null);
+        var witness=new CanonryWitnessEvaluator.Policy("N-17",List.of(gh(2)),null);
+        var reciprocal=new CanonryWitnessEvaluator.Policy("F-07",null,List.of(new CanonryWitnessEvaluator.ReciprocalPair(gh(1),gh(2))));
+        var prior=plan(List.of("F-07","M-38","N-05","N-17"),List.of(g.source(),j.source()),V7,List.of(oldPolicy),List.of(witness,reciprocal),List.of(mappings(mapping("q",A))));
+        var mixed=plan(List.of("F-07","M-38","N-05","N-17","S-04"),List.of(g.source(),j.source(),data.source()),StoredImportEvaluator.REVISION_V8,
+            List.of(oldPolicy),List.of(witness,reciprocal),List.of(mappings(mapping("q",A))));
+        var ev=new StoredImportEvaluator();var expected=ev.evaluate(prior,List.of(g,j));var results=ev.evaluate(mixed,List.of(g,j,data));
+        assertEquals(V7,StoredImportEvaluator.v8LegacyRevision(mixed.ruleIds(),mixed.sources()));
+        assertEquals(StoredImportEvaluator.REVISION_V6,StoredImportEvaluator.graphRevision(mixed.evaluatorRevision(),mixed.ruleIds(),mixed.sources()));
+        assertEquals(expected,results.subList(0,4));assertEquals("PARTIAL",results.getLast().verdict());assertEquals(3,results.getLast().evidence().size());
+        assertNull(results.getLast().witnessGroups());assertNull(results.getLast().jointWitnessGroups());
+        var repo=mock(StoredImportRepository.class);when(repo.getPlan(WS,P,"viewer",mixed.planId())).thenReturn(mixed);
+        JsonNode view=JSON.valueToTree(new StoredImportService(repo).getPlan(WS,P,"viewer",mixed.planId()));
+        assertTrue(view.path("jointPolicies").isArray());assertEquals(3,view.path("graphPolicies").size());
+        assertThrows(IllegalArgumentException.class,()->ev.evaluate(mixed,List.of(g,j,lh)));
     }
     private static ObjectNode request(String rule,String source){
         var n=JSON.createObjectNode().put("configVersionId",CFG.toString()).put("catalogVersionId",CATALOG).put("maxAgeDays",90);
