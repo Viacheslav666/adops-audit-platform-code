@@ -122,6 +122,8 @@ class StagingDatabaseRolesPostgresTest {
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         seedV12BeforeV044(ownerSource);
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("44").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("45").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
@@ -261,7 +263,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(43,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(44,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -1338,6 +1340,145 @@ class StagingDatabaseRolesPostgresTest {
         assertEquals("75c4d281cf9c48b79e3644d5f5890101ed211f9473aa04f077194b1f50f86d89",confirmHash);
     }
 
+
+    private static final String SERP_PREVIEW_SQL="INSERT INTO s3o_serp_advanced_preview(workspace_id,project_id,id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,created_by,receipt,expires_at,preview_hash,already_held_native_report,authorized_project_scope,no_personal_secrets_or_restricted_data,acknowledge_unverified_and_no_coverage) VALUES(?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?::jsonb,clock_timestamp(),?,true,true,true,true) RETURNING preview_hash";
+    private static final String SERP_CONFIRM_SQL="INSERT INTO s3o_serp_advanced_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,preview_hash,created_by,confirm_import,idem_key,request_sha256) VALUES(?,?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?,true,?,?) RETURNING request_sha256";
+    // Deliberately synthetic direct DB proof fixture; file bytes/preimages are not proven by SQL.
+    private static com.fasterxml.jackson.databind.node.ObjectNode serpDbShape(ObjectMapper mapper,UUID project,UUID config)throws Exception{
+        UUID id=UUID.randomUUID();
+        String parsed=in(ws1,()->runtime.queryForObject("SELECT s3m_ai_referral_time(clock_timestamp()-interval '60 seconds')",String.class));
+        String observed=in(ws1,()->runtime.queryForObject("SELECT to_char((clock_timestamp()-interval '30 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",String.class));
+        String origin=in(ws1,()->runtime.queryForObject("SELECT s3o_serp_advanced_origin_sha(?,?,?)",String.class,ws1,project,config));
+        var r=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.readTree("""
+            {"receiptId":"%s","workspaceId":"%s","projectId":"%s","configVersionId":"%s","catalogVersionId":"2026-12-23-v1","expectedOriginSha256":"%s",
+            "source":"SERP_ADVANCED_OWNER","sourceVersion":"owner-upload-v1","normalizerRevision":"dataforseo-google-organic-task-get-advanced-v1","bindingRevision":"serp-advanced-binding-v1","sourceTrust":"OWNER_UPLOADED_UNVERIFIED","authorizesMetricPass":false,"populationCoverageKnown":false,
+            "parsedAt":"%s","fileSha256":"%s","fileBytes":4096,"bindingSha256":"%s","declarationSha256":"%s","normalizedSha256":"%s",
+            "nativeApiVersion":"0.1.20260425","nativeFileSha256":"%s","nativeFileBytes":8192,"adapterRevision":"serp-advanced-offline-v1","querySha256":"%s","searchDomainSha256":"%s","locationCode":2840,"languageCode":"en-us","device":"DESKTOP","os":"WINDOWS","observedAt":"%s",
+            "spellState":"NONE_REPORTED","correctionType":null,"correctedQuerySha256":null,"nativeItemsState":"ARRAY_RETAINED","nativeItemsCount":5,
+            "typeSummary":[{"type":"ORGANIC","listed":true},{"type":"FEATURED_SNIPPET","listed":true},{"type":"PEOPLE_ALSO_ASK","listed":true},{"type":"AI_OVERVIEW","listed":true}],
+            "items":[
+              {"itemOrdinal":1,"type":"ORGANIC","rankGroup":1,"rankAbsolute":1,"page":1,"position":"LEFT","url":{"state":"USABLE","urlSha256":"%s","hostSha256":"%s"},"details":null},
+              {"itemOrdinal":3,"type":"FEATURED_SNIPPET","rankGroup":1,"rankAbsolute":1,"page":1,"position":"LEFT","url":{"state":"UNSAFE_OR_UNSUPPORTED","urlSha256":null,"hostSha256":null},"details":null},
+              {"itemOrdinal":4,"type":"PEOPLE_ALSO_ASK","rankGroup":1,"rankAbsolute":3,"page":1,"position":"LEFT","url":null,"details":{"questionsState":"ARRAY_RETAINED","questions":[{"questionOrdinal":2,"questionSha256":"%s","expandedState":"ARRAY_RETAINED","answers":[{"answerOrdinal":2,"url":{"state":"UNAVAILABLE","urlSha256":null,"hostSha256":null},"textState":"NONEMPTY"}],"otherExpandedCount":1}],"otherChildCount":1}},
+              {"itemOrdinal":5,"type":"AI_OVERVIEW","rankGroup":1,"rankAbsolute":3,"page":1,"position":"RIGHT","url":null,"details":{"asynchronous":true,"markdownState":"UNAVAILABLE","elementsState":"ARRAY_RETAINED","elements":[{"elementOrdinal":2,"textState":"EMPTY","referencesState":"ARRAY_RETAINED","references":[{"referenceOrdinal":1,"url":{"state":"UNSAFE_OR_UNSUPPORTED","urlSha256":null,"hostSha256":null}}],"otherReferenceCount":0}],"otherElementCount":1,"referencesState":"ARRAY_RETAINED","references":[{"referenceOrdinal":2,"url":{"state":"USABLE","urlSha256":"%s","hostSha256":"%s"}}],"otherReferenceCount":1}}
+            ],
+            "counts":{"retainedItems":4,"otherTopItems":1,"organicItems":1,"featuredSnippetItems":1,"paaItems":1,"aioItems":1,"paaQuestions":1,"paaAnswers":1,"aioElements":1,"aioReferences":2,"usableUrls":2,"unavailableUrls":1,"unsupportedUrls":2}}
+            """.formatted(id,ws1,project,config,origin,parsed,HASH,HASH,HASH,HASH,"b".repeat(64),"c".repeat(64),"d".repeat(64),observed,"e".repeat(64),"f".repeat(64),"1".repeat(64),"e".repeat(64),"f".repeat(64)));
+        return serpRehash(r);
+    }
+    private static com.fasterxml.jackson.databind.node.ObjectNode serpRehash(com.fasterxml.jackson.databind.node.ObjectNode r){
+        r.put("bindingSha256",runtime.queryForObject("SELECT s3o_serp_advanced_binding_digest(?::jsonb)",String.class,r.toString()));
+        r.put("declarationSha256",runtime.queryForObject("SELECT s3o_serp_advanced_declaration_digest(?::jsonb,true,true,true,true)",String.class,r.toString()));
+        r.put("normalizedSha256",runtime.queryForObject("SELECT s3o_serp_advanced_normalized_digest(?::jsonb)",String.class,r.toString()));
+        return r;
+    }
+    private static UUID serpReceiptId(com.fasterxml.jackson.databind.JsonNode r){return UUID.fromString(r.path("receiptId").asText());}
+    private static String serpPreview(UUID project,UUID config,com.fasterxml.jackson.databind.JsonNode r){
+        return in(ws1,()->runtime.queryForObject(SERP_PREVIEW_SQL,String.class,ws1,project,serpReceiptId(r),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),principal,r.toString(),HASH));
+    }
+    private static String serpConfirm(UUID project,UUID config,UUID imported,com.fasterxml.jackson.databind.JsonNode r,String previewHash,String key){
+        return in(ws1,()->runtime.queryForObject(SERP_CONFIRM_SQL,String.class,ws1,project,imported,serpReceiptId(r),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),previewHash,principal,key,HASH));
+    }
+    private static String state(DataAccessException e){return ((SQLException)e.getMostSpecificCause()).getSQLState();}
+    @Test void v045MaskedSerpIndependentProofAndImmutableScope()throws Exception{
+        var mapper=new ObjectMapper().findAndRegisterModules();UUID project=UUID.randomUUID(),config=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V045 masked SERP fixture')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var r=serpDbShape(mapper,project,config);
+        // ObservedAt after parsedAt is permitted: both independently precede DB preview-created time.
+        String hash=serpPreview(project,config,r);UUID preview=serpReceiptId(r);
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3o_serp_advanced_preview_proof(p) FROM s3o_serp_advanced_preview p WHERE id=?",Boolean.class,preview)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3o_serp_advanced_preview WHERE id=?",Integer.class,preview)));
+        UUID imported=UUID.randomUUID();String key=UUID.randomUUID().toString();
+        String request=serpConfirm(project,config,imported,r,hash,key);
+        assertNotNull(request);
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3o_serp_advanced_import_proof(p,i) FROM s3o_serp_advanced_import i JOIN s3o_serp_advanced_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertEquals("P0460",state(assertThrows(DataAccessException.class,()->serpConfirm(project,config,UUID.randomUUID(),r,hash,key))));
+        assertEquals("P0457",state(assertThrows(DataAccessException.class,()->serpConfirm(project,config,UUID.randomUUID(),r,hash,UUID.randomUUID().toString()))));
+        // Independent masked hashes prevent duplicate imports even if other hash is different.
+        var sameNative=r.deepCopy();sameNative.put("receiptId",UUID.randomUUID().toString()).put("fileSha256","2".repeat(64));serpRehash(sameNative);String sameNativeHash=serpPreview(project,config,sameNative);
+        assertEquals("P0458",state(assertThrows(DataAccessException.class,()->serpConfirm(project,config,UUID.randomUUID(),sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+        var sameFile=r.deepCopy();sameFile.put("receiptId",UUID.randomUUID().toString()).put("nativeFileSha256","3".repeat(64));serpRehash(sameFile);String sameFileHash=serpPreview(project,config,sameFile);
+        assertEquals("P0458",state(assertThrows(DataAccessException.class,()->serpConfirm(project,config,UUID.randomUUID(),sameFile,sameFileHash,UUID.randomUUID().toString()))));
+        // Rehash malformed normalized JSON to demonstrate independent typed validation, not merely digest equality.
+        var wrongCount=r.deepCopy();wrongCount.put("receiptId",UUID.randomUUID().toString());((com.fasterxml.jackson.databind.node.ObjectNode)wrongCount.get("counts")).put("aioReferences",1);serpRehash(wrongCount);
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->serpPreview(project,config,wrongCount))));
+        var wrongOrdinal=r.deepCopy();wrongOrdinal.put("receiptId",UUID.randomUUID().toString());((com.fasterxml.jackson.databind.node.ObjectNode)wrongOrdinal.at("/items/2/details/questions/0/answers/0")).put("answerOrdinal",3);serpRehash(wrongOrdinal);
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->serpPreview(project,config,wrongOrdinal))));
+        var wrongUrl=r.deepCopy();wrongUrl.put("receiptId",UUID.randomUUID().toString());((com.fasterxml.jackson.databind.node.ObjectNode)wrongUrl.at("/items/1/url")).put("urlSha256",HASH);serpRehash(wrongUrl);
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->serpPreview(project,config,wrongUrl))));
+        var wrongList=r.deepCopy();wrongList.put("receiptId",UUID.randomUUID().toString());((com.fasterxml.jackson.databind.node.ObjectNode)wrongList.at("/typeSummary/2")).put("listed",false);serpRehash(wrongList);
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->serpPreview(project,config,wrongList))));
+        var wrongOrigin=r.deepCopy();wrongOrigin.put("receiptId",UUID.randomUUID().toString()).put("expectedOriginSha256",HASH);serpRehash(wrongOrigin);
+        assertEquals("P0454",state(assertThrows(DataAccessException.class,()->serpPreview(project,config,wrongOrigin))));
+        var future=r.deepCopy();future.put("receiptId",UUID.randomUUID().toString()).put("observedAt","2099-12-31T23:59:59Z");serpRehash(future);
+        assertEquals("P0462",state(assertThrows(DataAccessException.class,()->serpPreview(project,config,future))));
+        // Each nested list is individually valid, yet >50k lexical-equivalent tokens across all items.
+        var giant=r.deepCopy();giant.put("receiptId",UUID.randomUUID().toString()).put("fileBytes",524288).put("nativeItemsCount",3);
+        var items=giant.putArray("items");
+        for(int itemOrdinal=1;itemOrdinal<=3;itemOrdinal++){
+            var top=items.addObject().put("itemOrdinal",itemOrdinal).put("type","AI_OVERVIEW").put("rankGroup",1).put("rankAbsolute",itemOrdinal).put("page",1).put("position","LEFT").putNull("url");
+            var d=top.putObject("details").put("asynchronous",true).put("markdownState","UNAVAILABLE").put("elementsState","ARRAY_RETAINED");
+            var elements=d.putArray("elements");for(int elementOrdinal=1;elementOrdinal<=30;elementOrdinal++){
+                var e=elements.addObject().put("elementOrdinal",elementOrdinal).put("textState","EMPTY").put("referencesState","ARRAY_RETAINED");var refs=e.putArray("references");
+                for(int referenceOrdinal=1;referenceOrdinal<=50;referenceOrdinal++)refs.addObject().put("referenceOrdinal",referenceOrdinal).putObject("url").put("state","UNAVAILABLE").putNull("urlSha256").putNull("hostSha256");
+                e.put("otherReferenceCount",0);
+            }
+            d.put("otherElementCount",0).put("referencesState","ARRAY_RETAINED").put("otherReferenceCount",0).putArray("references");
+        }
+        var counts=giant.putObject("counts");counts.put("retainedItems",3).put("otherTopItems",0).put("organicItems",0).put("featuredSnippetItems",0).put("paaItems",0).put("aioItems",3).put("paaQuestions",0).put("paaAnswers",0).put("aioElements",90).put("aioReferences",4500).put("usableUrls",0).put("unavailableUrls",4500).put("unsupportedUrls",0);
+        serpRehash(giant);assertEquals("XX000",state(assertThrows(DataAccessException.class,()->serpPreview(project,config,giant))));
+        // Valid empty retained array and valid unavailable are distinct; summary metadata is not evidence.
+        var unavailable=r.deepCopy();unavailable.put("receiptId",UUID.randomUUID().toString()).put("nativeItemsState","NOT_AVAILABLE").put("nativeItemsCount",0).putArray("items");
+        var zero=unavailable.putObject("counts");for(String name:List.of("retainedItems","otherTopItems","organicItems","featuredSnippetItems","paaItems","aioItems","paaQuestions","paaAnswers","aioElements","aioReferences","usableUrls","unavailableUrls","unsupportedUrls"))zero.put(name,0);
+        serpRehash(unavailable);serpPreview(project,config,unavailable);
+        var empty=unavailable.deepCopy();empty.put("receiptId",UUID.randomUUID().toString()).put("nativeItemsState","ARRAY_RETAINED");serpRehash(empty);serpPreview(project,config,empty);
+        assertEquals(5,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3o_serp_advanced_preview WHERE project_id=?",Integer.class,project)));
+        for(int idx=0;idx<5;idx++){var extra=r.deepCopy();extra.put("receiptId",UUID.randomUUID().toString());serpRehash(extra);serpPreview(project,config,extra);}
+        var capped=r.deepCopy();capped.put("receiptId",UUID.randomUUID().toString());serpRehash(capped);
+        assertEquals("P0453",state(assertThrows(DataAccessException.class,()->serpPreview(project,config,capped))));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s3o_serp_advanced_preview SET preview_hash=? WHERE id=?",HASH,preview)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("DELETE FROM s3o_serp_advanced_import WHERE id=?",imported)));
+        // No V045 source admission to any stored evaluator. Prior capabilities remain unchanged.
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"M-05\"]',?::jsonb,90,'[]',clock_timestamp(),?)",ws1,project,UUID.randomUUID(),config,principal,"[{\"source\":\"SERP_ADVANCED_OWNER\",\"importId\":\""+imported+"\"}]",HASH)));
+        UUID rotated=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws1,project,rotated);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",rotated,ws1,project);return true;});
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3o_serp_advanced_import_proof(p,i) FROM s3o_serp_advanced_import i JOIN s3o_serp_advanced_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertEquals("P0451",state(assertThrows(DataAccessException.class,()->serpConfirm(project,config,UUID.randomUUID(),sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+    }
+
+    @Test void v045SerpCanonicalIndependentDigestVectors()throws Exception{
+        var fixed=ru.adops.app.connector.serp.SerpAdvancedReportParserTest.fixedReceipt();
+        String j=new ObjectMapper().findAndRegisterModules().writeValueAsString(fixed);
+        assertEquals("3ce6ee2a615429c7c057316b19154a3ac56eb8cdf2ff240d04734844f15825fe",fixed.fileSha256());assertEquals(3145,fixed.fileBytes());
+        assertEquals("996fb039787cc631a785798473b79bae75c734238df405ba38dae66881ab176d",runtime.queryForObject("SELECT encode(sha256(s3o_serp_advanced_token('V045')||s3o_serp_advanced_token(NULL::text)||s3o_serp_advanced_token('')||s3o_serp_advanced_token('é')),'hex')",String.class));
+        assertEquals("cffad14ce58e4aec0afd96137163b930eb7860194f3e3720a1a11203006a7a90",runtime.queryForObject("SELECT s3o_serp_advanced_binding_digest(?::jsonb)",String.class,j));
+        assertEquals("3dcc91af7323f5112aab1ea77bd0315074a7948ae740b4a8870ae1c0236a75c6",runtime.queryForObject("SELECT s3o_serp_advanced_declaration_digest(?::jsonb,true,true,true,true)",String.class,j));
+        assertEquals("daac3fe9fb85e3c5f80d6ba54f35e4199afff3c3b1a46847204a0b5531703b25",runtime.queryForObject("SELECT s3o_serp_advanced_normalized_digest(?::jsonb)",String.class,j));
+        String previewHash=runtime.queryForObject("""
+            SELECT s3o_serp_advanced_preview_digest(jsonb_populate_record(NULL::s3o_serp_advanced_preview,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'config_version_id',?::text,'catalog_version','2026-12-23-v1','id',?::text,'created_by','owner-é',
+              'created_at','2026-01-02T00:00:00.000000Z','expires_at','2026-01-02T00:15:00.000000Z','receipt',?::jsonb)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.configVersionId().toString(),fixed.receiptId().toString(),j);
+        assertEquals("14fa02175f3ccaaa8a9ea7b0543e00d32363ba7217ffc6cb98b0bd5555bff9d6",previewHash);
+        String confirmation=runtime.queryForObject("""
+            SELECT s3o_serp_advanced_request_digest(jsonb_populate_record(NULL::s3o_serp_advanced_import,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'created_by','owner-é','idem_key','fixture-key-12345678','preview_id',?::text,'preview_hash',?::text,'confirm_import',true)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.receiptId().toString(),previewHash);
+        assertEquals("f63099e8ae15d7b97545a15071abef438014f2f31beacf930765a5014c54411b",confirmation);
+    }
+    @Test void v045SerpAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT EXECUTE ON FUNCTION s3o_serp_advanced_token(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3o_serp_advanced_token(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3o_serp_advanced_normalized_digest(jsonb) TO PUBLIC");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3o_serp_advanced_normalized_digest(jsonb) FROM PUBLIC");}
+        owner.execute("GRANT UPDATE(receipt) ON s3o_serp_advanced_preview TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(receipt) ON s3o_serp_advanced_preview FROM adops_runtime");}
+        owner.execute("GRANT SELECT(receipt) ON s3o_serp_advanced_preview TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3o_serp_advanced_preview FROM adops_gsc_fixture_worker");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s3o_serp_advanced_import_proof(s3o_serp_advanced_preview,s3o_serp_advanced_import) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3o_serp_advanced_import_proof(s3o_serp_advanced_preview,s3o_serp_advanced_import) TO adops_runtime");}
+        guard.verify();
+    }
     static UUID seedV044Fixture(DataSource source,UUID workspace,UUID project,UUID config,String actor,String variant)throws Exception{
         if(!Set.of("fresh","stale","old-engine","forged-label","forged-numeric").contains(variant))throw new IllegalArgumentException("fixture variant");
         Path file=Path.of("..","scripts","fixtures","v044_canonry_receipt.sql");if(!Files.isRegularFile(file))file=Path.of("scripts","fixtures","v044_canonry_receipt.sql");
