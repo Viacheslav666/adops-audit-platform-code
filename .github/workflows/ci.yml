@@ -304,6 +304,10 @@ jobs:
         env:
           ADOPS_SERP_ORGANIC_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6q_serp_organic_position.py
+      - name: S6r retained Lighthouse delivery diagnostics through local API (synthetic fixture only)
+        env:
+          ADOPS_LIGHTHOUSE_DELIVERY_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6r_lighthouse_delivery.py
       - name: S3o owner-held masked SERP Advanced import through local API (synthetic fixture only)
         env:
           ADOPS_SERP_ADVANCED_IMPORT_UI_SMOKE: fixture
