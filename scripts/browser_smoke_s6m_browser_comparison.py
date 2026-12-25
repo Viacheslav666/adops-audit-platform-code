@@ -4,7 +4,7 @@ import base64,hashlib,json,os,re,time
 from datetime import datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
-from playwright.sync_api import sync_playwright,expect
+from playwright.sync_api import sync_playwright,expect,TimeoutError as PlaywrightTimeoutError
 if os.environ.get("ADOPS_SMOKE")!="fixture" or os.environ.get("ADOPS_BROWSER_COMPARISON_STORED_EVAL_UI_SMOKE")!="fixture" or os.environ.get("ADOPS_DEV_USERNAME")!="fixture-owner":
     raise SystemExit("Explicit isolated fixture opt-in required")
 base=os.environ.get("ADOPS_SMOKE_WEB_URL","http://127.0.0.1:13000").rstrip("/")
@@ -130,8 +130,19 @@ with sync_playwright() as pw:
         page.get_by_role("button",name="Создать новую версию настроек",exact=True).click()
         pages=page.get_by_label("Лимит страниц",exact=True);old=pages.input_value();pages.fill("123" if old!="123" else "124")
         page.get_by_role("button",name="Сохранить новую версию",exact=True).click();expect(page.get_by_text(re.compile("^Версия настроек №2 ·"))).to_be_visible(timeout=20000)
-        assert read(project_path)["configVersionId"]!=cfg
-        open_stored();recover=stored.get_by_role("button",name="Проверить попытку / повторить тот же локальный запуск",exact=True);expect(recover).to_be_visible(timeout=30000)
+        new_cfg=read(project_path)["configVersionId"];assert new_cfg!=cfg
+        expect(page.get_by_text("Версия настроек №2 · "+new_cfg,exact=True)).to_be_visible(timeout=20000)
+        recover=stored.get_by_role("button",name="Проверить попытку / повторить тот же локальный запуск",exact=True)
+        opener=stored.get_by_role("button",name="Открыть локальную оценку",exact=True)
+        # Config rollover remounts the keyed panel. Never mistake a transient old
+        # expanded panel for the newly mounted state's explicit open control.
+        deadline=time.monotonic()+30
+        while not recover.is_visible() and time.monotonic()<deadline:
+            if opener.is_visible():
+                try:opener.click(timeout=1000)
+                except PlaywrightTimeoutError:pass
+            page.wait_for_timeout(100)
+        expect(recover).to_be_visible(timeout=1000)
         with page.expect_response(lambda r:r.url==base+run_path and r.request.method=="POST",timeout=30000) as response:recover.click()
         assert response.value.status==201 and response.value.json()["runId"]==rid
         result=stored.get_by_role("region",name="Результаты локальной оценки",exact=True)
