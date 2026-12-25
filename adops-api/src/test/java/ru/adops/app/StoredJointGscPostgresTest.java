@@ -266,6 +266,74 @@ class StoredJointGscPostgresTest {
         // Exactly two runs committed; failed forged results rolled back atomically.
         assertEquals(2,count(ws,"s6_stored_run"));assertEquals(0,count(ws2,"s6_stored_run"));
         assertEquals(actual.runId(),stored.launch(ws,p,OWNER,mixed.planId(),mixed.planHash(),idem,(a,b)->{throw new AssertionError("Replay must not reevaluate");}).runId());
+
+        // V9 adds one confirmed session-source observation, preserving the SAME positive
+        // earlier witness groups and native diagnostic refs from the actual V8 run.
+        var gaRepo=new Ga4AiReferralImportRepository(db,json,tm);
+        Instant parsed=Instant.now().truncatedTo(ChronoUnit.MICROS);
+        LocalDate currentEnd=LocalDate.ofInstant(parsed.minusSeconds(1),ZoneOffset.UTC).minusDays(3),currentStart=currentEnd.minusDays(27),priorEnd=currentStart.minusDays(1),priorStart=priorEnd.minusDays(27);
+        String gaCsv="date,sessionSource,sessionMedium,landingPage,sessions\n"+
+             currentEnd.toString().replace("-","")+",chatgpt.com,referral,/current-local-fixture,3\n"+
+             priorStart.toString().replace("-","")+",claude.ai,referral,/prior-local-fixture,7\n";
+        var gaParser=new ru.adops.app.connector.ga4.Ga4AiReferralCsvParser(new ru.adops.app.connector.ga4.Ga4AiReferralCsvParser.Binding(ws,p,cfg,CAT,"https://example.com/"),Clock.fixed(parsed,ZoneOffset.UTC));
+        var gaMeta=new ru.adops.app.connector.ga4.Ga4AiReferralCsvParser.Metadata("123456789","UTC","https://example.com/",currentStart,currentEnd,priorStart,priorEnd,parsed.minusSeconds(1),
+          ru.adops.app.connector.ga4.Ga4AiReferralCsvParser.SourceSelection.OWNER_SELECTED_ROWS,
+          ru.adops.app.connector.ga4.Ga4AiReferralCsvParser.QualityDeclaration.UNKNOWN,
+          ru.adops.app.connector.ga4.Ga4AiReferralCsvParser.QualityDeclaration.UNKNOWN,
+          ru.adops.app.connector.ga4.Ga4AiReferralCsvParser.QualityDeclaration.UNKNOWN,null,true,true,true,true);
+        var gaReceipt=gaParser.parse(UUID.randomUUID(),gaMeta,gaCsv.getBytes(StandardCharsets.UTF_8));
+        var gaPreview=gaRepo.preview(ws,p,OWNER,cfg,"https://example.com/",gaReceipt);
+        var gaImport=gaRepo.confirm(ws,p,OWNER,gaPreview.previewId(),gaPreview.previewHash(),key());
+        var v9Rules=new ArrayList<>(mixedRules);v9Rules.add("M-V7");
+        var v9Sources=new ArrayList<>(mixedSources);v9Sources.add(sel("GA4_AI_REFERRAL_CSV",gaImport.importId()));
+        var v9=plan(v9Rules,v9Sources,90,List.of(graphPolicy),List.of(own,reciprocal),policies);
+        assertEquals("stored-import-evaluator-v9",v9.evaluatorRevision());
+        var v9ForgedJoint=assertThrows(DataAccessException.class,()->stored.launch(ws,p,OWNER,v9.planId(),v9.planHash(),key(),(pl,src)->{
+            var results=new ArrayList<>(evaluator.evaluate(pl,src));int n=index(results,"N-05");var old=results.get(n);
+            var groups=new ArrayList<>(old.jointWitnessGroups());var a=(GscJointStoredEvaluator.MismatchGroup)groups.getFirst();
+            groups.set(0,new GscJointStoredEvaluator.MismatchGroup(a.querySha256(),a.country(),a.device(),a.expectedUrlSha256(),a.allowedAlternativeUrlSha256(),"f".repeat(64),a.refs()));
+            results.set(n,copy(old,groups,old.evidence(),old.matchedEvidenceCount()));return results;
+        }));
+        assertTrue(v9ForgedJoint.getMostSpecificCause().getMessage().contains("S6i exact whole retained joint witness aggregate"));
+        var v9ForgedGraph=assertThrows(DataAccessException.class,()->stored.launch(ws,p,OWNER,v9.planId(),v9.planHash(),key(),(pl,src)->{
+            var results=new ArrayList<>(evaluator.evaluate(pl,src));int n=index(results,"N-17");var old=results.get(n);
+            var group=(CanonryWitnessEvaluator.NavigationWitness)old.witnessGroups().getFirst();
+            results.set(n,new StoredImportRepository.Outcome(old.ruleId(),old.status(),old.verdict(),old.complete(),old.reasonCodes(),old.missingSources(),old.evidence(),old.matchedEvidenceCount(),old.omittedEvidenceCount(),
+                List.of(new CanonryWitnessEvaluator.NavigationWitness("f".repeat(64),group.refs())),null));return results;
+        }));
+        assertTrue(v9ForgedGraph.getMostSpecificCause().getMessage().contains("S6h exact whole retained graph witness aggregate"));
+        String v9Key=key();var v9Run=stored.launch(ws,p,OWNER,v9.planId(),v9.planHash(),v9Key,evaluator::evaluate);
+        assertEquals("stored-import-evaluator-v9",v9Run.evaluatorRevision());
+        var v9Rows=rules(v9Run.runId());assertEquals(new HashSet<>(v9Rules),v9Rows.keySet());
+        for(String rule:mixedRules){
+            var before=rows.get(rule);var after=v9Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.complete(),after.complete(),rule);assertEquals(before.reasonCodes(),after.reasonCodes(),rule);
+            assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);
+            assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);
+            assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var ga=v9Rows.get("M-V7");assertEquals("PARTIAL",ga.verdict());assertEquals(2,ga.matchedEvidenceCount());assertFalse(ga.complete());assertEquals(Boolean.FALSE,ga.authorizesMetricPass());
+        assertNull(ga.jointWitnessGroups());assertNull(ga.witnessGroups());
+        Map<UUID,JsonNode> v9Evidence=new HashMap<>();
+        for(var e:stored.evidence(ws,p,VIEWER,v9Run.runId()))v9Evidence.put(e.evidenceId(),json.valueToTree(e));
+        assertEquals(80L,v9Evidence.values().stream().filter(e->SRC.equals(e.path("source").asText())).count());
+        assertTrue(v9Evidence.values().stream().anyMatch(e->"CANONRY_GRAPH".equals(e.path("source").asText())));
+        assertEquals(4L,v9Evidence.values().stream().filter(e->"LIGHTHOUSE_REPORT".equals(e.path("source").asText())).count());
+        assertEquals(List.of("CURRENT","PRIOR"),ga.evidenceIds().stream().map(id->v9Evidence.get(id).path("ga4AiReferralRow").path("period").asText()).toList());
+        for(UUID ev:ga.evidenceIds()){
+            var e=v9Evidence.get(ev);assertEquals("GA4_AI_REFERRAL_ROW",e.path("kind").asText());
+            assertEquals(gaReceipt.normalizedSha256(),e.path("normalizedSha256").asText());assertEquals(gaImport.importId().toString(),e.path("importId").asText());
+            assertFalse(e.hasNonNull("lighthouseAudit"));assertFalse(e.hasNonNull("lighthouseResource"));assertFalse(e.hasNonNull("graphRow"));assertFalse(e.hasNonNull("jointRow"));assertFalse(e.hasNonNull("analyticsRow"));
+        }
+        assertEquals(3,count(ws,"s6_stored_run"));assertEquals(0,count(ws2,"s6_stored_run"));
+        assertEquals(v9Run.runId(),stored.launch(ws,p,OWNER,v9.planId(),v9.planHash(),v9Key,(a,b)->{throw new AssertionError("Replay must not reevaluate");}).runId());
+        var absent=plan(v9Rules,mixedSources,90,List.of(graphPolicy),List.of(own,reciprocal),policies);
+        var ar=stored.launch(ws,p,OWNER,absent.planId(),absent.planHash(),key(),evaluator::evaluate);
+        var no=rules(ar.runId()).get("M-V7");assertEquals("NO_DATA",no.verdict());assertEquals(List.of("SOURCE_MISSING_OR_STALE"),no.reasonCodes());assertEquals(0,no.matchedEvidenceCount());
     }
 
     @Test void staleMissingInventoryMarketAndLegacyIsolationFailClosed()throws Exception{

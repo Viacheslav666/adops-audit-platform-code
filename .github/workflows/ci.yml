@@ -266,6 +266,10 @@ jobs:
         env:
           ADOPS_GA4_AI_REFERRAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s3m_ga4_ai_referral.py
+      - name: S6k stored GA4 AI-associated session-source row witnesses through local API (synthetic fixture only)
+        env:
+          ADOPS_GA4_AI_REFERRAL_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6k_ga4_ai_referral.py
       - name: S6f local stored GEO sample browser fixture (no provider traffic)
         env:
           ADOPS_GEO_SAMPLE_UI_MOCK: fixture

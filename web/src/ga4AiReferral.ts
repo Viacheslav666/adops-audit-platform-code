@@ -146,7 +146,8 @@ export async function createPreview(w:string,p:string,metadata:Metadata,expected
 }
 export async function getPreview(w:string,p:string,id:string,signal:AbortSignal){const r=await parsePreview(await fetchJson(previews(p)+'/'+uuid(id),signal,w,policy(200)),w,p);if(r.previewId!==id)throw invalid();return r}
 export async function commitImport(w:string,p:string,pending:Pending,signal:AbortSignal,preview?:Preview){return parseImport(await postJson(imports(p),{previewId:uuid(pending.previewId),previewHash:sha(pending.previewHash),confirmOwnerUpload:true},signal,idem(pending.key),w,policy(201)),w,p,pending,preview)}
-export async function getImport(w:string,p:string,expected:ImportSummary,signal:AbortSignal){const r=await parseImport(await fetchJson(imports(p)+'/'+uuid(expected.importId),signal,w,policy(200)),w,p);if(!eq(importSummaryOf(r),expected))throw invalid();return r}
+export async function getImportById(w:string,p:string,id:string,signal:AbortSignal){const r=await parseImport(await fetchJson(imports(p)+'/'+uuid(id),signal,w,policy(200)),w,p);if(r.importId!==id)throw invalid();return r}
+export async function getImport(w:string,p:string,expected:ImportSummary,signal:AbortSignal){const r=await getImportById(w,p,expected.importId,signal);if(!eq(importSummaryOf(r),expected))throw invalid();return r}
 export async function parseImports(v:unknown,w:string,p:string){
  const o=obj(v,['items','total']),total=int(o.total,0,100);if(!Array.isArray(o.items)||o.items.length!==total)throw invalid();const items=o.items.map(v=>parseImportEnvelope(v,w,p,false));
  if(new Set(items.map(i=>i.importId)).size!==items.length||new Set(items.map(i=>i.previewId)).size!==items.length||new Set(items.map(i=>JSON.stringify([i.configVersionId,i.catalogVersionId,i.receipt.rawFileSha256,i.receipt.declarationSha256]))).size!==items.length)throw invalid();

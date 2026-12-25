@@ -8,7 +8,7 @@ import static ru.adops.app.StoredImportRepository.*;
 /** Versioned, local-only evaluation of explicitly bound immutable provider receipts.
  * No acquisition, no provider clients, no arbitrary request JSON. Does not authorize PASS. */
 final class StoredImportEvaluator {
-    static final String REVISION="stored-import-evaluator-v1",REVISION_V2="stored-import-evaluator-v2",REVISION_V3="stored-import-evaluator-v3",REVISION_V4="stored-import-evaluator-v4",REVISION_V5="stored-import-evaluator-v5",REVISION_V6="stored-import-evaluator-v6",REVISION_V7="stored-import-evaluator-v7",REVISION_V8="stored-import-evaluator-v8";
+    static final String REVISION="stored-import-evaluator-v1",REVISION_V2="stored-import-evaluator-v2",REVISION_V3="stored-import-evaluator-v3",REVISION_V4="stored-import-evaluator-v4",REVISION_V5="stored-import-evaluator-v5",REVISION_V6="stored-import-evaluator-v6",REVISION_V7="stored-import-evaluator-v7",REVISION_V8="stored-import-evaluator-v8",REVISION_V9="stored-import-evaluator-v9";
     static final Set<String> SUPPORTED=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2");
     private static final Set<Integer> REDIRECTS=Set.of(301,302,307,308);
     private static final Set<String> CRAWL=Set.of("CRAWLSEO","OPENSEO","CANONRY");
@@ -40,7 +40,10 @@ final class StoredImportEvaluator {
 
     List<Outcome> evaluate(Plan plan,List<SourceData> receipts){
         Objects.requireNonNull(plan);Objects.requireNonNull(receipts);
-        if(REVISION_V8.equals(plan.evaluatorRevision()))return evaluateV8(plan,receipts);
+        if(REVISION_V9.equals(plan.evaluatorRevision()))return evaluateV9(plan,receipts);
+        if(plan.sources().stream().anyMatch(x->x.ga4AiReferral()!=null||Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source()))||
+            receipts.stream().anyMatch(x->x.ga4AiReferral()!=null||x.source().ga4AiReferral()!=null||Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source().source())))throw invalid();
+        if(REVISION_V8.equals(plan.evaluatorRevision()))return evaluateV8(plan,receipts,false);
         if(plan.sources().stream().anyMatch(x->x.lighthouse()!=null||LighthouseStoredEvaluator.SOURCE.equals(x.source()))||
             receipts.stream().anyMatch(x->x.lighthouse()!=null||x.source().lighthouse()!=null||LighthouseStoredEvaluator.SOURCE.equals(x.source().source())))throw invalid();
         if(REVISION_V7.equals(plan.evaluatorRevision()))return evaluateV7(plan,receipts);
@@ -263,18 +266,119 @@ final class StoredImportEvaluator {
         admitted.addAll(LighthouseStoredEvaluator.SUPPORTED);
         return Set.copyOf(admitted);
     }
+    /** V9 removes its source and single rule before the existing nested selectors.
+     * Historical V1–8 rule eligibility and revision selection remain unrelated to new build support. */
+    static List<String> v9LegacyRules(List<String> selected){
+        return selected.stream().filter(id->!Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(id)).toList();
+    }
+    static List<SourceSnapshot> v9LegacySources(List<SourceSnapshot> sources){
+        return sources.stream().filter(s->!Ga4AiReferralStoredEvaluator.SOURCE.equals(s.source())).toList();
+    }
+    static String v9LegacyRevision(List<String> selected,List<SourceSnapshot> sources){
+        var old=v9LegacyRules(selected);var legacy=v9LegacySources(sources);
+        if(old.stream().anyMatch(LighthouseStoredEvaluator.SUPPORTED::contains))return REVISION_V8;
+        if(legacy.stream().anyMatch(s->LighthouseStoredEvaluator.SOURCE.equals(s.source())))throw invalid();
+        if(old.stream().anyMatch(GscJointStoredEvaluator.SUPPORTED::contains))return REVISION_V7;
+        if(legacy.stream().anyMatch(s->GscJointStoredEvaluator.SOURCE.equals(s.source())))throw invalid();
+        return old.stream().anyMatch(CanonryWitnessEvaluator.SUPPORTED::contains)?REVISION_V6:effectiveLegacyRevision(old,legacy);
+    }
+    private static Set<String> planSupported(String revision,List<String> rules,List<SourceSnapshot> src){
+        return switch(revision){
+            case REVISION_V8 -> v8PlanSupported(rules,src);
+            case REVISION_V7 -> v7PlanSupported(rules,src);
+            case REVISION_V6 -> v6PlanSupported(rules,src);
+            default -> legacySupported(revision);
+        };
+    }
+    static Set<String> v9PlanSupported(List<String> selected,List<SourceSnapshot> sources){
+        if(!selected.contains(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE)||!v9SelectionsAllowed(selected,sources.stream().map(x->new SourceSelection(x.source(),x.importId())).toList()))throw invalid();
+        var old=v9LegacyRules(selected);var legacy=v9LegacySources(sources);
+        String revision=v9LegacyRevision(selected,sources);
+        var admitted=new HashSet<String>();
+        if(!old.isEmpty())admitted.addAll(planSupported(revision,old,legacy));
+        admitted.add(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE);return Set.copyOf(admitted);
+    }
+    /** Check only the new request family; older requests retain their original admission rules. */
+    static boolean v9SelectionsAllowed(List<String> chosen,List<SourceSelection> selections){
+        if(!chosen.contains(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE)||selections.isEmpty()||selections.size()>12||
+            selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES.contains(x.source()))||
+            selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
+            selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())return false;
+        var old=v9LegacyRules(chosen);var names=selections.stream().map(SourceSelection::source)
+            .filter(x->!Ga4AiReferralStoredEvaluator.SOURCE.equals(x)).collect(java.util.stream.Collectors.toCollection(HashSet::new));
+        boolean v8=old.stream().anyMatch(LighthouseStoredEvaluator.SUPPORTED::contains);
+        if(!v8&&names.contains(LighthouseStoredEvaluator.SOURCE)||v8&&names.size()>11)return false;
+        if(v8){old=v8LegacyRules(old);names.remove(LighthouseStoredEvaluator.SOURCE);}
+        boolean v7=old.stream().anyMatch(GscJointStoredEvaluator.SUPPORTED::contains);
+        if(!v7&&names.contains(GscJointStoredEvaluator.SOURCE)||v7&&names.size()>10)return false;
+        if(v7){old=old.stream().filter(x->!GscJointStoredEvaluator.SUPPORTED.contains(x)).toList();names.remove(GscJointStoredEvaluator.SOURCE);}
+        boolean v6=old.stream().anyMatch(CanonryWitnessEvaluator.SUPPORTED::contains);
+        boolean v5=names.contains(GRAPH_SOURCE)||old.stream().anyMatch(CanonryGraphEvaluator.SUPPORTED::contains);
+        int cap=v6||v5?9:old.stream().anyMatch(NEW_RULES::contains)||names.stream().anyMatch(NEW_SOURCES::contains)?8:names.contains("GSC_PAGE_CSV")?5:4;
+        return names.size()<=cap;
+    }
+    static boolean lighthouseRevision(String outer,List<String> selected,List<SourceSnapshot> sources){
+        return REVISION_V8.equals(outer)||REVISION_V9.equals(outer)&&REVISION_V8.equals(v9LegacyRevision(selected,sources));
+    }
     static boolean jointRevision(String outer,List<String> selected,List<SourceSnapshot> sources){
+        if(REVISION_V9.equals(outer))return jointRevision(v9LegacyRevision(selected,sources),v9LegacyRules(selected),v9LegacySources(sources));
         return REVISION_V7.equals(outer)||REVISION_V8.equals(outer)&&REVISION_V7.equals(v8LegacyRevision(selected,sources));
     }
     static String graphRevision(String outer,List<String> selected,List<SourceSnapshot> sources){
+        if(REVISION_V9.equals(outer))return graphRevision(v9LegacyRevision(selected,sources),v9LegacyRules(selected),v9LegacySources(sources));
         if(REVISION_V8.equals(outer)){
             String prior=v8LegacyRevision(selected,sources);
             return REVISION_V7.equals(prior)?v7LegacyRevision(v8LegacyRules(selected),v8LegacySources(sources)):prior;
         }
         return REVISION_V7.equals(outer)?v7LegacyRevision(selected,sources):outer;
     }
-    private List<Outcome> evaluateV8(Plan plan,List<SourceData> receipts){
-        if(plan.sources().isEmpty()||plan.sources().size()!=receipts.size()||receipts.size()>11||
+    private List<Outcome> evaluateV9(Plan plan,List<SourceData> receipts){
+        var oldRules=v9LegacyRules(plan.ruleIds());var oldSources=v9LegacySources(plan.sources());
+        if(plan.sources().size()!=receipts.size()||!v9SelectionsAllowed(plan.ruleIds(),plan.sources().stream().map(s->new SourceSelection(s.source(),s.importId())).toList()))throw invalid();
+        String effective=v9LegacyRevision(plan.ruleIds(),plan.sources());
+        String graph=graphRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources());
+        boolean joint=jointRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources());
+        if(joint!=(plan.jointPolicies()!=null)||!REVISION_V5.equals(graph)&&!REVISION_V6.equals(graph)&&!plan.graphPolicies().isEmpty()||
+            !REVISION_V6.equals(graph)&&!plan.witnessPolicies().isEmpty())throw invalid();
+        var names=new HashSet<String>();var legacyData=new ArrayList<SourceData>();Ga4AiReferralStoredEvaluator.Verified ga4=null;
+        for(var d:receipts){
+            var ss=d.source();if(!plan.sources().contains(ss)||!names.add(ss.source())||!plan.configVersionId().equals(ss.configVersionId()))throw invalid();
+            if(Ga4AiReferralStoredEvaluator.SOURCE.equals(ss.source())){
+                ga4=d.ga4AiReferral();
+                if(ga4==null||d.receipt()!=null||d.joint()!=null||d.lighthouse()!=null||d.workspaceId()==null||!ga4AiReferralSnapshot(ga4.snapshot()).equals(ss))
+                    throw new StoredImportRepository.Problem(500,"INVALID_STORED_SOURCE");
+                var ctx=ga4.context();
+                var expected=new Ga4AiReferralStoredEvaluator.Context(d.workspaceId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),ctx.expectedOrigin(),plan.createdAt(),plan.maxAgeDays(),ss.importId());
+                if(!expected.equals(ctx))throw new StoredImportRepository.Problem(500,"INVALID_STORED_SOURCE");
+            }else{
+                if(d.ga4AiReferral()!=null||ss.ga4AiReferral()!=null)throw new StoredImportRepository.Problem(500,"INVALID_STORED_SOURCE");
+                legacyData.add(d);
+            }
+        }
+        var original=new HashMap<String,Outcome>();
+        if(!oldRules.isEmpty()){
+            var admitted=planSupported(effective,oldRules,oldSources);
+            var prior=new Plan(plan.planId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),plan.planHash(),plan.createdAt(),plan.expiresAt(),
+                oldRules,oldSources,plan.maxAgeDays(),plan.importantUrlSha256(),oldRules.stream().filter(admitted::contains).toList(),
+                oldRules.stream().filter(x->!admitted.contains(x)).toList(),effective,plan.graphPolicies(),plan.witnessPolicies(),plan.jointPolicies());
+            // Only the outer V9 plan requires at least one source; a residual selected LH rule may legitimately see none.
+            (REVISION_V8.equals(effective)?evaluateV8(prior,List.copyOf(legacyData),true):evaluate(prior,List.copyOf(legacyData))).forEach(o->original.put(o.ruleId(),o));
+        }
+        var result=new ArrayList<Outcome>();
+        for(String id:plan.ruleIds()){
+            if(!Ga4AiReferralStoredEvaluator.SUPPORTED_RULE.equals(id)){result.add(Objects.requireNonNull(original.get(id)));continue;}
+            var outcome=Ga4AiReferralStoredEvaluator.evaluate(id,ga4);
+            var refs=new ArrayList<EvidenceRef>();
+            for(var ref:outcome.evidence()){
+                if(ga4==null)throw invalid();
+                refs.add(new EvidenceRef(Ga4AiReferralStoredEvaluator.SOURCE,ga4.snapshot().importId(),ref.kind(),ref.ordinal()));
+            }
+            result.add(new Outcome(id,"COMPLETED",outcome.verdict(),false,outcome.reasonCodes(),outcome.missingSources(),refs,outcome.matchedEvidenceCount(),outcome.omittedEvidenceCount()));
+        }
+        return List.copyOf(result);
+    }
+    private List<Outcome> evaluateV8(Plan plan,List<SourceData> receipts,boolean nestedV9){
+        if(!nestedV9&&plan.sources().isEmpty()||plan.sources().size()!=receipts.size()||receipts.size()>11||
             plan.ruleIds().stream().noneMatch(LighthouseStoredEvaluator.SUPPORTED::contains))throw invalid();
         var legacyRules=v8LegacyRules(plan.ruleIds());var legacySources=v8LegacySources(plan.sources());
         String legacy=v8LegacyRevision(plan.ruleIds(),plan.sources());
