@@ -8,7 +8,7 @@ from import_catalog import BASE, HEADER, normalize
 
 # IDs are obtained from already-visible code/test references, not from an audit matrix.
 # Other IDs are fabricated; ordinal, mode and cadence are arbitrary fixtures.
-CODE_IDS = ["A-10","A-16","F-01","F-03","F-07","F-08","F-12","F-17","M-01","M-02","M-03","M-04","M-05","M-06","M-08","M-10","M-12","M-13","M-14","M-15","M-16","M-17","M-18","M-19","M-21","M-22","M-23","M-25","M-26","M-27","M-28","M-29","M-30","M-31","M-32","M-33","M-34","M-35","M-36","M-37","M-38","M-39","M-40","M-41","M-42","M-43","M-44","M-45","M-46","M-48a","M-48b","M-49","M-54","M-55","M-61","M-62","M-67","M-71","M-72","M-73","M-76","M-77","M-V1","M-V2","M-V3","M-V4","M-V7","M-X1","M-X2","M-X7","N-05","N-07","N-11","N-12","N-17","N-36","N-40","N-42","N-43","N-44","N-45","N-46","N-47","S-04","S-09","X-01","X-02"]
+CODE_IDS = ["A-10","A-16","F-01","F-03","F-07","F-08","F-12","F-17","M-01","M-02","M-03","M-04","M-05","M-06","M-08","M-10","M-12","M-13","M-14","M-15","M-16","M-17","M-18","M-19","M-21","M-22","M-23","M-25","M-26","M-27","M-28","M-29","M-30","M-31","M-32","M-33","M-34","M-35","M-36","M-37","M-38","M-39","M-40","M-41","M-42","M-43","M-44","M-45","M-46","M-48a","M-48b","M-49","M-54","M-55","M-61","M-62","M-67","M-71","M-72","M-73","M-76","M-77","M-V1","M-V2","M-V3","M-V4","M-V7","M-X1","M-X2","M-X7","N-05","N-07","N-11","N-12","N-17","N-36","N-40","N-42","N-43","N-44","N-45","N-46","N-47","S-04","S-09","S-12","X-01","X-02"]
 FILLER_IDS = [f"X-{90000+i}" for i in range(184-len(CODE_IDS))]
 IDS = CODE_IDS + FILLER_IDS
 MARKER = "PUBLIC CI SYNTHETIC FIXTURE - NOT AN AUDIT CATALOG"

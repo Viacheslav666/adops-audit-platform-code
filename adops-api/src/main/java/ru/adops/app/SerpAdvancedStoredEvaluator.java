@@ -9,11 +9,15 @@ import java.time.*;
 import java.util.*;
 import java.util.function.IntFunction;
 
-/** V14 only: retained owner-declared SERP feature witnesses, no acquisition or owner ranking claim. */
+/** V14 retained feature witnesses; V15 adds direct reported organic observations, no acquisition or verified ranking claim. */
 final class SerpAdvancedStoredEvaluator {
     static final String SOURCE=SerpAdvancedReportParser.SOURCE_KIND,KIND="SERP_ROW",AGE_BASIS="OWNER_DECLARED_SERP_OBSERVATION",
         SOURCE_MISSING="SERP_SOURCE_MISSING_OR_STALE",NO_WITNESS="NO_ELIGIBLE_RETAINED_SERP_FEATURE";
     static final Set<String> SUPPORTED=Set.of("N-44","N-45","N-46");
+    static final Set<String> SUPPORTED_V15=Set.of("N-44","N-45","N-46","S-12");
+    static final String S12_REASON="RETAINED_DECLARED_ORGANIC_POSITION",S12_FRESH="FRESH_COMPATIBLE_SERP_REQUIRED",
+        S12_CORRECTED="SERP_QUERY_CORRECTION_REPORTED",S12_NO_POSITION="NO_RETAINED_PROJECT_ORGANIC_POSITION";
+    private static final List<String> S12_MISSING=List.of("COMPETITOR_SET_AND_RANK_HISTORY","FIXED_CORE_AND_COMPARABLE_DEPTH","INDEPENDENT_QUERY_MARKET_VERIFICATION","MONITORING_CADENCE");
     static final String N44_REASON="SERP_RETAINED_FEATURED_SNIPPET_WITH_SOURCE",N45_REASON="SERP_RETAINED_PEOPLE_ALSO_ASK_QUESTION",N46_REASON="SERP_RETAINED_AI_OVERVIEW_REFERENCE";
     private static final Map<String,String> POSITIVE=Map.of("N-44",N44_REASON,"N-45",N45_REASON,"N-46",N46_REASON);
     private static final Map<String,String> NO_FEATURE=Map.of("N-44","RETAINED_FEATURED_SNIPPET_SOURCE","N-45","RETAINED_PAA_QUESTION","N-46","RETAINED_AI_OVERVIEW_REFERENCE");
@@ -153,7 +157,12 @@ final class SerpAdvancedStoredEvaluator {
         Outcome{
             reasonCodes=List.copyOf(reasonCodes);missingSources=List.copyOf(missingSources);evidence=List.copyOf(evidence);groups=List.copyOf(groups);
             var union=new TreeSet<Integer>();for(var g:groups)union.addAll(g.ordinals());
-            if(!Set.of("PARTIAL","NO_DATA").contains(verdict)||groups.size()>100||evidence.size()>100||
+            boolean direct=reasonCodes.equals(List.of(S12_REASON));
+            if(direct){
+                if(!"PARTIAL".equals(verdict)||!groups.isEmpty()||evidence.isEmpty()||evidence.size()>100||
+                    !missingSources.equals(S12_MISSING)||matchedEvidenceCount!=evidence.size()||omittedEvidenceCount!=0||
+                    !evidence.equals(evidence.stream().distinct().sorted(Comparator.comparingInt(Ref::ordinal)).toList()))throw invalid();
+            }else if(!Set.of("PARTIAL","NO_DATA").contains(verdict)||groups.size()>100||evidence.size()>100||
                 !evidence.equals(union.stream().map(x->new Ref(KIND,x)).toList())||matchedEvidenceCount<evidence.size()||matchedEvidenceCount>50000||
                 omittedEvidenceCount!=matchedEvidenceCount-evidence.size()||reasonCodes.size()!=1||
                 ("PARTIAL".equals(verdict)?groups.isEmpty():!groups.isEmpty()||matchedEvidenceCount!=0))throw invalid();
@@ -186,6 +195,22 @@ final class SerpAdvancedStoredEvaluator {
         }
         if(groups.isEmpty())return noData(ruleId,NO_WITNESS,NO_FEATURE.get(ruleId));
         return retain(ruleId,groups);
+    }
+    /** V15 dispatch adds S-12 without widening the recorded V14 feature family. */
+    static Outcome evaluateV15(String ruleId,Verified source){
+        if(!"S-12".equals(ruleId))return evaluate(ruleId,source);
+        if(source==null||"STALE".equals(source.snapshot().freshness()))return s12NoData(S12_FRESH,"FRESH_COMPATIBLE_SERP_REPORT");
+        if(!"FRESH".equals(source.snapshot().freshness()))throw invalid();
+        if("CORRECTION_REPORTED".equals(source.receipt().spellState()))return s12NoData(S12_CORRECTED,"UNCORRECTED_REPORTED_QUERY_CONTEXT");
+        if(!"NONE_REPORTED".equals(source.receipt().spellState()))throw invalid();
+        var refs=new ArrayList<Ref>();String host=source.context().declaredProjectHostSha256();
+        for(var row:source.rows())if(row instanceof BlockRow b&&"ORGANIC".equals(b.block().type())&&usable(b.block().url())&&host.equals(b.block().url().hostSha256()))
+            refs.add(new Ref(KIND,b.flatOrdinal()));
+        if(refs.isEmpty())return s12NoData(S12_NO_POSITION,"RETAINED_DECLARED_PROJECT_ORGANIC_POSITION");
+        return new Outcome("PARTIAL",List.of(S12_REASON),S12_MISSING,refs,refs.size(),0,List.of());
+    }
+    private static Outcome s12NoData(String reason,String missing){
+        var m=new TreeSet<>(S12_MISSING);m.add(missing);return new Outcome("NO_DATA",List.of(reason),List.copyOf(m),List.of(),0,0,List.of());
     }
     private static Outcome retain(String ruleId,List<WitnessGroup> all){
         var matched=new TreeSet<Integer>();for(var g:all)matched.addAll(g.ordinals());

@@ -82,7 +82,8 @@ final class StoredImportService {
         UUID config=uuid(raw,"configVersionId");String catalog=str(raw,"catalogVersionId",128);
         List<String> rules=PlanOnlyValidation.ids(strings(raw,"ruleIds",184,64));
         String currentBrowserRevision=StoredImportEvaluator.currentBrowserRevision(rules);
-        boolean v11=currentBrowserRevision!=null,v13=StoredImportEvaluator.currentCanonryFamily(rules),v14=StoredImportEvaluator.currentSerpFamily(rules);
+        String currentSerpRevision=StoredImportEvaluator.currentSerpRevision(rules);
+        boolean v11=currentBrowserRevision!=null,v13=StoredImportEvaluator.currentCanonryFamily(rules),v14=currentSerpRevision!=null;
         boolean v10=rules.contains(ElmoLeaderStoredEvaluator.RULE);
         if(v10!=hasLeader)throw bad();
         ElmoLeaderStoredEvaluator.Policy leader=null;
@@ -96,7 +97,7 @@ final class StoredImportService {
         for(var s:input){exact(s,"source","importId");String source=str(s,"source",32);
             if(!SOURCES.contains(source)||!seen.add(source)||!v14&&SerpAdvancedStoredEvaluator.SOURCE.equals(source)||!v11&&BrowserComparisonStoredEvaluator.SOURCE.equals(source)||!v8&&LighthouseStoredEvaluator.SOURCE.equals(source)||!v9&&Ga4AiReferralStoredEvaluator.SOURCE.equals(source))throw bad();if(!v7&&GscJointStoredEvaluator.SOURCE.equals(source))throw invalidJoint();
             UUID id=uuid(s,"importId");if(source.startsWith("GA4_")&&!ga4Ids.add(id))throw bad();sources.add(new SourceSelection(source,id));}
-        if(v14&&!StoredImportEvaluator.serpSelectionsAllowed(rules,sources)||!v14&&(v13&&!StoredImportEvaluator.canonrySelectionsAllowed(rules,sources)||!v13&&v11&&!StoredImportEvaluator.browserSelectionsAllowed(currentBrowserRevision,rules,sources)))throw new Problem(400,"INVALID_STORED_PLAN");
+        if(v14&&!StoredImportEvaluator.serpSelectionsAllowed(currentSerpRevision,rules,sources)||!v14&&(v13&&!StoredImportEvaluator.canonrySelectionsAllowed(rules,sources)||!v13&&v11&&!StoredImportEvaluator.browserSelectionsAllowed(currentBrowserRevision,rules,sources)))throw new Problem(400,"INVALID_STORED_PLAN");
         if(!v14&&!v13&&!v11&&(v10&&!StoredImportEvaluator.v10SelectionsAllowed(rules,sources)||v9&&!StoredImportEvaluator.v9SelectionsAllowed(rules,sources)))throw bad();
         boolean v6=rules.stream().anyMatch(CanonryWitnessEvaluator.SUPPORTED::contains);
         boolean v5=seen.contains("CANONRY_GRAPH")||rules.stream().anyMatch(CanonryGraphEvaluator.SUPPORTED::contains);

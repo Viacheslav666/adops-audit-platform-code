@@ -127,4 +127,52 @@ class SerpAdvancedStoredEvaluatorTest {
         var bad=groups.deepCopy();((ObjectNode)bad.get(0)).put("declaredProjectHostMatchedAnswerCount",2);assertThrows(IllegalArgumentException.class,()->parsePublicGroups(bad,"N-45"));
         assertThrows(IllegalArgumentException.class,()->parsePublicGroups(groups,"N-46"));assertThrows(IllegalArgumentException.class,()->projectGroups(q,n->eid(1)));
     }
+
+    @Test void v15DirectOrganicObservationsPreserveOriginalPositionsAndDuplicateUrlOccurrences()throws Exception{
+        var raw=fixture();var first=item(raw,0);
+        first.put("rankGroup",2).put("rankAbsolute",7).put("page",2).put("position","RIGHT");
+        item(raw,1).set("url",usableUrl(HOST_HASH)); // Own-host feature is never an organic position.
+        var items=(ArrayNode)raw.get("items");var duplicate=first.deepCopy();
+        duplicate.put("itemOrdinal",6).put("rankGroup",9).put("rankAbsolute",17).put("page",3).put("position","LEFT");
+        items.add(duplicate);
+        var wrong=first.deepCopy();wrong.put("itemOrdinal",7);wrong.set("url",usableUrl(SerpAdvancedReportParser.shaUtf8("www.example.com")));items.add(wrong);
+        var third=first.deepCopy();third.put("itemOrdinal",8);third.set("url",usableUrl(B));items.add(third);
+        var unsafe=first.deepCopy();unsafe.put("itemOrdinal",9);unsafe.set("url",unavailableUrl().put("state","UNSAFE_OR_UNSUPPORTED"));items.add(unsafe);
+        var unavailable=first.deepCopy();unavailable.put("itemOrdinal",10);unavailable.set("url",unavailableUrl());items.add(unavailable);
+        raw.put("nativeItemsCount",10);
+        var v=verified(raw);var o=evaluateV15("S-12",v);
+        assertEquals("PARTIAL",o.verdict());assertEquals("COMPLETED",o.status());assertFalse(o.complete());assertFalse(o.authorizesMetricPass());
+        assertEquals(List.of(S12_REASON),o.reasonCodes());assertEquals(List.of("COMPETITOR_SET_AND_RANK_HISTORY","FIXED_CORE_AND_COMPARABLE_DEPTH","INDEPENDENT_QUERY_MARKET_VERIFICATION","MONITORING_CADENCE"),o.missingSources());
+        assertEquals(List.of(1,9),ordinals(o));assertEquals(2,o.matchedEvidenceCount());assertEquals(0,o.omittedEvidenceCount());assertTrue(o.groups().isEmpty());
+        var a=(BlockRow)evidence(v,1);var b=(BlockRow)evidence(v,9);
+        assertEquals(1,a.itemOrdinal());assertEquals(6,b.itemOrdinal());assertEquals(a.block().url().urlSha256(),b.block().url().urlSha256());
+        assertEquals(2,a.block().rankGroup());assertEquals(7,a.block().rankAbsolute());assertEquals(2,a.block().page());assertEquals("RIGHT",a.block().position());
+        assertEquals(9,b.block().rankGroup());assertEquals(17,b.block().rankAbsolute());assertEquals(3,b.block().page());assertEquals("LEFT",b.block().position());
+        assertNull(a.block().detailsSummary());assertEquals(a,parseRow(J.valueToTree(a)));
+        assertThrows(IllegalArgumentException.class,()->evaluate("S-12",v));
+        assertThrows(IllegalArgumentException.class,()->parsePublicGroups(J.createArrayNode(),"S-12"));
+        for(String rule:SUPPORTED)assertEquals(evaluate(rule,v),evaluateV15(rule,v));
+        assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",o.reasonCodes(),o.missingSources(),List.of(o.evidence().getLast(),o.evidence().getFirst()),2,0,List.of()));
+        assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",o.reasonCodes(),o.missingSources(),List.of(o.evidence().getFirst(),o.evidence().getFirst()),2,0,List.of()));
+    }
+    @Test void v15MissingStaleCorrectionAndNoOrganicPrecedence()throws Exception{
+        var raw=fixture();raw.put("spellState","CORRECTION_REPORTED").put("correctionType","SHOWING_RESULTS_FOR").put("correctedQuerySha256",A);
+        var missing=evaluateV15("S-12",null);noData(missing,S12_FRESH);assertTrue(missing.missingSources().contains("FRESH_COMPATIBLE_SERP_REPORT"));
+        var stale=evaluateV15("S-12",verified(raw,context(PLAN.plusNanos(1000),90)));assertEquals(missing,stale);
+        var corrected=evaluateV15("S-12",verified(raw));noData(corrected,S12_CORRECTED);assertEquals(List.of("COMPETITOR_SET_AND_RANK_HISTORY","FIXED_CORE_AND_COMPARABLE_DEPTH","INDEPENDENT_QUERY_MARKET_VERIFICATION","MONITORING_CADENCE","UNCORRECTED_REPORTED_QUERY_CONTEXT"),corrected.missingSources());
+        raw.put("spellState","NONE_REPORTED").putNull("correctionType").putNull("correctedQuerySha256");
+        var c=context(PLAN,90);assertEquals("PARTIAL",evaluateV15("S-12",verified(raw,c)).verdict()); // Inclusive 30-day observation cutoff.
+        assertEquals(missing,evaluateV15("S-12",verified(raw,context(PLAN,29))));
+        item(raw,0).set("url",usableUrl(B));item(raw,1).set("url",usableUrl(HOST_HASH));
+        var none=evaluateV15("S-12",verified(raw));noData(none,S12_NO_POSITION);
+        assertEquals(List.of("COMPETITOR_SET_AND_RANK_HISTORY","FIXED_CORE_AND_COMPARABLE_DEPTH","INDEPENDENT_QUERY_MARKET_VERIFICATION","MONITORING_CADENCE","RETAINED_DECLARED_PROJECT_ORGANIC_POSITION"),none.missingSources());
+        raw.put("nativeItemsState","NOT_AVAILABLE").put("nativeItemsCount",0);raw.putArray("items");assertEquals(none,evaluateV15("S-12",verified(raw)));
+        var forged=envelope(receipt(fixture()),c);((ObjectNode)forged.get("source")).put("declaredProjectHostSha256",A);
+        assertThrows(IllegalArgumentException.class,()->SerpAdvancedStoredReceiptDecoder.decode(c,forged));
+    }
+    @Test void v15AllHundredOriginalOrganicRowsWithoutTruncation()throws Exception{
+        var raw=fixture();var template=item(raw,0).deepCopy();var items=raw.putArray("items");raw.put("nativeItemsCount",100);
+        for(int i=1;i<=100;i++){var copy=template.deepCopy();copy.put("itemOrdinal",i);items.add(copy);}
+        var o=evaluateV15("S-12",verified(raw));assertEquals(java.util.stream.IntStream.rangeClosed(1,100).boxed().toList(),ordinals(o));assertEquals(100,o.matchedEvidenceCount());assertEquals(0,o.omittedEvidenceCount());assertTrue(o.groups().isEmpty());
+    }
 }
