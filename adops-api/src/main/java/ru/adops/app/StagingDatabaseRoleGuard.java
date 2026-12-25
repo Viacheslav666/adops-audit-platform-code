@@ -130,11 +130,11 @@ final class StagingDatabaseRoleGuard {
               AND NOT has_any_column_privilege(current_user,t,'UPDATE,REFERENCES')
               AND NOT has_table_privilege('adops_gsc_fixture_worker',t,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
               AND NOT has_any_column_privilege('adops_gsc_fixture_worker',t,'SELECT,INSERT,UPDATE,REFERENCES'))
-            FROM unnest(ARRAY['s6_geo_sample_plan','s6_geo_sample_selection','s6_geo_sample','s6_geo_sample_cell','s6_geo_sample_ref','s2_live_v6_ai_robots_evidence','s2_live_v6_rule_evidence','s6_stored_rule_result','s6_stored_evidence','s6_stored_run','s3_gsc_joint_preview','s3_gsc_joint_import','s6_stored_plan','s3_lighthouse_report_preview','s3_lighthouse_report_import']) t
+            FROM unnest(ARRAY['s6_geo_sample_plan','s6_geo_sample_selection','s6_geo_sample','s6_geo_sample_cell','s6_geo_sample_ref','s2_live_v6_ai_robots_evidence','s2_live_v6_rule_evidence','s6_stored_rule_result','s6_stored_evidence','s6_stored_run','s3_gsc_joint_preview','s3_gsc_joint_import','s6_stored_plan','s3_lighthouse_report_preview','s3_lighthouse_report_import','s3_ga4_ai_referral_preview','s3_ga4_ai_referral_import']) t
             """);
         require("""
             SELECT NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-              WHERE n.nspname='public' AND (p.proname LIKE 's6_geo_%' OR p.proname LIKE 's2i_%' OR p.proname LIKE 's6h_%' OR p.proname LIKE 's3k_joint_%' OR p.proname LIKE 's6i_%' OR p.proname LIKE 's3l_lighthouse_%' OR p.proname LIKE 's6j_%')
+              WHERE n.nspname='public' AND (p.proname LIKE 's6_geo_%' OR p.proname LIKE 's2i_%' OR p.proname LIKE 's6h_%' OR p.proname LIKE 's3k_joint_%' OR p.proname LIKE 's6i_%' OR p.proname LIKE 's3l_lighthouse_%' OR p.proname LIKE 's6j_%' OR p.proname LIKE 's3m_ai_referral_%')
               AND has_function_privilege('adops_gsc_fixture_worker',p.oid,'EXECUTE'))
             """);
         require("""
@@ -155,11 +155,16 @@ final class StagingDatabaseRoleGuard {
                   AND NOT p.prosecdef
                   AND has_function_privilege(current_user,p.oid,'EXECUTE')
                   AND NOT has_function_privilege(current_user,p.oid,'EXECUTE WITH GRANT OPTION'))=5
+              AND (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                WHERE n.nspname='public' AND p.proname IN ('s3m_ai_referral_time','s3m_ai_referral_declaration_digest','s3m_ai_referral_normalized_digest','s3m_ai_referral_preview_digest','s3m_ai_referral_request_digest','s3m_ai_referral_validate','s3m_ai_referral_preview_proof','s3m_ai_referral_import_proof','s3m_ai_referral_preview_guard','s3m_ai_referral_import_guard')
+                  AND NOT p.prosecdef
+                  AND has_function_privilege(current_user,p.oid,'EXECUTE')
+                  AND NOT has_function_privilege(current_user,p.oid,'EXECUTE WITH GRANT OPTION'))=10
               AND NOT EXISTS(SELECT 1 FROM information_schema.column_privileges
-                WHERE grantee=current_user AND table_schema='public' AND table_name IN ('s6_stored_evidence','s6_stored_run','s3_gsc_joint_preview','s3_gsc_joint_import','s3_lighthouse_report_preview','s3_lighthouse_report_import') AND is_grantable='YES')
+                WHERE grantee=current_user AND table_schema='public' AND table_name IN ('s6_stored_evidence','s6_stored_run','s3_gsc_joint_preview','s3_gsc_joint_import','s3_lighthouse_report_preview','s3_lighthouse_report_import','s3_ga4_ai_referral_preview','s3_ga4_ai_referral_import') AND is_grantable='YES')
             """);
         require("""
-            SELECT (SELECT array_agg(CAST(version AS int) ORDER BY CAST(version AS int)) FROM flyway_schema_history WHERE success AND version IS NOT NULL) = ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37]
+            SELECT (SELECT array_agg(CAST(version AS int) ORDER BY CAST(version AS int)) FROM flyway_schema_history WHERE success AND version IS NOT NULL) = ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38]
                AND NOT EXISTS(SELECT 1 FROM flyway_schema_history WHERE NOT success)
             """);
     }
