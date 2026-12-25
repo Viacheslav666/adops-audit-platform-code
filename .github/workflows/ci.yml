@@ -254,6 +254,10 @@ jobs:
         env:
           ADOPS_JOINT_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6i_joint.py
+      - name: S3l native Lighthouse owner upload through local API (synthetic fixture only)
+        env:
+          ADOPS_LIGHTHOUSE_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s3l_lighthouse.py
       - name: S6f local stored GEO sample browser fixture (no provider traffic)
         env:
           ADOPS_GEO_SAMPLE_UI_MOCK: fixture
