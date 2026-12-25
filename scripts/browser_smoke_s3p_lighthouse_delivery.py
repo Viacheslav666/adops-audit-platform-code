@@ -130,7 +130,7 @@ with sync_playwright() as pw:
         reopen();expect(heading).to_have_count(0);panel.get_by_role("button",name=re.compile("^Открыть импорт Lighthouse Delivery "+re.escape(iid))).click();expect(heading).to_be_visible(timeout=20000)
         assert all(term not in panel.inner_text() for term in (target,filename,query,native_id,receipt['pageUrlSha256'],receipt['nativeFileSha256']))
         forbidden=page.request.get(base+commit_path+'/'+iid,headers={'Accept':'application/json','X-Workspace-Id':str(uuid.uuid4())},max_redirects=0,timeout=20000);assert forbidden.status in (403,404)
-        assert read('/api/v1/catalog/versions/current/evaluation-paths/v2')['supportedEvaluationPathCount']==88 and read('/api/v1/catalog/versions/current/evaluation-paths')['supportedEvaluationPathCount']==62
+        assert read('/api/v1/catalog/versions/current/evaluation-paths/v2')['supportedEvaluationPathCount']==89 and read('/api/v1/catalog/versions/current/evaluation-paths')['supportedEvaluationPathCount']==62
         # Synthetic malformed future timestamp in otherwise canonical masked bytes: no import can result.
         future=dict(masked,observedAt=(datetime.now(timezone.utc)+timedelta(days=2)).strftime('%Y-%m-%dT%H:%M:%S.%fZ'));expected_payload=json.dumps(future,separators=(',',':'),ensure_ascii=True).encode('ascii')
         chooser.set_input_files({'name':filename,'mimeType':'application/json','buffer':expected_payload});expect(panel.get_by_text('Дайджест выбранного файла: '+hashlib.sha256(expected_payload).hexdigest()[:12],exact=False)).to_be_visible(timeout=20000)

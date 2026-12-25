@@ -331,6 +331,10 @@ jobs:
         env:
           ADOPS_HAR_IMAGE_RESPONSE_IMPORT_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s3q_har_image_response.py
+      - name: S6s retained HAR image response observations through local API (synthetic fixture only)
+        env:
+          ADOPS_HAR_IMAGE_RESPONSE_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6s_har_image_response.py
       - name: S6f local stored GEO sample browser fixture (no provider traffic)
         env:
           ADOPS_GEO_SAMPLE_UI_MOCK: fixture

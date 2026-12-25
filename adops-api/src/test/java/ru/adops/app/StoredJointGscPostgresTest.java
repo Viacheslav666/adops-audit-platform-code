@@ -565,6 +565,35 @@ class StoredJointGscPostgresTest {
         var retainedV16Old=stored.evidence(ws,p,VIEWER,v16Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"LIGHTHOUSE_DELIVERY_OWNER".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
         assertEquals(priorV15Evidence,retainedV16Old);
         assertEquals(v16Run.runId(),stored.launch(ws,p,OWNER,v16.planId(),v16.planHash(),v16Key,(a,b)->{throw new AssertionError("V16 replay must not reevaluate");}).runId());
+
+        // V17 adds the actual committed test-only shifted masked HAR source to the whole V16 lineage.
+        UUID har=StagingDatabaseRolesPostgresTest.seedV051Har(db.getDataSource(),ws,p,cfg,OWNER,"fresh");
+        var v17Sources=new ArrayList<>(v16Sources);v17Sources.add(sel("HAR_IMAGE_RESPONSE_OWNER",har));
+        var v17Rules=new ArrayList<>(v16Rules);v17Rules.add("M-07");
+        var v17=stored.createPlan(ws,p,OWNER,cfg,CAT,v17Rules,v17Sources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v17",v17.evaluatorRevision());
+        assertEquals("stored-import-evaluator-v16",scoped(ws,()->db.queryForObject("SELECT s6s_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v17.planId())));
+        assertEquals("stored-import-evaluator-v15",scoped(ws,()->db.queryForObject("SELECT s6r_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v17.planId())));
+        assertEquals("stored-import-evaluator-v13",scoped(ws,()->db.queryForObject("SELECT s6p_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v17.planId())));
+        assertEquals("stored-import-evaluator-v12",scoped(ws,()->db.queryForObject("SELECT s6p_browser_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v17.planId())));
+        assertEquals("stored-import-evaluator-v10",scoped(ws,()->db.queryForObject("SELECT s6m_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v17.planId())));
+        assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v17.planId())));
+        String v17Key=key();var v17Run=stored.launch(ws,p,OWNER,v17.planId(),v17.planHash(),v17Key,evaluator::evaluate);
+        assertEquals(Boolean.TRUE,scoped(ws,()->db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,v17Run.runId())));
+        var v17Rows=rules(v17Run.runId());assertEquals(new HashSet<>(v17Rules),v17Rows.keySet());
+        var harResult=v17Rows.get("M-07");assertEquals("PARTIAL",harResult.verdict());assertEquals(2,harResult.matchedEvidenceCount());assertEquals(0,harResult.omittedEvidenceCount());assertEquals(List.of("RETAINED_HAR_IMAGE_RESPONSE_CANDIDATE"),harResult.reasonCodes());assertFalse(harResult.authorizesMetricPass());
+        for(String rule:v16Rules){
+            var before=v16Rows.get(rule);var after=v17Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.reasonCodes(),after.reasonCodes(),rule);assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var priorV16Evidence=stored.evidence(ws,p,VIEWER,v16Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
+        var retainedV17Old=stored.evidence(ws,p,VIEWER,v17Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"HAR_IMAGE_RESPONSE_OWNER".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
+        assertEquals(priorV16Evidence,retainedV17Old);
+        assertEquals(v17Run.runId(),stored.launch(ws,p,OWNER,v17.planId(),v17.planHash(),v17Key,(a,b)->{throw new AssertionError("V17 replay must not reevaluate");}).runId());
         assertEquals(v13Run.runId(),stored.launch(ws,p,OWNER,v13.planId(),v13.planHash(),v13Key,(a,b)->{throw new AssertionError("V13 replay must not reevaluate");}).runId());
 
         assertEquals(v12Run.runId(),stored.launch(ws,p,OWNER,v12.planId(),v12.planHash(),v12Key,(a,b)->{throw new AssertionError("V12 replay must not reevaluate");}).runId());
