@@ -166,6 +166,10 @@ jobs:
         env:
           ADOPS_S1D_SMOKE_SCREENSHOT: smoke-artifacts/s1d-terminal-390.png
         run: python scripts/browser_smoke_s1d.py enabled
+      - name: S5f planning preset browser smoke (actual PLAN_ONLY and fixture plans, no launch)
+        env:
+          ADOPS_PLANNING_RULE_PRESET_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s5f_planning_rule_preset.py fixture
       - name: S2a disabled setup browser smoke
         run: python scripts/browser_smoke_s2a.py disabled
       - name: S2c disabled preparation browser smoke
@@ -202,6 +206,10 @@ jobs:
         env:
           ADOPS_S2C_SMOKE_SCREENSHOT: smoke-artifacts/s2c-terminal-390.png
         run: python scripts/browser_smoke_s2c.py enabled
+      - name: S5f preparation preset browser smoke (actual current scope draft, no verification or launch)
+        env:
+          ADOPS_PLANNING_RULE_PRESET_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s5f_planning_rule_preset.py preparation
       - name: S2f static v3 positive UI fixture (synthetic exact policy and facts)
         env:
           ADOPS_V3_UI_MOCK: fixture
