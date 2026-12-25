@@ -173,10 +173,10 @@ with sync_playwright() as pw:
         expect(stored.get_by_text("Закрепляемый локальный импорт HAR Image Response проверен.",exact=True)).to_be_visible(timeout=20000)
         expect(stored.get_by_text("Закрепляемый локальный импорт Lighthouse Delivery проверен.",exact=True)).to_be_visible(timeout=20000)
         age=stored.get_by_label("Максимальный возраст источника (дней)",exact=True)
-        important=stored.get_by_label("SHA-256 важных точных URL (необязательно, до 100)",exact=True)
+        important=stored.get_by_role("textbox",name="SHA-256 важных точных URL (необязательно, до 100)",exact=True)
         graph_toggle=stored.get_by_role("checkbox",name="Задать явную политику графа M-31",exact=True)
         graph_toggle.check()
-        graph=stored.get_by_label("SHA-256 URL и SHA-256 ожидаемого родительского пути (два хеша в строке, до 20)",exact=True)
+        graph=stored.get_by_role("textbox",name="SHA-256 URL и SHA-256 ожидаемого родительского пути (два хеша в строке, до 20)",exact=True)
         hash_value="a"*64;graph_value="b"*64+" "+"c"*64
         age.fill("17");important.fill(hash_value);graph.fill(graph_value)
         page.wait_for_load_state("networkidle",timeout=20000)
