@@ -284,6 +284,10 @@ jobs:
         env:
           ADOPS_BROWSER_COMPARISON_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6m_browser_comparison.py
+      - name: S6n stored cross-page main-text fingerprint witnesses through local API (synthetic fixture only)
+        env:
+          ADOPS_CROSS_PAGE_MAIN_TEXT_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6n_cross_page_main_text.py
       - name: S6f local stored GEO sample browser fixture (no provider traffic)
         env:
           ADOPS_GEO_SAMPLE_UI_MOCK: fixture

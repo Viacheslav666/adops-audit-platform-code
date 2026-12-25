@@ -33,7 +33,7 @@ class StagingDatabaseRolesPostgresTest {
     private static JdbcTemplate admin,runtime,owner;private static PGSimpleDataSource migratorSource,runtimeSource;
     private static TransactionTemplate tx;private static String stageUrl;private static Path scripts;
     private static final String PASSWORD="fixture-only-test-password",HASH="a".repeat(64),ISSUER="https://issuer.example.com/",SUB="Case-Sensitive-Ё-user";
-    private static UUID ws1=UUID.randomUUID(),ws2=UUID.randomUUID(),oldWs=UUID.randomUUID(),oldProject=UUID.randomUUID();private static String principal,oldActor,oldKey;private static StoredImportRepository.Plan oldPlan;private static StoredImportRepository.Run oldRun;private static GscPageImportRepository.Preview oldPagePreview;private static GscPageImportRepository.Import oldPageImport;private static String oldPageKey;private static GscQueryImportRepository.Preview oldQueryPreview;private static GscQueryImportRepository.Import oldQueryImport;private static String oldQueryKey;private static StoredImportRepository.Plan oldV2Plan;private static StoredImportRepository.Run oldV2Run;private static String oldV2Key;private static StoredImportRepository.Plan oldV3Plan;private static StoredImportRepository.Run oldV3Run;private static String oldV3Key;
+    private static UUID ws1=UUID.randomUUID(),ws2=UUID.randomUUID(),oldWs=UUID.randomUUID(),oldProject=UUID.randomUUID();private static String principal,oldActor,oldKey;private static StoredImportRepository.Plan oldPlan;private static StoredImportRepository.Run oldRun;private static GscPageImportRepository.Preview oldPagePreview;private static GscPageImportRepository.Import oldPageImport;private static String oldPageKey;private static GscQueryImportRepository.Preview oldQueryPreview;private static GscQueryImportRepository.Import oldQueryImport;private static String oldQueryKey;private static StoredImportRepository.Plan oldV2Plan;private static StoredImportRepository.Run oldV2Run;private static String oldV2Key;private static StoredImportRepository.Plan oldV3Plan;private static StoredImportRepository.Run oldV3Run;private static String oldV3Key;private static UUID archivedV11Plan=UUID.randomUUID(),archivedV11Run=UUID.randomUUID();private static String archivedV11Hash,archivedV11Key=UUID.randomUUID().toString();
     @BeforeAll static void start()throws Exception{
         scripts=Path.of("..","infra","staging");if(!Files.isDirectory(scripts))scripts=Path.of("infra","staging");assertTrue(Files.isRegularFile(scripts.resolve("bootstrap-roles.sql")));
         String url=System.getProperty("adops.s5a.fixture.pg.url"),user,password;
@@ -56,7 +56,7 @@ class StagingDatabaseRolesPostgresTest {
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("18").load().migrate();
         owner.update("INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('2026-12-23-v1',?,184)",HASH);
         owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1','M-08',8,'AUTO','UNIMPLEMENTED','{\"id\":\"M-08\",\"mode\":\"AUTO\",\"readiness\":\"UNIMPLEMENTED\"}')");
-        for(String rule:List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17","M-18","M-19","M-25"))owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1',?,?,'AUTO','UNIMPLEMENTED',jsonb_build_object('id',?,'mode','AUTO','readiness','UNIMPLEMENTED'))",rule,100+List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17","M-18","M-19","M-25").indexOf(rule),rule);
+        for(String rule:List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17","M-18","M-19","M-25","M-23"))owner.update("INSERT INTO catalog_rule(version,rule_id,ordinal,mode,readiness,payload) VALUES('2026-12-23-v1',?,?,'AUTO','UNIMPLEMENTED',jsonb_build_object('id',?,'mode','AUTO','readiness','UNIMPLEMENTED'))",rule,100+List.of("A-16","M-05","M-06","M-33","M-X7","N-07","N-11","F-03","M-12","M-16","M-X2","M-V3","M-V4","N-36","N-40","N-42","A-10","S-09","M-31","M-38","M-46","F-17","M-18","M-19","M-25","M-23").indexOf(rule),rule);
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         seedV1BeforeV019(ownerSource);
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("19").load().migrate();
@@ -116,9 +116,67 @@ class StagingDatabaseRolesPostgresTest {
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("41").load().migrate();
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("42").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        seedV11BeforeV043(ownerSource);
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("43").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
+    }
+
+    private static void seedV11BeforeV043(DataSource ownerSource)throws Exception{
+        var mapper=new ObjectMapper().findAndRegisterModules();
+        var root=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.readTree(ru.adops.app.connector.browser.BrowserComparisonReportParserTest.fixtureBytes());
+        var parsed=owner.queryForObject("SELECT clock_timestamp()",java.time.OffsetDateTime.class).toInstant();
+        String observed=ru.adops.app.connector.browser.BrowserComparisonReportParser.timestamp(parsed.minusSeconds(30));
+        root.put("capturedStartAt",observed);root.put("capturedEndAt",observed);root.put("runSha256","8".repeat(64));
+        for(var group:root.path("groups")){
+            ((com.fasterxml.jackson.databind.node.ObjectNode)group).put("targetUrl","https://example.com/archive-browser-fixture");
+            for(var profile:group.path("profiles")){var item=(com.fasterxml.jackson.databind.node.ObjectNode)profile;item.put("capturedAt",observed);item.put("finalUrl","https://example.com/archive-browser-fixture");}
+        }
+        var cfg=oldPageImport.configVersionId();
+        var receipt=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(new ru.adops.app.connector.browser.BrowserComparisonReportParser.Binding(oldWs,oldProject,cfg,"2026-12-23-v1","https://example.com"),UUID.randomUUID(),parsed,mapper.writeValueAsBytes(root));
+        String receiptJson=mapper.writeValueAsString(receipt);UUID browserImport=UUID.randomUUID();
+        var t=new TransactionTemplate(new DataSourceTransactionManager(ownerSource));
+        t.executeWithoutResult(x->{
+            owner.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,oldWs.toString());
+            String previewHash=owner.queryForObject("INSERT INTO s3n_browser_comparison_preview(workspace_id,project_id,id,config_version_id,catalog_version,raw_file_sha256,declaration_sha256,run_sha256,created_by,receipt,expires_at,preview_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,?,?,?,?::jsonb,clock_timestamp(),?) RETURNING preview_hash",String.class,oldWs,oldProject,receipt.receiptId(),cfg,receipt.rawFileSha256(),receipt.declarationSha256(),receipt.runSha256(),oldActor,receiptJson,HASH);
+            owner.queryForObject("INSERT INTO s3n_browser_comparison_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,raw_file_sha256,declaration_sha256,run_sha256,preview_hash,created_by,confirm_existing_report,idem_key,request_sha256) VALUES(?,?,?,?,?,'2026-12-23-v1',?,?,?,?,?,true,?,?) RETURNING request_sha256",String.class,oldWs,oldProject,browserImport,receipt.receiptId(),cfg,receipt.rawFileSha256(),receipt.declarationSha256(),receipt.runSha256(),previewHash,oldActor,UUID.randomUUID().toString(),HASH);
+            String selected="[{\"source\":\"GSC_PAGE_CSV\",\"importId\":\""+oldPageImport.importId()+"\"},{\"source\":\"BROWSER_COMPARISON_REPORT\",\"importId\":\""+browserImport+"\"}]";
+            archivedV11Hash=owner.queryForObject("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"M-18\",\"M-23\"]',?::jsonb,90,'[]',clock_timestamp(),?) RETURNING plan_hash",String.class,oldWs,oldProject,archivedV11Plan,oldPageImport.configVersionId(),oldActor,selected,HASH);
+            assertEquals("stored-import-evaluator-v11",owner.queryForObject("SELECT evaluator_revision FROM s6_stored_plan WHERE id=?",String.class,archivedV11Plan));
+            owner.update("INSERT INTO s6_stored_run(workspace_id,project_id,id,plan_id,created_by,plan_hash,idem_key,request_sha256,finished_at) VALUES(?,?,?,?,?,?,?,?,clock_timestamp())",oldWs,oldProject,archivedV11Run,archivedV11Plan,oldActor,archivedV11Hash,archivedV11Key,HASH);
+            owner.update("""
+                INSERT INTO s6_stored_evidence(workspace_id,project_id,run_id,id,source,import_id,normalized_sha256,kind,ordinal)
+                SELECT ?,?,?,gen_random_uuid(),'BROWSER_COMPARISON_REPORT',?,?,'BROWSER_PROFILE',(j->>'ordinal')::int
+                FROM s6_stored_plan p CROSS JOIN LATERAL jsonb_array_elements(s6m_expected(p,'M-18')->'refs') j WHERE p.id=?
+                """,oldWs,oldProject,archivedV11Run,browserImport,receipt.normalizedSha256(),archivedV11Plan);
+            owner.update("""
+                INSERT INTO s6_stored_rule_result(workspace_id,project_id,run_id,rule_id,catalog_version,status,verdict,complete,reason_codes,missing_sources,evidence_ids,matched_evidence_count,omitted_evidence_count,browser_witness_groups)
+                SELECT ?,?,?,'M-18','2026-12-23-v1','COMPLETED',q->>'verdict',false,q->'reasonCodes',q->'missingSources',
+                (SELECT coalesce(jsonb_agg(e.id ORDER BY (j->>'ordinal')::int),'[]'::jsonb) FROM jsonb_array_elements(q->'refs') j JOIN s6_stored_evidence e ON e.ordinal=(j->>'ordinal')::int AND e.run_id=? AND e.workspace_id=? AND e.project_id=? AND e.source='BROWSER_COMPARISON_REPORT'),
+                (q->>'matched')::int,(q->>'omitted')::int,s6m_resolve_groups(p,?,q)
+                FROM s6_stored_plan p CROSS JOIN LATERAL (SELECT s6m_expected(p,'M-18') AS q) x WHERE p.id=?
+                """,oldWs,oldProject,archivedV11Run,archivedV11Run,oldWs,oldProject,archivedV11Run,archivedV11Plan);
+            owner.update("""
+                INSERT INTO s6_stored_rule_result(workspace_id,project_id,run_id,rule_id,catalog_version,status,verdict,complete,reason_codes,missing_sources,evidence_ids,matched_evidence_count,omitted_evidence_count)
+                VALUES(?,?,?,'M-23','2026-12-23-v1','SKIPPED','NO_DATA',false,'["RULE_UNSUPPORTED"]','[]','[]',0,0)
+                """,oldWs,oldProject,archivedV11Run);
+        });
+    }
+    @Test void preV043M23UnsupportedArchivedV11RemainsExact(){
+        var stored=new StoredImportRepository(runtime,new ObjectMapper().findAndRegisterModules(),new DataSourceTransactionManager(runtimeSource));
+        var plan=stored.getPlan(oldWs,oldProject,oldActor,archivedV11Plan);
+        assertEquals(archivedV11Hash,plan.planHash());assertEquals("stored-import-evaluator-v11",plan.evaluatorRevision());
+        assertEquals(List.of("M-23"),plan.unsupportedRuleIds());
+        var run=stored.getRun(oldWs,oldProject,oldActor,archivedV11Run);
+        var row=stored.rules(oldWs,oldProject,oldActor,archivedV11Run).stream().filter(r->r.ruleId().equals("M-23")).findFirst().orElseThrow();
+        assertEquals("SKIPPED",row.status());assertEquals("NO_DATA",row.verdict());assertEquals(List.of("RULE_UNSUPPORTED"),row.reasonCodes());assertEquals(0,row.matchedEvidenceCount());
+        var mapper=new ObjectMapper().findAndRegisterModules();
+        com.fasterxml.jackson.databind.JsonNode oldRule=mapper.valueToTree(row);assertEquals(9,oldRule.size());assertFalse(oldRule.has("browserWitnessGroups"));assertFalse(oldRule.has("authorizesMetricPass"));
+        var m18=stored.rules(oldWs,oldProject,oldActor,archivedV11Run).stream().filter(r->r.ruleId().equals("M-18")).findFirst().orElseThrow();
+        assertEquals("PARTIAL",m18.verdict());assertEquals(1,m18.matchedEvidenceCount());
+        assertEquals(run,stored.launch(oldWs,oldProject,oldActor,archivedV11Plan,archivedV11Hash,archivedV11Key,(a,d)->{throw new AssertionError("archived V11 replay must not upgrade to V12");}));
     }
     private static void seedV1BeforeV019(DataSource ownerSource)throws Exception{
         oldActor=principal(ISSUER,"old-v1-owner");provision(oldWs,oldActor,"OWNER","Before V019");
@@ -173,7 +231,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(41,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(42,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -1175,12 +1233,34 @@ class StagingDatabaseRolesPostgresTest {
         in(ws1,()->{insertBrowserRunAndEvidence(project,capPlan,capRun,capPlanHash,capImported,capReceipt.normalizedSha256());insertBrowserResult(project,capPlan,capRun,"M-19",false);return true;});
         assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws1,project,capRun)));
         assertEquals(99,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,capRun)));
+
+        // V043 same immutable 50-page receipt gives a deterministic 49-edge path, 50 profiles,
+        // zero omitted; M19 keeps its independent V11 prefix and shares existing desktop refs.
+        UUID duplicatePlan=UUID.randomUUID();
+        String duplicatePlanHash=in(ws1,()->runtime.queryForObject(storedPlanSql,String.class,ws1,project,duplicatePlan,config,principal,"[\"M-19\",\"M-23\"]",capSelection,HASH));
+        assertEquals("stored-import-evaluator-v12",in(ws1,()->runtime.queryForObject("SELECT evaluator_revision FROM s6_stored_plan WHERE id=?",String.class,duplicatePlan)));
+        var duplicateExpected=in(ws1,()->runtime.queryForMap("SELECT (q->>'matched')::int AS matched,(q->>'omitted')::int AS omitted,jsonb_array_length(q->'refs') AS retained,jsonb_array_length(q->'browserWitnessGroups') AS group_count FROM (SELECT s6m_expected(p,'M-23') AS q FROM s6_stored_plan p WHERE id=?) x",duplicatePlan));
+        assertEquals(50,duplicateExpected.get("matched"));assertEquals(0,duplicateExpected.get("omitted"));assertEquals(50,duplicateExpected.get("retained"));assertEquals(49,duplicateExpected.get("group_count"));
+        String adjacencyJson=in(ws1,()->runtime.queryForObject("SELECT (s6m_expected(p,'M-23')->'browserWitnessGroups')::text FROM s6_stored_plan p WHERE id=?",String.class,duplicatePlan));
+        var adjacency=mapper.readTree(adjacencyJson);
+        for(int i=0;i<49;i++){
+            var edge=adjacency.get(i);
+            assertEquals("CROSS_PAGE_MAIN_TEXT_EQUAL",edge.path("kind").asText());assertEquals(i+1,edge.path("leftGroupOrdinal").asInt());assertEquals(i+2,edge.path("rightGroupOrdinal").asInt());
+            assertEquals(i*4+1,edge.path("leftEvidenceOrdinal").asInt());assertEquals((i+1)*4+1,edge.path("rightEvidenceOrdinal").asInt());assertEquals(3,edge.path("codePointCount").asInt());
+        }
+        UUID duplicateRunId=UUID.randomUUID();
+        assertThrows(DataAccessException.class,()->in(ws1,()->{insertBrowserRunAndEvidence(project,duplicatePlan,duplicateRunId,duplicatePlanHash,capImported,capReceipt.normalizedSha256());insertBrowserResult(project,duplicatePlan,duplicateRunId,"M-23",true);return true;}));
+        in(ws1,()->{insertBrowserRunAndEvidence(project,duplicatePlan,duplicateRunId,duplicatePlanHash,capImported,capReceipt.normalizedSha256());insertBrowserResult(project,duplicatePlan,duplicateRunId,"M-19",false);insertBrowserResult(project,duplicatePlan,duplicateRunId,"M-23",false);return true;});
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws1,project,duplicateRunId)));
+        assertEquals(116,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s6_stored_evidence WHERE run_id=?",Integer.class,duplicateRunId)));
+        assertEquals(49,in(ws1,()->runtime.queryForObject("SELECT jsonb_array_length(browser_witness_groups) FROM s6_stored_rule_result WHERE run_id=? AND rule_id='M-23'",Integer.class,duplicateRunId)));
         // Source-only V041 cannot be selected as an evaluator input.
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"M-05\"]',?::jsonb,30,'[]',clock_timestamp(),?)",ws1,project,UUID.randomUUID(),config,principal,"[{\"source\":\"BROWSER_COMPARISON_REPORT\",\"importId\":\""+imported+"\"}]",HASH)));
         UUID next=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws1,project,next);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws1,project);return true;});
         assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3n_browser_comparison_import_proof(p,i) FROM s3n_browser_comparison_import i JOIN s3n_browser_comparison_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
         assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws1,project,browserRun)));
         assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_plan_proof(p) FROM s6_stored_plan p WHERE id=?",Boolean.class,browserPlan)));
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws1,project,duplicateRunId)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("SELECT s6m_browser_comparison_source_data(?,?,?,'2026-12-23-v1',?,clock_timestamp(),90,true)::text",String.class,ws1,project,config,imported)));
 
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,UUID.randomUUID(),config,receipt.rawFileSha256(),receipt.declarationSha256(),receipt.runSha256(),principal,jsonReceipt,HASH)));
@@ -1226,6 +1306,16 @@ class StagingDatabaseRolesPostgresTest {
                 jsonb_build_object('workspace_id',?::text,'project_id',?::text,'created_by','owner-é','idem_key','test-key-12345678','preview_id',?::text,'preview_hash',?::text,'confirm_existing_report',true)))
             """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.receiptId().toString(),previewHash);
         assertEquals("75c4d281cf9c48b79e3644d5f5890101ed211f9473aa04f077194b1f50f86d89",confirmHash);
+    }
+    @Test void v043BrowserAdjacencyAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT EXECUTE ON FUNCTION s6n_browser_rule(text,text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6n_browser_rule(text,text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s6n_residual_rules(text,jsonb) TO PUBLIC");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s6n_residual_rules(text,jsonb) FROM PUBLIC");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s6n_browser_rule(text,text) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s6n_browser_rule(text,text) TO adops_runtime");}
+        guard.verify();
     }
     @Test void v042BrowserStoredWitnessAclDriftRejected(){
         var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();

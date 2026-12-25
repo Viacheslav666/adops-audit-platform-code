@@ -171,4 +171,103 @@ class BrowserComparisonStoredEvaluatorTest {
         var wrongId=new Context(WS,PROJECT,CONFIG,CAT,UUID.randomUUID(),PLAN,90,ORIGIN_HASH);assertThrows(IllegalArgumentException.class,()->BrowserComparisonStoredReceiptDecoder.decode(wrongId,env));
         var wrongTime=env.deepCopy();((ObjectNode)wrongTime.get("proof")).put("previewCreatedAt","2026-01-02T00:00:00Z");assertThrows(IllegalArgumentException.class,()->BrowserComparisonStoredReceiptDecoder.decode(c,wrongTime));
     }
+
+    private static ObjectNode groupAt(ObjectNode root,int n){return (ObjectNode)root.get("groups").get(n-1);}
+    private static ObjectNode desktopAt(ObjectNode root,int n){return (ObjectNode)groupAt(root,n).get("profiles").get(0);}
+    private static void captures(ObjectNode root,long... micros){
+        Instant base=Instant.parse("2026-01-01T00:00:00Z");
+        for(int i=0;i<micros.length;i++)for(var p:groupAt(root,i+1).get("profiles"))((ObjectNode)p).put("capturedAt",stamp(base.plusNanos(micros[i]*1000)));
+        root.put("capturedStartAt",stamp(base.plusNanos(Arrays.stream(micros).min().orElseThrow()*1000)));
+        root.put("capturedEndAt",stamp(base.plusNanos(Arrays.stream(micros).max().orElseThrow()*1000)));
+    }
+    private static Outcome m23(ObjectNode raw)throws Exception{return evaluateV12("M-23",verified(raw));}
+    @Test void crossPageExactPositiveAndPublicGroupShape()throws Exception{
+        var v=verified(many(2,0));var o=evaluateV12("M-23",v);
+        assertEquals("PARTIAL",o.verdict());assertEquals(List.of(M23_REASON),o.reasonCodes());assertEquals(List.of(1,5),ordinals(o));
+        assertEquals(2,o.matchedEvidenceCount());assertEquals(0,o.omittedEvidenceCount());assertFalse(o.authorizesMetricPass());assertFalse(o.complete());
+        assertEquals(List.of("CANONICAL_INTENT_REVIEW","COMPLETE_TEMPLATE_LANGUAGE_INVENTORY","NEAR_DUPLICATE_SIMILARITY","VERIFIED_BROWSER_CAPTURE","VERIFIED_CONTENT_EXTRACTION","VERIFIED_RELEASE_CONTEXT"),o.missingSources());
+        assertEquals(1,o.groups().size());var g=(CrossPageMainTextEqual)o.groups().getFirst();assertEquals(1,g.leftGroupOrdinal());assertEquals(2,g.rightGroupOrdinal());
+        var projected=projectGroups(o,BrowserComparisonStoredEvaluatorTest::eid);ArrayNode persisted=J.valueToTree(projected);
+        assertEquals(Set.of("kind","leftGroupOrdinal","rightGroupOrdinal","leftProfileOrdinal","rightProfileOrdinal","leftEvidenceId","rightEvidenceId","codePointCount"),fields(persisted.get(0)));
+        assertEquals(projected,parsePublicGroups(persisted));
+        for(String bad:List.of("leftGroupOrdinal","rightGroupOrdinal","leftProfileOrdinal","rightProfileOrdinal","codePointCount")){
+            ArrayNode malformed=persisted.deepCopy();((ObjectNode)malformed.get(0)).put(bad,0);assertThrows(IllegalArgumentException.class,()->parsePublicGroups(malformed));
+        }
+        var same=persisted.deepCopy();((ObjectNode)same.get(0)).put("rightEvidenceId",eid(1).toString());assertThrows(IllegalArgumentException.class,()->parsePublicGroups(same));
+        var extra=persisted.deepCopy();((ObjectNode)extra.get(0)).put("groupOrdinal",1);assertThrows(IllegalArgumentException.class,()->parsePublicGroups(extra));
+        var string=persisted.deepCopy();((ObjectNode)string.get(0)).put("codePointCount","1");assertThrows(IllegalArgumentException.class,()->parsePublicGroups(string));
+        assertThrows(IllegalArgumentException.class,()->evaluate("M-23",v));
+        for(String prior:SUPPORTED)assertEquals(evaluate(prior,v),evaluateV12(prior,v));
+    }
+    @Test void crossPageEligibilityIsDesktopAndExactContextOnly()throws Exception{
+        for(String key:List.of("browserVersion","releaseSha256","locale","region","contextSha256")){
+            var raw=many(2,0);raw.putNull(key);noData(m23(raw),NO_WITNESS);
+        }
+        for(String key:List.of("mainSelectorSha256","userAgentSha256","sha256","codePointCount")){
+            var raw=many(2,0);var p=desktopAt(raw,2);var t=(ObjectNode)p.get("mainText");
+            switch(key){
+                case "mainSelectorSha256" -> groupAt(raw,2).put(key,B);
+                case "userAgentSha256" -> p.put(key,B);
+                case "sha256" -> t.put(key,B);
+                case "codePointCount" -> t.put(key,t.get(key).intValue()+1);
+            }
+            noData(m23(raw),NO_WITNESS);
+        }
+        for(String state:List.of("MEASURED_EMPTY","NOT_MEASURED")){
+            var raw=many(2,0);var t=(ObjectNode)desktopAt(raw,2).get("mainText");t.put("state",state);
+            if("MEASURED_EMPTY".equals(state))t.put("codePointCount",0).put("sha256",EMPTY);else t.putNull("codePointCount").putNull("sha256");
+            noData(m23(raw),NO_WITNESS);
+        }
+        for(String state:List.of("NOT_CAPTURED","TIMEOUT")){
+            var raw=many(2,0);var p=desktopAt(raw,2);p.put("state",state);
+            for(String key:List.of("finalUrl","httpStatus","userAgentSha256","documentClientWidthCssPx","documentScrollWidthCssPx","title","mainText","h1Count","canonical"))p.putNull(key);
+            if("NOT_CAPTURED".equals(state))p.putNull("capturedAt");noData(m23(raw),NO_WITNESS);
+        }
+        for(String state:List.of("NONEMPTY","EMPTY")){
+            var raw=many(2,0);((ObjectNode)desktopAt(raw,2).get("mainText")).put("state",state);
+            assertThrows(IllegalArgumentException.class,()->m23(raw));
+        }
+        var invalid=many(2,0);((ObjectNode)desktopAt(invalid,2).get("mainText")).put("sha256",EMPTY);assertThrows(IllegalArgumentException.class,()->m23(invalid));
+        assertThrows(IllegalArgumentException.class,()->new Context(WS,PROJECT,CONFIG,CAT,IMPORT,PLAN,90,EMPTY));
+    }
+    @Test void temporalAdjacencyAfterEligibilityExactMicrosecondBoundaries()throws Exception{
+        var raw=many(3,0);captures(raw,1200000000L,0L,600000000L);var o=m23(raw);
+        assertEquals(List.of(1,5,9),ordinals(o));
+        assertEquals(List.of(List.of(1,9),List.of(5,9)),o.groups().stream().map(WitnessGroup::ordinals).toList());
+        // Equal time ties preserve ordinal; 600 seconds + 1 microsecond splits classes.
+        captures(raw,0L,0L,600000001L);assertEquals(List.of(1,5),ordinals(m23(raw)));
+        captures(raw,0L,600000000L,1200000000L);
+        assertEquals(List.of(List.of(1,5),List.of(5,9)),m23(raw).groups().stream().map(WitnessGroup::ordinals).toList());
+        // Exclude the middle record *before* adjacency, retaining the compatible end pair.
+        captures(raw,0L,100000000L,600000000L);
+        ((ObjectNode)desktopAt(raw,2).get("mainText")).put("state","NOT_MEASURED").putNull("sha256").putNull("codePointCount");
+        assertEquals(List.of(List.of(1,9)),m23(raw).groups().stream().map(WitnessGroup::ordinals).toList());
+        var atCutoff=many(2,0);assertEquals("PARTIAL",m23(atCutoff).verdict());
+        var expired=verified(atCutoff,context(PLAN.plusNanos(1000),90));noData(evaluateV12("M-23",expired),SOURCE_MISSING);
+        noData(evaluateV12("M-23",null),SOURCE_MISSING);
+        captures(atCutoff,0L,1L);
+        var fresh=verified(atCutoff,context(PLAN.plusNanos(1000),90));assertEquals("FRESH",fresh.snapshot().freshness());noData(evaluateV12("M-23",fresh),NO_WITNESS);
+    }
+    @Test void distinctFingerprintClassesAndFailedRootEndDoNotInventWitnesses()throws Exception{
+        var raw=many(5,0);
+        for(int ordinal:List.of(2,4))((ObjectNode)desktopAt(raw,ordinal).get("mainText")).put("sha256",B);
+        ((ObjectNode)desktopAt(raw,5).get("mainText")).put("sha256",A);
+        captures(raw,0L,3000000L,600000000L,603000000L,400000000L);
+        var o=m23(raw);
+        assertEquals(List.of(List.of(1,9),List.of(5,13)),o.groups().stream().map(WitnessGroup::ordinals).toList());
+        assertEquals(List.of(1,5,9,13),ordinals(o));
+        var failed=many(2,0);var late=(ObjectNode)groupAt(failed,2).get("profiles").get(2);
+        late.put("state","TIMEOUT").put("capturedAt","2026-01-01T00:01:00Z");
+        for(String key:List.of("finalUrl","httpStatus","userAgentSha256","documentClientWidthCssPx","documentScrollWidthCssPx","title","mainText","h1Count","canonical"))late.putNull(key);
+        failed.put("capturedEndAt","2026-01-01T00:01:00Z");
+        var fresh=verified(failed,context(PLAN.plusNanos(1000),90));
+        assertEquals("FRESH",fresh.snapshot().freshness());noData(evaluateV12("M-23",fresh),NO_WITNESS);
+    }
+    @Test void fiftyDistinctProfilesAllCoveredAndNoTruncation()throws Exception{
+        var v=verified(many(50,0));var o=evaluateV12("M-23",v);
+        assertEquals(49,o.groups().size());assertEquals(50,o.matchedEvidenceCount());assertEquals(0,o.omittedEvidenceCount());
+        assertEquals(java.util.stream.IntStream.range(0,50).map(i->i*4+1).boxed().toList(),ordinals(o));
+        for(int i=0;i<49;i++)assertEquals(List.of(i*4+1,(i+1)*4+1),o.groups().get(i).ordinals());
+        var union=new HashSet<>(o.evidence());union.addAll(evaluateV12("M-19",v).evidence());union.addAll(evaluateV12("M-25",v).evidence());union.addAll(evaluateV12("M-18",v).evidence());assertEquals(200,union.size());
+    }
 }

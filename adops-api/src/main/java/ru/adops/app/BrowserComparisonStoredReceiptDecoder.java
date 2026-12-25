@@ -37,6 +37,12 @@ final class BrowserComparisonStoredReceiptDecoder {
             return new Verified(context,s,r,proof);
         }catch(RuntimeException e){throw invalid();}
     }
+    static Verified decodeV12(Context context,JsonNode n){
+        var verified=decode(context,n);validateSnapshotV12(verified.snapshot());return verified;
+    }
+    static void validateSnapshotV12(Snapshot s){
+        validateSnapshot(s);requiredSha(s.receipt(),"expectedOriginSha256",true);
+    }
     static void validateSnapshot(Snapshot s){
         try{
             if(s==null||!SOURCE.equals(s.source())||s.importId()==null||s.configVersionId()==null||!SOURCE_VERSION.equals(s.sourceVersion())||

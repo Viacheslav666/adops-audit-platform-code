@@ -8,7 +8,7 @@ import static ru.adops.app.StoredImportRepository.*;
 /** Versioned, local-only evaluation of explicitly bound immutable provider receipts.
  * No acquisition, no provider clients, no arbitrary request JSON. Does not authorize PASS. */
 final class StoredImportEvaluator {
-    static final String REVISION="stored-import-evaluator-v1",REVISION_V2="stored-import-evaluator-v2",REVISION_V3="stored-import-evaluator-v3",REVISION_V4="stored-import-evaluator-v4",REVISION_V5="stored-import-evaluator-v5",REVISION_V6="stored-import-evaluator-v6",REVISION_V7="stored-import-evaluator-v7",REVISION_V8="stored-import-evaluator-v8",REVISION_V9="stored-import-evaluator-v9",REVISION_V10="stored-import-evaluator-v10",REVISION_V11="stored-import-evaluator-v11";
+    static final String REVISION="stored-import-evaluator-v1",REVISION_V2="stored-import-evaluator-v2",REVISION_V3="stored-import-evaluator-v3",REVISION_V4="stored-import-evaluator-v4",REVISION_V5="stored-import-evaluator-v5",REVISION_V6="stored-import-evaluator-v6",REVISION_V7="stored-import-evaluator-v7",REVISION_V8="stored-import-evaluator-v8",REVISION_V9="stored-import-evaluator-v9",REVISION_V10="stored-import-evaluator-v10",REVISION_V11="stored-import-evaluator-v11",REVISION_V12="stored-import-evaluator-v12";
     static final Set<String> SUPPORTED=Set.of("M-05","M-06","M-33","M-34","M-35","M-41","M-77","A-16","N-47","M-V2");
     private static final Set<Integer> REDIRECTS=Set.of(301,302,307,308);
     private static final Set<String> CRAWL=Set.of("CRAWLSEO","OPENSEO","CANONRY");
@@ -40,7 +40,7 @@ final class StoredImportEvaluator {
 
     List<Outcome> evaluate(Plan plan,List<SourceData> receipts){
         Objects.requireNonNull(plan);Objects.requireNonNull(receipts);
-        if(REVISION_V11.equals(plan.evaluatorRevision()))return evaluateV11(plan,receipts);
+        if(browserRevision(plan.evaluatorRevision()))return evaluateBrowser(plan,receipts);
         if(plan.sources().stream().anyMatch(x->x.browserComparison()!=null||BrowserComparisonStoredEvaluator.SOURCE.equals(x.source()))||
             receipts.stream().anyMatch(x->x.browserComparison()!=null||x.source().browserComparison()!=null||BrowserComparisonStoredEvaluator.SOURCE.equals(x.source().source())))throw invalid();
         if(REVISION_V10.equals(plan.evaluatorRevision()))return evaluateV10(plan,receipts);
@@ -325,18 +325,18 @@ final class StoredImportEvaluator {
         return names.size()<=cap;
     }
     static boolean lighthouseRevision(String outer,List<String> selected,List<SourceSnapshot> sources){
-        if(REVISION_V11.equals(outer))return lighthouseRevision(v11LegacyRevision(selected,sources),v11LegacyRules(selected),v11LegacySources(sources));
+        if(browserRevision(outer))return lighthouseRevision(browserLegacyRevision(outer,selected,sources),browserLegacyRules(outer,selected),v11LegacySources(sources));
         if(REVISION_V10.equals(outer))return lighthouseRevision(v10LegacyRevision(selected,sources),v10LegacyRules(selected),sources);
         return REVISION_V8.equals(outer)||REVISION_V9.equals(outer)&&REVISION_V8.equals(v9LegacyRevision(selected,sources));
     }
     static boolean jointRevision(String outer,List<String> selected,List<SourceSnapshot> sources){
-        if(REVISION_V11.equals(outer))return jointRevision(v11LegacyRevision(selected,sources),v11LegacyRules(selected),v11LegacySources(sources));
+        if(browserRevision(outer))return jointRevision(browserLegacyRevision(outer,selected,sources),browserLegacyRules(outer,selected),v11LegacySources(sources));
         if(REVISION_V10.equals(outer))return jointRevision(v10LegacyRevision(selected,sources),v10LegacyRules(selected),sources);
         if(REVISION_V9.equals(outer))return jointRevision(v9LegacyRevision(selected,sources),v9LegacyRules(selected),v9LegacySources(sources));
         return REVISION_V7.equals(outer)||REVISION_V8.equals(outer)&&REVISION_V7.equals(v8LegacyRevision(selected,sources));
     }
     static String graphRevision(String outer,List<String> selected,List<SourceSnapshot> sources){
-        if(REVISION_V11.equals(outer))return graphRevision(v11LegacyRevision(selected,sources),v11LegacyRules(selected),v11LegacySources(sources));
+        if(browserRevision(outer))return graphRevision(browserLegacyRevision(outer,selected,sources),browserLegacyRules(outer,selected),v11LegacySources(sources));
         if(REVISION_V10.equals(outer))return graphRevision(v10LegacyRevision(selected,sources),v10LegacyRules(selected),sources);
         if(REVISION_V9.equals(outer))return graphRevision(v9LegacyRevision(selected,sources),v9LegacyRules(selected),v9LegacySources(sources));
         if(REVISION_V8.equals(outer)){
@@ -381,14 +381,30 @@ final class StoredImportEvaluator {
         var out=new HashSet<>(planSupported(v10LegacyRevision(selected,sources),v10LegacyRules(selected),sources));out.add(ElmoLeaderStoredEvaluator.RULE);return Set.copyOf(out);
     }
     static boolean ga4Revision(String revision,List<String> rules,List<SourceSnapshot> sources){
-        if(REVISION_V11.equals(revision))return ga4Revision(v11LegacyRevision(rules,sources),v11LegacyRules(rules),v11LegacySources(sources));
+        if(browserRevision(revision))return ga4Revision(browserLegacyRevision(revision,rules,sources),browserLegacyRules(revision,rules),v11LegacySources(sources));
         return REVISION_V9.equals(revision)||REVISION_V10.equals(revision)&&REVISION_V9.equals(v10LegacyRevision(rules,sources));
     }
-    /** V11 is selected only at new admission. Historical V1-V10 never auto-upgrade. */
-    static List<String> v11LegacyRules(List<String> selected){return selected.stream().filter(x->!BrowserComparisonStoredEvaluator.SUPPORTED.contains(x)).toList();}
+    /** Browser-family eligibility is frozen by recorded revision, never inferred from historical rule IDs. */
+    static boolean browserRevision(String revision){return REVISION_V11.equals(revision)||REVISION_V12.equals(revision);}
+    static String currentBrowserRevision(List<String> rules){
+        if(rules!=null&&rules.contains("M-23"))return REVISION_V12;
+        return rules!=null&&rules.stream().anyMatch(x->x!=null&&BrowserComparisonStoredEvaluator.SUPPORTED.contains(x))?REVISION_V11:null;
+    }
+    static Set<String> browserFamily(String revision){
+        if(REVISION_V11.equals(revision))return BrowserComparisonStoredEvaluator.SUPPORTED;
+        if(REVISION_V12.equals(revision))return BrowserComparisonStoredEvaluator.SUPPORTED_V12;
+        return Set.of();
+    }
+    static boolean browserRule(String revision,String ruleId){return browserFamily(revision).contains(ruleId);}
+    private static boolean browserActivation(String revision,List<String> selected){
+        return selected!=null&&(REVISION_V12.equals(revision)?selected.contains("M-23"):REVISION_V11.equals(revision)&&selected.stream().anyMatch(BrowserComparisonStoredEvaluator.SUPPORTED::contains));
+    }
+    static List<String> browserLegacyRules(String revision,List<String> selected){return selected.stream().filter(x->!browserRule(revision,x)).toList();}
+    static List<String> v11LegacyRules(List<String> selected){return browserLegacyRules(REVISION_V11,selected);}
     static List<SourceSnapshot> v11LegacySources(List<SourceSnapshot> sources){return sources.stream().filter(x->!BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())).toList();}
-    static String v11LegacyRevision(List<String> selected,List<SourceSnapshot> sources){
-        var old=v11LegacyRules(selected);var legacy=v11LegacySources(sources);
+    static String v11LegacyRevision(List<String> selected,List<SourceSnapshot> sources){return browserLegacyRevision(REVISION_V11,selected,sources);}
+    static String browserLegacyRevision(String revision,List<String> selected,List<SourceSnapshot> sources){
+        var old=browserLegacyRules(revision,selected);var legacy=v11LegacySources(sources);
         if(old.contains(ElmoLeaderStoredEvaluator.RULE))return REVISION_V10;
         if(old.contains(Ga4AiReferralStoredEvaluator.SUPPORTED_RULE))return REVISION_V9;
         if(legacy.stream().anyMatch(x->Ga4AiReferralStoredEvaluator.SOURCE.equals(x.source())))throw invalid();
@@ -399,14 +415,15 @@ final class StoredImportEvaluator {
         return old.stream().anyMatch(CanonryWitnessEvaluator.SUPPORTED::contains)?REVISION_V6:effectiveLegacyRevision(old,legacy);
     }
     static boolean elmoLeaderRevision(String revision,List<String> rules,List<SourceSnapshot> sources){
-        return REVISION_V10.equals(revision)||REVISION_V11.equals(revision)&&REVISION_V10.equals(v11LegacyRevision(rules,sources));
+        return REVISION_V10.equals(revision)||browserRevision(revision)&&REVISION_V10.equals(browserLegacyRevision(revision,rules,sources));
     }
-    static boolean v11SelectionsAllowed(List<String> chosen,List<SourceSelection> selections){
-        if(chosen==null||chosen.stream().noneMatch(BrowserComparisonStoredEvaluator.SUPPORTED::contains)||selections==null||selections.isEmpty()||selections.size()>13||
+    static boolean v11SelectionsAllowed(List<String> chosen,List<SourceSelection> selections){return browserSelectionsAllowed(REVISION_V11,chosen,selections);}
+    static boolean browserSelectionsAllowed(String revision,List<String> chosen,List<SourceSelection> selections){
+        if(!browserActivation(revision,chosen)||selections==null||selections.isEmpty()||selections.size()>13||
             selections.stream().anyMatch(x->x==null||x.importId()==null||x.source()==null||!SOURCES.contains(x.source()))||
             selections.stream().map(SourceSelection::source).distinct().count()!=selections.size()||
             selections.stream().map(SourceSelection::importId).distinct().count()!=selections.size())return false;
-        var old=v11LegacyRules(chosen);
+        var old=browserLegacyRules(revision,chosen);
         var legacy=selections.stream().filter(x->!BrowserComparisonStoredEvaluator.SOURCE.equals(x.source())).toList();
         if(!old.isEmpty()&&legacy.isEmpty())return false;
         if(legacy.isEmpty())return true;
@@ -425,16 +442,19 @@ final class StoredImportEvaluator {
         int cap=v6||v5?9:old.stream().anyMatch(NEW_RULES::contains)||names.stream().anyMatch(NEW_SOURCES::contains)?8:names.contains("GSC_PAGE_CSV")?5:4;
         return names.size()<=cap;
     }
-    static Set<String> v11PlanSupported(List<String> selected,List<SourceSnapshot> sources){
-        if(!v11SelectionsAllowed(selected,sources.stream().map(s->new SourceSelection(s.source(),s.importId())).toList()))throw invalid();
-        var old=v11LegacyRules(selected);var legacy=v11LegacySources(sources);
-        var admitted=new HashSet<String>(BrowserComparisonStoredEvaluator.SUPPORTED);
-        if(!old.isEmpty())admitted.addAll(planSupported(v11LegacyRevision(selected,sources),old,legacy));
+    static Set<String> v11PlanSupported(List<String> selected,List<SourceSnapshot> sources){return browserPlanSupported(REVISION_V11,selected,sources);}
+    static Set<String> browserPlanSupported(String revision,List<String> selected,List<SourceSnapshot> sources){
+        if(!browserSelectionsAllowed(revision,selected,sources.stream().map(s->new SourceSelection(s.source(),s.importId())).toList()))throw invalid();
+        var old=browserLegacyRules(revision,selected);var legacy=v11LegacySources(sources);
+        var admitted=new HashSet<String>(browserFamily(revision));
+        if(!old.isEmpty())admitted.addAll(planSupported(browserLegacyRevision(revision,selected,sources),old,legacy));
         return Set.copyOf(admitted);
     }
     static int v11LegacyEvidenceLimit(Plan p){return ga4Revision(p.evaluatorRevision(),p.ruleIds(),p.sources())?3600:3500;}
-    static Outcome browserOutcome(String rule,BrowserComparisonStoredEvaluator.Verified source){
-        var outcome=BrowserComparisonStoredEvaluator.evaluate(rule,source);
+    static Outcome browserOutcome(String rule,BrowserComparisonStoredEvaluator.Verified source){return browserOutcome(REVISION_V11,rule,source);}
+    static Outcome browserOutcome(String revision,String rule,BrowserComparisonStoredEvaluator.Verified source){
+        if(!browserRule(revision,rule))throw invalid();
+        var outcome=REVISION_V12.equals(revision)?BrowserComparisonStoredEvaluator.evaluateV12(rule,source):BrowserComparisonStoredEvaluator.evaluate(rule,source);
         var refs=new ArrayList<EvidenceRef>();
         for(var ref:outcome.evidence()){
             if(source==null)throw invalid();
@@ -443,9 +463,10 @@ final class StoredImportEvaluator {
         return new Outcome(rule,"COMPLETED",outcome.verdict(),false,outcome.reasonCodes(),outcome.missingSources(),
             refs,outcome.matchedEvidenceCount(),outcome.omittedEvidenceCount(),null,null,outcome);
     }
-    private List<Outcome> evaluateV11(Plan plan,List<SourceData> receipts){
-        if(plan.sources().size()!=receipts.size()||!v11SelectionsAllowed(plan.ruleIds(),plan.sources().stream().map(s->new SourceSelection(s.source(),s.importId())).toList()))throw invalid();
-        var old=v11LegacyRules(plan.ruleIds());var legacy=v11LegacySources(plan.sources());String effective=v11LegacyRevision(plan.ruleIds(),plan.sources());
+    private List<Outcome> evaluateBrowser(Plan plan,List<SourceData> receipts){
+        String revision=plan.evaluatorRevision();
+        if(plan.sources().size()!=receipts.size()||!browserSelectionsAllowed(revision,plan.ruleIds(),plan.sources().stream().map(s->new SourceSelection(s.source(),s.importId())).toList()))throw invalid();
+        var old=browserLegacyRules(revision,plan.ruleIds());var legacy=v11LegacySources(plan.sources());String effective=browserLegacyRevision(revision,plan.ruleIds(),plan.sources());
         String graph=graphRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources());
         if(elmoLeaderRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())!=(plan.elmoLeaderPolicy()!=null)||
             jointRevision(plan.evaluatorRevision(),plan.ruleIds(),plan.sources())!=(plan.jointPolicies()!=null)||
@@ -457,6 +478,7 @@ final class StoredImportEvaluator {
                 browser=d.browserComparison();
                 if(browser==null||d.receipt()!=null||d.joint()!=null||d.lighthouse()!=null||d.ga4AiReferral()!=null||d.workspaceId()==null||!browserComparisonSnapshot(browser.snapshot()).equals(ss))throw invalid();
                 var ctx=browser.context();
+                if(REVISION_V12.equals(revision))BrowserComparisonStoredReceiptDecoder.validateSnapshotV12(browser.snapshot());
                 var expected=new BrowserComparisonStoredEvaluator.Context(d.workspaceId(),plan.projectId(),plan.configVersionId(),plan.catalogVersionId(),ss.importId(),plan.createdAt(),plan.maxAgeDays(),ctx.expectedOriginSha256());
                 if(!expected.equals(ctx))throw invalid();
             }else{
@@ -473,15 +495,19 @@ final class StoredImportEvaluator {
             evaluate(prior,List.copyOf(legacyData)).forEach(o->original.put(o.ruleId(),o));
         }
         var verified=browser;
-        var out=plan.ruleIds().stream().map(id->BrowserComparisonStoredEvaluator.SUPPORTED.contains(id)?browserOutcome(id,verified):Objects.requireNonNull(original.get(id))).toList();
+        var out=plan.ruleIds().stream().map(id->browserRule(revision,id)?browserOutcome(revision,id,verified):Objects.requireNonNull(original.get(id))).toList();
         validateV11Partition(plan,out);
         return out;
     }
     static void validateV11Partition(Plan plan,List<Outcome> outcomes){
         var previous=new HashSet<EvidenceRef>();var browser=new HashSet<EvidenceRef>();
         for(var o:outcomes){
-            boolean isNew=BrowserComparisonStoredEvaluator.SUPPORTED.contains(o.ruleId());
+            boolean isNew=browserRule(plan.evaluatorRevision(),o.ruleId());
             if(isNew!=(o.browserOutcome()!=null)||o.evidence().size()>100||new HashSet<>(o.evidence()).size()!=o.evidence().size())throw invalid();
+            if(isNew){boolean crossPage="M-23".equals(o.ruleId());
+                if(crossPage&&(o.evidence().size()>50||o.matchedEvidenceCount()>50||o.omittedEvidenceCount()!=0||o.browserOutcome().groups().size()>49)||
+                    o.browserOutcome().groups().stream().anyMatch(g->crossPage!=(g instanceof BrowserComparisonStoredEvaluator.CrossPageMainTextEqual)))throw invalid();
+            }
             for(var ref:o.evidence()){
                 boolean isBrowser=BrowserComparisonStoredEvaluator.SOURCE.equals(ref.source());
                 if(isBrowser!=isNew||isBrowser!=BrowserComparisonStoredEvaluator.KIND.equals(ref.kind()))throw invalid();

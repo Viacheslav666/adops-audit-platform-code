@@ -397,6 +397,8 @@ class StoredJointGscPostgresTest {
         String observed=ru.adops.app.connector.browser.BrowserComparisonReportParser.timestamp(browserParsed.minusSeconds(30));
         var browserRaw=(ObjectNode)json.readTree(ru.adops.app.connector.browser.BrowserComparisonReportParserTest.fixtureBytes());
         browserRaw.put("capturedStartAt",observed);browserRaw.put("capturedEndAt",observed);browserRaw.put("runSha256",HASH);
+        var browserGroups=(com.fasterxml.jackson.databind.node.ArrayNode)browserRaw.path("groups");
+        browserGroups.add(browserGroups.get(0).deepCopy()); // second distinct synthetic page, same exact desktop fingerprint
         int targetIndex=0;
         for(var gr:browserRaw.path("groups")){
             String target="https://example.com/mixed-local-fixture-"+(++targetIndex);
@@ -432,6 +434,30 @@ class StoredJointGscPostgresTest {
         }
         var retainedOld=stored.evidence(ws,p,VIEWER,browserMixedRun.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"BROWSER_COMPARISON_REPORT".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
         assertEquals(oldEvidence,retainedOld);
+
+        // V12 M23 positive adjacent pair + V11 mobile evidence + deepest prior groups.
+        var v12Rules=new ArrayList<>(v11Rules);v12Rules.add("M-23");
+        var v12=stored.createPlan(ws,p,OWNER,cfg,CAT,v12Rules,browserMixedSources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v12",v12.evaluatorRevision());
+        assertEquals("stored-import-evaluator-v10",scoped(ws,()->db.queryForObject("SELECT s6m_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v12.planId())));
+        assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v12.planId())));
+        String v12Key=key();var v12Run=stored.launch(ws,p,OWNER,v12.planId(),v12.planHash(),v12Key,evaluator::evaluate);
+        assertEquals(Boolean.TRUE,scoped(ws,()->db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,v12Run.runId())));
+        var v12Rows=rules(v12Run.runId());assertEquals(new HashSet<>(v12Rules),v12Rows.keySet());
+        var m23=v12Rows.get("M-23");assertEquals("PARTIAL",m23.verdict());assertEquals(2,m23.matchedEvidenceCount());assertEquals(0,m23.omittedEvidenceCount());
+        assertEquals("CROSS_PAGE_MAIN_TEXT_EQUAL",json.valueToTree(m23).path("browserWitnessGroups").get(0).path("kind").asText());
+        for(String rule:v11Rules){
+            var before=browserMixedRows.get(rule);var after=v12Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.reasonCodes(),after.reasonCodes(),rule);assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var retainedV12Old=stored.evidence(ws,p,VIEWER,v12Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"BROWSER_COMPARISON_REPORT".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
+        assertEquals(oldEvidence,retainedV12Old);
+        assertEquals(v12Run.runId(),stored.launch(ws,p,OWNER,v12.planId(),v12.planHash(),v12Key,(a,b)->{throw new AssertionError("V12 replay must not reevaluate");}).runId());
+
 
 
 

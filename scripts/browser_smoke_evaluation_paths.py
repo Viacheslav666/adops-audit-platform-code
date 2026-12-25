@@ -30,7 +30,7 @@ with sync_playwright() as pw:
         page.locator("input[name=password]").fill(os.environ["ADOPS_DEV_PASSWORD"])
         page.locator("button[type=submit]").click()
         hero=page.locator("#overview")
-        expect(hero.get_by_text("Реализован путь оценки: 79 из 184",exact=True)).to_be_visible(timeout=20000)
+        expect(hero.get_by_text("Реализован путь оценки: 80 из 184",exact=True)).to_be_visible(timeout=20000)
         expect(hero.get_by_text("HTTP: 38 (требуется явное разрешение); сохранённые импорты: 40 (требуются доказательства); локальная GEO-выборка: 1 (M-V1, только PARTIAL или NO_DATA). Без реализованного пути оценки: 105.",exact=True)).to_be_visible()
         expect(hero.get_by_text(re.compile(r"Фактический охват, качество, затраты и видимость: нет данных"))).to_be_visible()
         data=page.request.get(base+legacy_path,headers={"Accept":"application/json"},max_redirects=0,timeout=10000)
@@ -42,17 +42,17 @@ with sync_playwright() as pw:
         assert data_v2.status==200;cap_v2=data_v2.json()
         assert set(cap_v2)==set(cap)|{"contractRevision","storedGeoSample"} and cap_v2["contractRevision"]=="evaluation-paths-v2"
         assert cap_v2["storedGeoSample"]=={"revision":"elmo-local-observed-sample-v1","ruleIds":["M-V1"],"requiresStoredEvidence":True,"authorizesMetricPass":False}
-        assert cap_v2["supportedEvaluationPathCount"]==79 and cap_v2["supportedEvaluationPaths"]==sorted(set(cap["supportedEvaluationPaths"]+["M-61","M-62","F-01","M-V1","N-17","F-07","N-05","F-08","M-13","M-14","M-17","S-04","M-V7","F-17","M-18","M-19","M-25"])) and cap_v2["totalRules"]==184 and cap_v2["fullRuleCompletionAssumed"] is False
-        assert cap_v2["liveHttp"]=={"revision":"live-http-audit-v6","ruleIds":sorted(set(cap["liveHttp"]["ruleIds"]+["M-61","M-62","F-01"])),"requiresExplicitEnablement":True} and cap_v2["storedImport"]=={"revision":"stored-import-evaluator-v11","ruleIds":sorted(set(cap["storedImport"]["ruleIds"]+["N-17","F-07","N-05","F-08","M-13","M-14","M-17","S-04","M-V7","F-17","M-18","M-19","M-25"])),"requiresStoredEvidence":True} and cap_v2["catalogVersionId"]==cap["catalogVersionId"]
+        assert cap_v2["supportedEvaluationPathCount"]==80 and cap_v2["supportedEvaluationPaths"]==sorted(set(cap["supportedEvaluationPaths"]+["M-61","M-62","F-01","M-V1","N-17","F-07","N-05","F-08","M-13","M-14","M-17","S-04","M-V7","F-17","M-18","M-19","M-23","M-25"])) and cap_v2["totalRules"]==184 and cap_v2["fullRuleCompletionAssumed"] is False
+        assert cap_v2["liveHttp"]=={"revision":"live-http-audit-v6","ruleIds":sorted(set(cap["liveHttp"]["ruleIds"]+["M-61","M-62","F-01"])),"requiresExplicitEnablement":True} and cap_v2["storedImport"]=={"revision":"stored-import-evaluator-v12","ruleIds":sorted(set(cap["storedImport"]["ruleIds"]+["N-17","F-07","N-05","F-08","M-13","M-14","M-17","S-04","M-V7","F-17","M-18","M-19","M-23","M-25"])),"requiresStoredEvidence":True} and cap_v2["catalogVersionId"]==cap["catalogVersionId"]
         catalog=page.locator("#catalog");expect(catalog.get_by_text("Путь оценки HTTP",exact=True)).to_have_count(38);expect(catalog.get_by_text("Путь оценки сохранённых импортов",exact=True)).to_have_count(40);expect(catalog.get_by_text("Путь оценки локальной GEO-выборки",exact=True)).to_have_count(1);expect(catalog.get_by_text("Нет реализованного пути оценки",exact=True)).to_have_count(105)
         simulate_unavailable=True;page.reload(wait_until="domcontentloaded")
         expect(hero.get_by_text("Сведения о реализованных путях оценки недоступны",exact=True)).to_be_visible(timeout=20000)
         expect(hero.get_by_text("Количество реализованных путей неизвестно, не ноль.",exact=True)).to_be_visible()
         expect(catalog.get_by_text("Сведения о пути оценки недоступны",exact=True)).to_have_count(184)
-        expect(hero.get_by_text("Реализован путь оценки: 79 из 184",exact=True)).to_have_count(0)
+        expect(hero.get_by_text("Реализован путь оценки: 80 из 184",exact=True)).to_have_count(0)
         simulate_unavailable=False;hero.get_by_role("button",name="Повторить чтение возможностей",exact=True).click()
-        expect(hero.get_by_text("Реализован путь оценки: 79 из 184",exact=True)).to_be_visible(timeout=20000)
+        expect(hero.get_by_text("Реализован путь оценки: 80 из 184",exact=True)).to_be_visible(timeout=20000)
         assert not blocked
-        print("Browser build capability exact v1 62/184 and v2 79/184 + synthetic v2 503 unavailable/retry PASS (no audit or provider request)")
+        print("Browser build capability exact v1 62/184 and v2 80/184 + synthetic v2 503 unavailable/retry PASS (no audit or provider request)")
     finally:
         browser.close()
