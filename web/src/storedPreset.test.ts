@@ -5,7 +5,7 @@ import {parseEvaluationPathsV2} from './evaluationPathsV2';
 import {v6RuleIds} from './liveAiRobotsPolicy';
 import {supportedStoredRulesV17,planRequest,evaluatorForPlan,supportedForPlan,type SourceSelection} from './storedImport';
 import {buildStoredPreset,currentStoredPaths,presetSections,presetAdvisory,presetCommitment,F17_BLOCKER,CANONRY_BLOCKER,type PresetCapability,type PresetSelector,type PresetTransitions} from './storedPreset';
-const stored=[...supportedStoredRulesV17].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1'].sort();
+const stored:string[]=[...supportedStoredRulesV17].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1'].sort();
 const known=[...union,...Array.from({length:184-union.length},(_,i)=>'X-'+(1000+i))];
 // All test sections/titles synthetic, not a catalog export. Literal ALL is a distinct section.
 const catalog=parseCatalog({...catalogFixture,rules:catalogFixture.rules.map((r,i)=>({...r,id:known[i]!,section:i%3===0?'ALL':i%3===1?'Synthetic alpha':'Synthetic beta',title:'Synthetic '+(i+1)}))});
