@@ -3,7 +3,7 @@ type ApiRequest={method:'GET'|'POST';path:string};
 /** Opt-in response checks for new strict owner-import endpoints. Legacy calls keep their existing contract. */
 export type JsonResponsePolicy={expectedStatus:number;problem:(input:unknown,status:number)=>boolean};
 function noStore(response:Response){return response.headers.get('cache-control')?.split(',').some(v=>v.trim().toLowerCase()==='no-store')===true&&!response.headers.has('etag')}
-export class ApiError extends Error{constructor(public readonly status:number,public readonly problemCode?:string,public readonly request?:ApiRequest,public readonly problemStatusMatches=false,public readonly problemRow?:number|null){super('HTTP '+status)}}
+export class ApiError extends Error{constructor(public readonly status:number,public readonly problemCode?:string,public readonly request?:ApiRequest,public readonly problemStatusMatches=false,public readonly problemRow?:number|null,public readonly problemGroup?:number|null,public readonly problemProfile?:number|null){super('HTTP '+status)}}
 const unauthorizedListeners=new Set<()=>void>();
 export function onSessionUnauthorized(listener:()=>void){unauthorizedListeners.add(listener);return()=>{unauthorizedListeners.delete(listener)}}
 function reportUnauthorized(){for(const listener of unauthorizedListeners){try{listener()}catch{/* A UI listener cannot replace the HTTP status */}}}
@@ -11,11 +11,11 @@ function isRecord(value:unknown):value is Record<string,unknown>{return typeof v
 async function decode(response:Response,request:ApiRequest,policy?:JsonResponsePolicy):Promise<unknown>{
  if(!response.ok){
   if(response.status===401)reportUnauthorized();
-  let problemCode:string|undefined,problemRow:number|null|undefined,problemStatusMatches=false;
+  let problemCode:string|undefined,problemRow:number|null|undefined,problemGroup:number|null|undefined,problemProfile:number|null|undefined,problemStatusMatches=false;
   if(response.headers.get('content-type')?.includes('json')){
-   try{const p:unknown=await response.json();if(isRecord(p)&&typeof p.code==='string'){problemStatusMatches=policy?noStore(response)&&response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()==='application/problem+json'&&policy.problem(p,response.status):p.status===response.status;if(!policy||problemStatusMatches)problemCode=p.code;if(policy&&problemStatusMatches&&(p.row===null||typeof p.row==='number'))problemRow=p.row;}}catch{/* HTTP status remains authoritative */}
+   try{const p:unknown=await response.json();if(isRecord(p)&&typeof p.code==='string'){problemStatusMatches=policy?noStore(response)&&response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()==='application/problem+json'&&policy.problem(p,response.status):p.status===response.status;if(!policy||problemStatusMatches)problemCode=p.code;if(policy&&problemStatusMatches&&(p.row===null||typeof p.row==='number'))problemRow=p.row;if(policy&&problemStatusMatches){if(p.groupOrdinal===null||typeof p.groupOrdinal==='number')problemGroup=p.groupOrdinal;if(p.profileOrdinal===null||typeof p.profileOrdinal==='number')problemProfile=p.profileOrdinal;}}}catch{/* HTTP status remains authoritative */}
   }
-  throw new ApiError(response.status,problemCode,request,problemStatusMatches,problemRow);
+  throw new ApiError(response.status,problemCode,request,problemStatusMatches,problemRow,problemGroup,problemProfile);
  }
  if(policy&&(response.status!==policy.expectedStatus||!noStore(response)||response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()!=='application/json'))throw Error('Сервис вернул непроверяемый ответ');
  if(!response.headers.get('content-type')?.includes('application/json'))throw Error('Сервис вернул не JSON');

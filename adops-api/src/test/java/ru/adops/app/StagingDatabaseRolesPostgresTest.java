@@ -112,6 +112,8 @@ class StagingDatabaseRolesPostgresTest {
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("39").load().migrate();
         assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("40").load().migrate();
+        assertThrows(SQLException.class,()->execute(migratorSource,read("grants.sql")));
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("41").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
@@ -169,7 +171,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(39,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(40,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -988,6 +990,148 @@ class StagingDatabaseRolesPostgresTest {
         owner.execute("REVOKE EXECUTE ON FUNCTION s6j_expected(s6_stored_plan,text) FROM adops_runtime");
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s6j_expected(s6_stored_plan,text) TO adops_runtime");}
         guard.verify();
+    }
+
+    @Test void v041BrowserComparisonNormalizedProofAndImmutableScope()throws Exception{
+        var mapper=new ObjectMapper().findAndRegisterModules();
+        UUID project=UUID.randomUUID(),config=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'Browser comparison fixture')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com/\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        var parsed=in(ws1,()->runtime.queryForObject("SELECT clock_timestamp()",java.time.OffsetDateTime.class).toInstant());
+        var start=parsed.minusSeconds(30);var end=parsed.minusSeconds(10);
+        var root=mapper.createObjectNode();
+        root.put("schema","browser-comparison-file-v1");root.put("capturedStartAt",ru.adops.app.connector.browser.BrowserComparisonReportParser.timestamp(start));root.put("capturedEndAt",ru.adops.app.connector.browser.BrowserComparisonReportParser.timestamp(end));
+        root.put("browserFamily","CHROMIUM");root.put("browserVersion","144.0.1");root.put("runSha256",HASH);root.put("releaseSha256","b".repeat(64));root.put("locale","en-US");root.put("region","US");root.put("contextSha256","c".repeat(64));
+        var group=root.putArray("groups").addObject();group.put("targetUrl","https://example.com/fixture-non-sensitive-path");group.put("mainSelectorSha256","d".repeat(64));
+        var profiles=group.putArray("profiles");
+        var profileNames=List.of("DESKTOP_JS_ON","MOBILE_360_JS_ON","MOBILE_390_JS_ON","DESKTOP_JS_OFF");
+        for(int i=0;i<4;i++){
+            var profile=profiles.addObject();profile.put("profile",profileNames.get(i));boolean failed=i==2;profile.put("state",failed?"TIMEOUT":"CAPTURED");
+            profile.put("capturedAt",ru.adops.app.connector.browser.BrowserComparisonReportParser.timestamp(i==3?end:start));
+            if(failed){profile.putNull("finalUrl");profile.putNull("httpStatus");profile.putNull("userAgentSha256");profile.putNull("documentClientWidthCssPx");profile.putNull("documentScrollWidthCssPx");profile.putNull("title");profile.putNull("mainText");profile.putNull("h1Count");profile.putNull("canonical");continue;}
+            profile.put("finalUrl","https://example.com/fixture-non-sensitive-path");profile.put("httpStatus",200);profile.put("userAgentSha256",i==1?"e".repeat(64):"f".repeat(64));
+            profile.put("documentClientWidthCssPx",i==1?360:1280);profile.put("documentScrollWidthCssPx",i==1?380:1280);profile.put("h1Count",0);
+            var title=profile.putObject("title");title.put("state","MEASURED_NONEMPTY");title.put("codePointCount",3);title.put("sha256","1".repeat(64));
+            var main=profile.putObject("mainText");main.put("state",i==3?"MEASURED_EMPTY":"MEASURED_NONEMPTY");main.put("codePointCount",i==3?0:3);main.put("sha256",i==3?"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855":"2".repeat(64));
+            var canonical=profile.putObject("canonical");canonical.put("state","ABSENT");canonical.putNull("hrefSha256");
+        }
+        byte[] raw=mapper.writeValueAsBytes(root);
+        var binding=new ru.adops.app.connector.browser.BrowserComparisonReportParser.Binding(ws1,project,config,"2026-12-23-v1","https://example.com");
+        UUID preview=UUID.randomUUID();
+        var receipt=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(binding,preview,parsed,raw);
+        String jsonReceipt=mapper.writeValueAsString(receipt);
+        assertFalse(jsonReceipt.contains("fixture-non-sensitive-path"));assertFalse(jsonReceipt.contains("targetUrl"));assertFalse(jsonReceipt.contains("finalUrl"));
+        assertEquals(receipt.expectedOriginSha256(),in(ws1,()->runtime.queryForObject("SELECT s3n_browser_comparison_origin_sha(?,?,?)",String.class,ws1,project,config)));
+        assertEquals(receipt.bindingSha256(),in(ws1,()->runtime.queryForObject("SELECT s3n_browser_comparison_binding_digest(?::jsonb)",String.class,jsonReceipt)));
+        assertEquals(receipt.declarationSha256(),in(ws1,()->runtime.queryForObject("SELECT s3n_browser_comparison_declaration_digest(?::jsonb)",String.class,jsonReceipt)));
+        assertEquals(receipt.normalizedSha256(),in(ws1,()->runtime.queryForObject("SELECT s3n_browser_comparison_normalized_digest(?::jsonb)",String.class,jsonReceipt)));
+        String previewSql="INSERT INTO s3n_browser_comparison_preview(workspace_id,project_id,id,config_version_id,catalog_version,raw_file_sha256,declaration_sha256,run_sha256,created_by,receipt,expires_at,preview_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,?,?,?,?::jsonb,clock_timestamp(),?) RETURNING preview_hash";
+        String previewHash=in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,preview,config,receipt.rawFileSha256(),receipt.declarationSha256(),receipt.runSha256(),principal,jsonReceipt,HASH));
+        var previewRow=in(ws1,()->runtime.queryForMap("SELECT created_at,expires_at,s3n_browser_comparison_preview_proof(p) AS proof FROM s3n_browser_comparison_preview p WHERE id=?",preview));
+        assertEquals(Boolean.TRUE,previewRow.get("proof"));
+        var created=in(ws1,()->runtime.queryForObject("SELECT created_at FROM s3n_browser_comparison_preview WHERE id=?",java.time.OffsetDateTime.class,preview).toInstant());
+        var expiry=in(ws1,()->runtime.queryForObject("SELECT expires_at FROM s3n_browser_comparison_preview WHERE id=?",java.time.OffsetDateTime.class,preview).toInstant());
+        assertEquals(ru.adops.app.connector.browser.BrowserComparisonReportParser.previewHash(receipt,principal,created,expiry),previewHash);
+        assertEquals(3,in(ws1,()->runtime.queryForObject("SELECT (receipt->>'capturedProfiles')::int FROM s3n_browser_comparison_preview WHERE id=?",Integer.class,preview)));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT (receipt->>'pairDesktopMobile360Eligible')::int FROM s3n_browser_comparison_preview WHERE id=?",Integer.class,preview)));
+        assertEquals(0,in(ws1,()->runtime.queryForObject("SELECT (receipt->>'pairDesktopMobile390Eligible')::int FROM s3n_browser_comparison_preview WHERE id=?",Integer.class,preview)));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT (receipt->>'pairDesktopJsToggleEligible')::int FROM s3n_browser_comparison_preview WHERE id=?",Integer.class,preview)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3n_browser_comparison_preview WHERE id=?",Integer.class,preview)));
+        // A rehashed normalized payload does not bypass derived count, profile order, state or bound checks.
+        var mutations=List.of(Map.entry("{capturedProfiles}","99"),Map.entry("{groups,0,pairDesktopMobile360Eligible}","false"),Map.entry("{groups,0,profiles,1,profileOrdinal}","4"),Map.entry("{groups,0,profiles,1,documentScrollWidthCssPx}","1"),Map.entry("{groups,0,profiles,3,mainText,sha256}","\""+"a".repeat(64)+"\""),Map.entry("{captureProvenanceVerified}","true"),Map.entry("{capturedStartAt}","\""+ru.adops.app.connector.browser.BrowserComparisonReportParser.timestamp(start.minusSeconds(1))+"\""));
+        for(var mutation:mutations){
+            var invalid=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("""
+                WITH altered AS (SELECT jsonb_set(?::jsonb,?::text[],?::jsonb) AS j),
+                  rehashed AS (SELECT jsonb_set(j,'{normalizedSha256}',to_jsonb(s3n_browser_comparison_normalized_digest(j))) AS j FROM altered)
+                SELECT s3n_browser_comparison_validate(j,?,?,?,'2026-12-23-v1',?,?,clock_timestamp()) FROM rehashed
+                """,String.class,jsonReceipt,mutation.getKey(),mutation.getValue(),ws1,project,config,preview,receipt.expectedOriginSha256())));
+            assertTrue(invalid.getMostSpecificCause().getMessage().contains("INVALID_BROWSER_COMPARISON_RECEIPT"));
+        }
+        UUID imported=UUID.randomUUID();String key=UUID.randomUUID().toString();
+        String confirmSql="INSERT INTO s3n_browser_comparison_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,raw_file_sha256,declaration_sha256,run_sha256,preview_hash,created_by,confirm_existing_report,idem_key,request_sha256) VALUES(?,?,?,?,?,'2026-12-23-v1',?,?,?,?,?,true,?,?) RETURNING request_sha256";
+        String requestHash=in(ws1,()->runtime.queryForObject(confirmSql,String.class,ws1,project,imported,preview,config,receipt.rawFileSha256(),receipt.declarationSha256(),receipt.runSha256(),previewHash,principal,key,HASH));
+        assertEquals(ru.adops.app.connector.browser.BrowserComparisonReportParser.confirmHash(ws1,project,principal,key,preview,previewHash),requestHash);
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3n_browser_comparison_import_proof(p,i) FROM s3n_browser_comparison_import i JOIN s3n_browser_comparison_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s3n_browser_comparison_preview SET receipt='{}' WHERE id=?",preview)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("DELETE FROM s3n_browser_comparison_import WHERE id=?",imported)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3n_browser_comparison_import WHERE id=?",Integer.class,imported)));
+
+        var used=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(confirmSql,String.class,ws1,project,UUID.randomUUID(),preview,config,receipt.rawFileSha256(),receipt.declarationSha256(),receipt.runSha256(),previewHash,principal,UUID.randomUUID().toString(),HASH)));
+        assertEquals("P0414",((SQLException)used.getMostSpecificCause()).getSQLState());
+        // parsedAt and capturedEndAt are independently bounded by actual preview createdAt, not each other.
+        var duplicateRaw=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(binding,UUID.randomUUID(),start,raw);
+        String duplicateRawJson=mapper.writeValueAsString(duplicateRaw);
+        String duplicateRawHash=in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,duplicateRaw.receiptId(),config,duplicateRaw.rawFileSha256(),duplicateRaw.declarationSha256(),duplicateRaw.runSha256(),principal,duplicateRawJson,HASH));
+        var dupFile=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(confirmSql,String.class,ws1,project,UUID.randomUUID(),duplicateRaw.receiptId(),config,duplicateRaw.rawFileSha256(),duplicateRaw.declarationSha256(),duplicateRaw.runSha256(),duplicateRawHash,principal,UUID.randomUUID().toString(),HASH)));
+        assertEquals("P0415",((SQLException)dupFile.getMostSpecificCause()).getSQLState());
+        root.put("browserVersion","144.0.2");byte[] changedRaw=mapper.writeValueAsBytes(root);
+        var duplicateRun=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(binding,UUID.randomUUID(),parsed,changedRaw);
+        String duplicateRunJson=mapper.writeValueAsString(duplicateRun);
+        String duplicateRunHash=in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,duplicateRun.receiptId(),config,duplicateRun.rawFileSha256(),duplicateRun.declarationSha256(),duplicateRun.runSha256(),principal,duplicateRunJson,HASH));
+        var dupRun=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(confirmSql,String.class,ws1,project,UUID.randomUUID(),duplicateRun.receiptId(),config,duplicateRun.rawFileSha256(),duplicateRun.declarationSha256(),duplicateRun.runSha256(),duplicateRunHash,principal,UUID.randomUUID().toString(),HASH)));
+        assertEquals("P0416",((SQLException)dupRun.getMostSpecificCause()).getSQLState());
+
+
+        // Future capture is valid in a parser-only fixture but rejected against DB preview-created clock.
+        var futureRoot=root.deepCopy();String futureAt=ru.adops.app.connector.browser.BrowserComparisonReportParser.timestamp(parsed.plusSeconds(3600));
+        futureRoot.put("capturedStartAt",futureAt);futureRoot.put("capturedEndAt",futureAt);
+        for(var item:futureRoot.path("groups").get(0).path("profiles"))if(!item.path("capturedAt").isNull())((com.fasterxml.jackson.databind.node.ObjectNode)item).put("capturedAt",futureAt);
+        var futureReceipt=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(binding,UUID.randomUUID(),parsed,mapper.writeValueAsBytes(futureRoot));
+        String futureJson=mapper.writeValueAsString(futureReceipt);
+        var futureError=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,futureReceipt.receiptId(),config,futureReceipt.rawFileSha256(),futureReceipt.declarationSha256(),futureReceipt.runSha256(),principal,futureJson,HASH)));
+        assertEquals("P0419",((SQLException)futureError.getMostSpecificCause()).getSQLState());
+        // Exactly ten lifetime/current-hour previews accepted; eleventh insert independently rate-limited.
+        for(int i=0;i<7;i++){
+            var extra=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(binding,UUID.randomUUID(),parsed,raw);
+            String extraJson=mapper.writeValueAsString(extra);
+            in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,extra.receiptId(),config,extra.rawFileSha256(),extra.declarationSha256(),extra.runSha256(),principal,extraJson,HASH));
+        }
+        assertEquals(10,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3n_browser_comparison_preview WHERE project_id=?",Integer.class,project)));
+        var capped=ru.adops.app.connector.browser.BrowserComparisonReportParser.parse(binding,UUID.randomUUID(),parsed,raw);
+        String cappedJson=mapper.writeValueAsString(capped);
+        var rate=assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,capped.receiptId(),config,capped.rawFileSha256(),capped.declarationSha256(),capped.runSha256(),principal,cappedJson,HASH)));
+        assertEquals("P0412",((SQLException)rate.getMostSpecificCause()).getSQLState());
+        // Source-only V041 cannot be selected as an evaluator input.
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"M-05\"]',?::jsonb,30,'[]',clock_timestamp(),?)",ws1,project,UUID.randomUUID(),config,principal,"[{\"source\":\"BROWSER_COMPARISON_REPORT\",\"importId\":\""+imported+"\"}]",HASH)));
+        UUID next=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws1,project,next);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws1,project);return true;});
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3n_browser_comparison_import_proof(p,i) FROM s3n_browser_comparison_import i JOIN s3n_browser_comparison_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?",Boolean.class,imported)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject(previewSql,String.class,ws1,project,UUID.randomUUID(),config,receipt.rawFileSha256(),receipt.declarationSha256(),receipt.runSha256(),principal,jsonReceipt,HASH)));
+    }
+
+    @Test void v041BrowserComparisonCanonicalTokenEnvelopeVectors()throws Exception{
+        var fixed=ru.adops.app.connector.browser.BrowserComparisonReportParserTest.fixedReceipt();
+        String j=new ObjectMapper().findAndRegisterModules().writeValueAsString(fixed);
+        assertEquals("f45c2873f9af11b36b9ac687aa433b0b718dd6a79bf886e8cc50a14aad076ba4",runtime.queryForObject("SELECT s3n_browser_comparison_binding_digest(?::jsonb)",String.class,j));
+        assertEquals("7f088c591fa2f0547f750dc57197e49e1f1d3d6adc8fcb1baa9f5faa32446985",runtime.queryForObject("SELECT s3n_browser_comparison_declaration_digest(?::jsonb)",String.class,j));
+        assertEquals("4af34c78a422c423edc6353c59668b61d6d0d7cb26515c11a49077a98e9db084",runtime.queryForObject("SELECT s3n_browser_comparison_normalized_digest(?::jsonb)",String.class,j));
+        var previewHash=runtime.queryForObject("""
+            SELECT s3n_browser_comparison_preview_digest(jsonb_populate_record(NULL::s3n_browser_comparison_preview,
+                jsonb_build_object('workspace_id',?::text,'project_id',?::text,'config_version_id',?::text,'catalog_version','2026-12-23-v1','id',?::text,'created_by','owner-é',
+                'created_at','2026-01-02T00:00:00.000000Z','expires_at','2026-01-02T00:15:00.000000Z','receipt',?::jsonb)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.configVersionId().toString(),fixed.receiptId().toString(),j);
+        assertEquals("1f547bef9bbf50e3c718ce00719c93f42a834b10fa25a4f78eb161f0512afcc8",previewHash);
+        var confirmHash=runtime.queryForObject("""
+            SELECT s3n_browser_comparison_request_digest(jsonb_populate_record(NULL::s3n_browser_comparison_import,
+                jsonb_build_object('workspace_id',?::text,'project_id',?::text,'created_by','owner-é','idem_key','test-key-12345678','preview_id',?::text,'preview_hash',?::text,'confirm_existing_report',true)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.receiptId().toString(),previewHash);
+        assertEquals("75c4d281cf9c48b79e3644d5f5890101ed211f9473aa04f077194b1f50f86d89",confirmHash);
+    }
+    @Test void v041BrowserComparisonRoleAclDriftRejected(){
+        var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();
+        owner.execute("GRANT SELECT(receipt) ON s3n_browser_comparison_preview TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3n_browser_comparison_preview FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT INSERT(run_sha256) ON s3n_browser_comparison_import TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE INSERT(run_sha256) ON s3n_browser_comparison_import FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3n_browser_comparison_normalized_digest(jsonb) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3n_browser_comparison_normalized_digest(jsonb) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3n_browser_comparison_normalized_digest(jsonb) TO PUBLIC");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3n_browser_comparison_normalized_digest(jsonb) FROM PUBLIC");}
+        owner.execute("GRANT UPDATE(receipt) ON s3n_browser_comparison_preview TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(receipt) ON s3n_browser_comparison_preview FROM adops_runtime");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s3n_browser_comparison_declaration_digest(jsonb) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3n_browser_comparison_declaration_digest(jsonb) TO adops_runtime");}
+        guard.verify();
+        assertEquals("bbf00a3db40bedfadaa6756cd8a060b30badc64c9ca3391e941375c532ffa36d",
+            runtime.queryForObject("SELECT encode(sha256(s3f_digest_field('V041')||s3f_digest_field(NULL)||s3f_digest_field('')||s3f_digest_field('é')||s3f_digest_field('2026-01-01T00:00:00.000000Z')),'hex')",String.class));
     }
     @Test void v040ElmoWitnessRoleAclDriftRejected(){
         var guard=new StagingDatabaseRoleGuard(runtime);guard.verify();

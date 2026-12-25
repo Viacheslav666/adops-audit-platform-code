@@ -17,6 +17,8 @@ jobs:
       - run: python catalog/generate_ci_fixture.py --check
       - run: python catalog/import_catalog.py --check
       - run: python -m unittest discover -s catalog -p "test_*.py"
+      - name: S3n offline typed browser report validator (stdlib, no network)
+        run: python -m unittest discover -s scripts -p "test_normalize_browser_comparison_report.py"
 
   backend:
     runs-on: ubuntu-latest
@@ -274,6 +276,10 @@ jobs:
         env:
           ADOPS_ELMO_LEADER_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6l_elmo_leader.py
+      - name: S3n owner-normalized browser comparison report upload through local API (synthetic fixture only)
+        env:
+          ADOPS_BROWSER_COMPARISON_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s3n_browser_comparison.py
       - name: S6f local stored GEO sample browser fixture (no provider traffic)
         env:
           ADOPS_GEO_SAMPLE_UI_MOCK: fixture
