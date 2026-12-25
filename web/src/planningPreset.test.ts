@@ -6,12 +6,12 @@ import {v6RuleIds} from './liveAiRobotsPolicy';
 import {supportedStoredRulesV18} from './storedImport';
 import {presetCommitment,type PresetCapability} from './storedPreset';
 import {buildPlanningPreset,planningMembership,fixtureMembership,verifyPlanningApply,modeStrategy,type PlanningMode,type PlanningSelector} from './planningPreset';
-const stored=[...supportedStoredRulesV18].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1'].sort();
+const stored=[...supportedStoredRulesV18].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1','N-49'].sort();
 const known=[...union,...Array.from({length:184-union.length},(_,i)=>'X-'+(2000+i))];
 const catalog=parseCatalog({...catalogFixture,rules:catalogFixture.rules.map((r,i)=>({...r,id:known[i]!,section:i%3===0?'ALL':i%3===1?'Synthetic alpha':'Synthetic beta',title:'Synthetic '+(i+1)}))});
 const value=parseEvaluationPathsV2({catalogVersionId:catalog.version,totalRules:184,supportedEvaluationPaths:union,supportedEvaluationPathCount:union.length,
  liveHttp:{revision:'live-http-audit-v6',ruleIds:live,requiresExplicitEnablement:true},storedImport:{revision:'stored-import-evaluator-v18',ruleIds:stored,requiresStoredEvidence:true},fullRuleCompletionAssumed:false,contractRevision:'evaluation-paths-v2',
- storedGeoSample:{revision:'elmo-local-observed-sample-v1',ruleIds:['M-V1'],requiresStoredEvidence:true,authorizesMetricPass:false}},catalog);
+ storedGeoSample:{revision:'elmo-local-observed-sample-v2',ruleIds:['M-V1','N-49'],requiresStoredEvidence:true,authorizesMetricPass:false}},catalog);
 const paths:PresetCapability={kind:'ready',value,catalog,generation:1},unknown:PresetCapability={kind:'unavailable'};
 const plan:PlanningMode={mode:'PLAN_ONLY'},prep:PlanningMode={mode:'PREPARATION_ONLY'};
 const manifest={id:'synthetic-fixture',revision:'synthetic-v1',sha256:'a'.repeat(64),label:'Synthetic only',supportedRuleIds:[known.at(-1)!,stored[0]!]};
@@ -22,7 +22,7 @@ describe('UI11 planning-only additive presets, separate execution contexts',()=>
  it('PLAN_ONLY future union membership advisory preserves existing unsupported rules and exact catalog order',()=>{
   const existing=[known.at(-1)!,union[1]!,union[0]!],old=JSON.stringify(existing);
   const p=buildPlanningPreset(catalog,paths,plan,strategy(plan),existing);
-  expect(planningMembership(catalog,paths,plan)).toEqual(union);
+  expect(planningMembership(catalog,paths,plan)).toEqual(union);expect(p.includedIds).toContain('N-49');
   expect(p.matchedIds).toEqual(known);expect(p.includedIds).toEqual(union);expect(p.excludedIds).toEqual(known.slice(union.length));
   expect(p.duplicateIds).toEqual(union.slice(0,2));expect(p.previousIds).toEqual(existing);expect(p.additionIds).toEqual(union.slice(2));expect(p.nextIds).toEqual([...existing,...union.slice(2)]);
   expect(JSON.stringify(existing)).toBe(old);expect(p.canApply).toBe(true);
@@ -31,7 +31,7 @@ describe('UI11 planning-only additive presets, separate execution contexts',()=>
  it('PREPARATION_ONLY HTTP paths only, no GEO/stored union or permission inference',()=>{
   expect(planningMembership(catalog,paths,prep)).toEqual(live);
   const p=buildPlanningPreset(catalog,paths,prep,strategy(prep),['M-V1',stored[0]!]);
-  expect(p.includedIds).toEqual(live);expect(p.excludedIds).toContain('M-V1');expect(p.nextIds.slice(0,2)).toEqual(['M-V1',stored[0]!]);
+  expect(p.includedIds).toEqual(live);expect(p.excludedIds).toContain('M-V1');expect(p.excludedIds).toContain('N-49');expect(p.nextIds.slice(0,2)).toEqual(['M-V1',stored[0]!]);
   expect(p.nextIds).toEqual(['M-V1',stored[0]!,...live]);
   for(const mode of [plan,prep,fixture])for(const other of [plan,prep,fixture].filter(x=>x.mode!==mode.mode))expect(()=>buildPlanningPreset(catalog,paths,mode,strategy(other),[])).toThrow()
  });

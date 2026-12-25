@@ -124,7 +124,98 @@ class ElmoGeoSamplePostgresTest {
         assertEquals(1,count(ws,"s6_geo_sample"));
         assertEquals(4,count(ws,"s3_elmo_import"));assertEquals(16,count(ws,"s3_elmo_intent"));assertEquals(16,count(ws,"s3_elmo_response"));assertEquals(4,count(ws,"s3_elmo_result"));
     }
+
+    @Test void v054ReadOnlySameDayPairExactFrozenProof()throws Exception{
+        Instant day=LocalDate.now(ZoneOffset.UTC).minusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant end=day.plusSeconds(86400);
+        UUID a=storeV054(true,true,"chatgpt",day),b=storeV054(false,true,"chatgpt",day.plusNanos(999)),c=storeV054(false,false,"chatgpt",day.plusSeconds(3));
+        UUID outside=storeV054(true,true,"chatgpt",day.minusNanos(1));
+        UUID d=storeV054(true,true,"claude",day.plusSeconds(10)),e=storeV054(true,true,"claude",day.plusSeconds(20)),f=storeV054(true,true,"claude",end.minusNanos(1)),g=storeV054(false,true,"claude",day.plusSeconds(30)),h=storeV054(false,true,"claude",day.plusSeconds(40));
+        var left=new CellKey("chatgpt","openai-api","US",true);var right=new CellKey("claude","openai-api","US",true);
+        var declarations=new Declarations(binding.providerPromptId(),HASH,"en",HASH);
+        var selected=List.of(new CellPlan(left,4,List.of(a,b,c,outside)),new CellPlan(right,4,List.of(d,e,f,g)));
+        UUID positive=compareSample(day.minusSeconds(1),end,declarations,selected);
+        var sel=json.createObjectNode().put("leftModel","chatgpt").put("rightModel","claude").put("provider","openai-api").put("country","US").put("webSearchEnabled",true).put("utcDay",day.toString().substring(0,10)).put("metric","REPORTED_BRAND_MENTION");
+        var envelope=comparison(ws,positive,sel);var out=envelope.path("comparison");assertEquals(2,envelope.size());assertEquals(6,envelope.path("original").size());assertEquals(26,out.size());
+        assertEquals("PARTIAL",out.path("verdict").asText());assertEquals("RETAINED_SAME_DAY_MODEL_LABEL_CONTRAST_CANDIDATE",out.path("reason").asText());assertEquals(7,out.path("missingSources").size());assertFalse(out.path("complete").asBoolean());assertFalse(out.path("authorizesMetricPass").asBoolean());
+        assertEquals(2,out.path("sides").size());var l=out.at("/sides/0");var r=out.at("/sides/1");assertEquals(3,l.path("selectedCountInDay").asInt());assertEquals(2,l.path("eligibleCount").asInt());assertEquals(1,l.path("ineligibleCount").asInt());assertEquals(1,l.path("reportedPositiveCount").asInt());assertEquals(4,r.path("eligibleCount").asInt());assertEquals(3,r.path("reportedPositiveCount").asInt());
+        assertEquals(2,out.at("/absoluteDifference/numerator").asInt());assertEquals(8,out.at("/absoluteDifference/denominator").asInt());
+        assertEquals(Set.of(a.toString(),b.toString()),l.path("refs").findValuesAsText("importId").stream().collect(java.util.stream.Collectors.toSet()));
+        assertEquals(Set.of(d.toString(),e.toString(),f.toString(),g.toString()),r.path("refs").findValuesAsText("importId").stream().collect(java.util.stream.Collectors.toSet()));
+        assertTrue(l.path("refs").findValuesAsText("observedAt").stream().anyMatch(x->x.endsWith(".000000999Z")));assertTrue(r.path("refs").findValuesAsText("observedAt").stream().anyMatch(x->x.endsWith(".999999999Z")));
+        assertFalse(out.toString().contains("providerRunId"));assertFalse(out.toString().contains("providerPromptId"));assertFalse(out.toString().contains("example.com"));assertFalse(out.toString().contains("SECRET_"));assertFalse(out.toString().contains("owner_principal"));
+        assertEquals(out.path("comparisonSha256").asText(),in(ws,()->runtime.queryForObject("SELECT s6u_geo_comparison_digest(?,?,?::jsonb)",String.class,ws,p,out.toString())));
+        var detail=geo.detail(ws,p,VIEWER,positive);assertEquals(detail.path("planSha256"),out.path("planSha256"));assertEquals(detail.path("resultSha256"),out.path("resultSha256"));assertEquals(detail.path("result"),envelope.at("/original/result"));
+        var citation=sel.deepCopy().put("metric","REPORTED_OWN_DOMAIN_CITATION");var cit=comparison(ws,positive,citation).path("comparison");assertEquals(out.path("sides"),cit.path("sides"));assertNotEquals(out.path("comparisonSha256"),cit.path("comparisonSha256"));
+        UUID contradiction=store(UUID.randomUUID(),true,true,"chatgpt",day.plusSeconds(5).toString(),true);
+        UUID contradictionSample=compareSample(day.minusSeconds(1),end,declarations,List.of(new CellPlan(left,2,List.of(contradiction,b)),new CellPlan(right,4,List.of(d,e,f,g))));
+        assertEquals("PARTIAL",geo.detail(ws,p,VIEWER,contradictionSample).at("/result/metric/verdict").asText());
+        assertEquals("XX000",pgState(assertThrows(DataAccessException.class,()->comparison(ws,contradictionSample,sel))));
+        UUID equal=compareSample(day.minusSeconds(1),end,declarations,List.of(new CellPlan(left,4,List.of(a,b,c,outside)),new CellPlan(right,2,List.of(d,g))));
+        UUID zero=compareSample(day.minusSeconds(1),end,declarations,List.of(new CellPlan(left,4,List.of(a,b,c,outside)),new CellPlan(right,2,List.of(g,h))));
+        UUID missing=compareSample(day.minusSeconds(1),end,new Declarations(binding.providerPromptId(),null,null,null),selected);
+        UUID emptySha=compareSample(day.minusSeconds(1),end,new Declarations(binding.providerPromptId(),FixtureRegistry.sha(new byte[0]),"en",HASH),selected);
+        UUID repeats=compareSample(day.minusSeconds(1),end,declarations,List.of(new CellPlan(left,1,List.of(a)),new CellPlan(right,4,List.of(d,e,f,g))));
+        UUID partialDay=compareSample(day.minusSeconds(1),end.minusSeconds(1),declarations,List.of(new CellPlan(left,4,List.of(a,b,c,outside)),new CellPlan(right,3,List.of(d,e,g))));
+        for(var entry:Map.of(equal,"NO_RETAINED_POSITIVE_MODEL_LABEL_CONTRAST",zero,"NO_RETAINED_POSITIVE_MODEL_LABEL_CONTRAST",missing,"GEO_COMPARISON_DECLARATIONS_REQUIRED",emptySha,"GEO_COMPARISON_DECLARATIONS_REQUIRED",repeats,"GEO_COMPARISON_REPEATS_REQUIRED",partialDay,"GEO_COMPARISON_DAY_UNAVAILABLE").entrySet()){
+            var no=comparison(ws,entry.getKey(),sel).path("comparison");assertEquals("NO_DATA",no.path("verdict").asText());assertEquals(entry.getValue(),no.path("reason").asText());assertEquals(8,no.path("missingSources").size());assertEquals(0,no.path("sides").size());assertTrue(no.path("absoluteDifference").isNull());
+        }
+        for(var absent:List.of(sel.deepCopy().put("country","GB"),sel.deepCopy().put("provider","anthropic-api"),sel.deepCopy().put("webSearchEnabled",false)))assertEquals("GEO_COMPARISON_MATCHED_CELLS_REQUIRED",comparison(ws,positive,absent).at("/comparison/reason").asText());
+        for(var bad:List.of(sel.deepCopy().put("leftModel","claude"),sel.deepCopy().put("country","UNKNOWN"),sel.deepCopy().put("utcDay","2026-02-29"),sel.deepCopy().put("utcDay","9999-12-31"),sel.deepCopy().put("extra","x"),sel.deepCopy().put("webSearchEnabled","true")))assertEquals("22023",pgState(assertThrows(DataAccessException.class,()->comparison(ws,positive,bad))));
+        assertEquals("P0002",pgState(assertThrows(DataAccessException.class,()->comparison(ws2,positive,sel))));
+        int importsBefore=count(ws,"s3_elmo_import"),samplesBefore=count(ws,"s6_geo_sample"),plansBefore=count(ws,"s6_geo_sample_plan");
+        assertThrows(DataAccessException.class,()->in(ws,()->runtime.update("UPDATE s6_geo_sample SET result_sha256=? WHERE id=?",HASH,positive)));
+        assertThrows(DataAccessException.class,()->in(ws,()->runtime.update("UPDATE s6_geo_sample_ref SET normalized_sha256=? WHERE sample_id=?",HASH,positive)));
+
+        // Disposable owner corruption simulation only; transactional DDL and data always rolled back.
+        // Never disable guards in the actual runtime role or migration; verify runtime cannot do so.
+        assertThrows(DataAccessException.class,()->in(ws,()->runtime.update("ALTER TABLE s6_geo_sample_ref DISABLE TRIGGER s6_geo_immutable")));
+        var ownerDb=new JdbcTemplate(migrator);var ownerTx=new TransactionTemplate(new DataSourceTransactionManager(migrator));
+        ownerTx.executeWithoutResult(t->{
+            try{
+                ownerDb.execute("SET LOCAL ROLE adops_owner");
+                ownerDb.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,ws.toString());
+                ownerDb.execute("ALTER TABLE s6_geo_sample_ref DISABLE TRIGGER s6_geo_immutable");
+                ownerDb.update("UPDATE s6_geo_sample_ref SET normalized_sha256=? WHERE sample_id=? AND import_id=?",HASH,positive,a);
+                assertEquals("XX000",pgState(assertThrows(DataAccessException.class,()->ownerDb.queryForObject("SELECT s6u_geo_comparison_proof(?,?,?,?::jsonb)::text",String.class,ws,p,positive,sel.toString()))));
+            }finally{t.setRollbackOnly();}
+        });
+        assertEquals(envelope,comparison(ws,positive,sel));
+        ownerTx.executeWithoutResult(t->{
+            try{
+                ownerDb.execute("SET LOCAL ROLE adops_owner");
+                ownerDb.queryForObject("SELECT set_config('adops.workspace_id',?,true)",String.class,ws.toString());
+                ownerDb.execute("ALTER TABLE s6_geo_sample DISABLE TRIGGER s6_geo_immutable");
+                // Emulate the historical legal commit race: V031 checked expiry before deriving,
+                // but assigned created_at later. Rehash using original V031 commitment formula.
+                ownerDb.update("""
+                    UPDATE s6_geo_sample x SET created_at=pl.expires_at+interval '1 microsecond',
+                     result_sha256=s6_geo_sha(jsonb_build_object('revision','elmo-local-observed-sample-v1','sampleId',x.id,'planId',x.plan_id,'planSha256',x.plan_sha256,'createdAt',s6_geo_iso(pl.expires_at+interval '1 microsecond'),'result',x.result)::text)
+                     FROM s6_geo_sample_plan pl WHERE (pl.workspace_id,pl.project_id,pl.id)=(x.workspace_id,x.project_id,x.plan_id) AND x.id=?
+                    """,positive);
+                String actual=ownerDb.queryForObject("SELECT s6u_geo_comparison_proof(?,?,?,?::jsonb)::text",String.class,ws,p,positive,sel.toString());
+                try{var adjusted=json.readTree(actual).path("comparison");assertEquals("PARTIAL",adjusted.path("verdict").asText());assertNotEquals(out.path("comparisonSha256"),adjusted.path("comparisonSha256"));assertEquals(out.path("sides"),adjusted.path("sides"));}catch(Exception ex){throw new AssertionError(ex);}
+            }finally{t.setRollbackOnly();}
+        });
+        assertEquals(envelope,comparison(ws,positive,sel));
+        UUID rotated=UUID.randomUUID();in(ws,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.invalid/\"}')",ws,p,rotated);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",rotated,ws,p);return true;});
+        assertEquals(envelope,comparison(ws,positive,sel));assertEquals(importsBefore,count(ws,"s3_elmo_import"));assertEquals(samplesBefore,count(ws,"s6_geo_sample"));assertEquals(plansBefore,count(ws,"s6_geo_sample_plan"));
+    }
+    private UUID compareSample(Instant start,Instant end,Declarations declarations,List<CellPlan> cells){
+        var plan=geo.createPlan(ws,p,ACTOR,new Selection(cfg,binding.connectorId(),HASH,start,end,declarations,cells),current);
+        return UUID.fromString(geo.register(ws,p,ACTOR,UUID.fromString(plan.path("planId").asText()),plan.path("planSha256").asText(),UUID.randomUUID().toString(),current).path("sampleId").asText());
+    }
+    private com.fasterxml.jackson.databind.JsonNode comparison(UUID workspace,UUID sample,com.fasterxml.jackson.databind.JsonNode selector)throws IllegalArgumentException{
+        String encoded=in(workspace,()->runtime.queryForObject("SELECT s6u_geo_comparison_proof(?,?,?,?::jsonb)::text",String.class,ws,p,sample,selector.toString()));
+        try{return json.readTree(encoded);}catch(Exception ex){throw new AssertionError(ex);}
+    }
+    private static String pgState(DataAccessException ex){return ((SQLException)ex.getMostSpecificCause()).getSQLState();}
+    private UUID storeV054(boolean mention,boolean text,String model,Instant observed){return store(UUID.randomUUID(),mention,text,model,observed.toString(),false);}
+
     private UUID store(UUID providerRun,boolean mention,boolean text){
+        return store(providerRun,mention,text,"chatgpt",null,false);
+    }
+    private UUID store(UUID providerRun,boolean mention,boolean text,String model,String observed,boolean contradictory){
         var queued=imports.create(binding,HASH,ACTOR,providerRun,UUID.randomUUID().toString(),cfg,binding.providerOrganizationId(),binding.providerBrandId(),binding.providerPromptId(),binding.expectedDomain(),HASH);
         var claim=imports.claim(binding,HASH).orElseThrow();
         var connector=new ElmoConnector(binding,request->{
@@ -134,13 +225,22 @@ class ElmoGeoSamplePostgresTest {
             if(request.endpoint()==ElmoConnector.Endpoint.RUN){
                 body=body.replace(ElmoWorkflowFixture.runId().toString(),providerRun.toString());
                 if(!mention)body=body.replace("\"brandMentioned\":true","\"brandMentioned\":false").replace("https://example.com/a?secret","https://other.invalid/a?secret").replace("\"domain\":\"example.com\"","\"domain\":\"other.invalid\"");
-                if(!mention&&text)body=body.replace("2026-12-22T12:00:00Z","2026-12-22T12:00:00.000000999Z");
+                if(observed!=null)body=body.replace("2026-12-22T12:00:00Z",observed).replace("\"model\":\"chatgpt\"","\"model\":\""+model+"\"");
+                else if(!mention&&text)body=body.replace("2026-12-22T12:00:00Z","2026-12-22T12:00:00.000000999Z");
                 if(!text)body=body.replace("\"SECRET_ANSWER\"","null");
             }
             byte[] raw=body.getBytes(StandardCharsets.UTF_8);Instant fetched=Instant.now().truncatedTo(ChronoUnit.MICROS);
             assertTrue(imports.completeRead(claim,intent.intentId(),binding,HASH,"COMPLETE",FixtureRegistry.sha(raw),raw.length,fetched));return new ElmoConnector.Reply(200,"application/json",null,raw,fetched);
         },Clock.systemUTC());
         var receipt=connector.importExisting(new ElmoConnector.Request(ws,p,binding.connectorId(),queued.id(),providerRun));
+        if(contradictory){
+            // Exact archived V016/V031 allowed positive chars with empty SHA; new comparison must reject
+            // this internally inconsistent metadata without changing the historical sample API.
+            var mapper=json.copy().findAndRegisterModules().disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+            var modified=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.valueToTree(receipt);
+            ((com.fasterxml.jackson.databind.node.ObjectNode)modified.path("observation")).put("answerSha256",FixtureRegistry.sha(new byte[0]));
+            try{receipt=mapper.treeToValue(modified,ElmoConnector.Receipt.class);}catch(Exception ex){throw new AssertionError(ex);}
+        }
         assertTrue(imports.finish(claim,binding,HASH,receipt));return queued.id();
     }
     private void geoContext(){runtime.queryForObject("SELECT set_config('adops.geo_actor',?,true)",String.class,ACTOR);try{runtime.queryForObject("SELECT set_config('adops.geo_binding',?,true)",String.class,json.writeValueAsString(current));}catch(Exception e){throw new AssertionError(e);}}

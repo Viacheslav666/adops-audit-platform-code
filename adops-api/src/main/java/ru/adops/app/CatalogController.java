@@ -50,12 +50,12 @@ class CatalogController {
     }
     static EvaluationPathsV2 evaluationPathsV2(CatalogSnapshot catalog,List<String> liveRuleIds,List<String> storedRuleIds) {
         var v1=evaluationPaths(catalog,liveRuleIds,storedRuleIds);
-        var geo=List.of("M-V1");
+        var geo=List.of("M-V1",ElmoGeoModelComparison.RULE);
         if(!catalog.rules().stream().map(r->r.id()).collect(Collectors.toSet()).containsAll(geo))
             throw new IllegalStateException("GEO evaluation paths outside current catalog");
         var union=new TreeSet<String>(v1.supportedEvaluationPaths());union.addAll(geo);
         return new EvaluationPathsV2(EVALUATION_PATHS_V2,v1.catalogVersionId(),v1.totalRules(),List.copyOf(union),union.size(),
-            new LiveHttpPaths(LiveV6Policy.REVISION,v1.liveHttp().ruleIds(),true),new StoredImportPaths(StoredImportEvaluator.REVISION_V18,v1.storedImport().ruleIds(),true),new StoredGeoSamplePaths(ElmoLocalGeoSample.REVISION,geo,true,false),false);
+            new LiveHttpPaths(LiveV6Policy.REVISION,v1.liveHttp().ruleIds(),true),new StoredImportPaths(StoredImportEvaluator.REVISION_V18,v1.storedImport().ruleIds(),true),new StoredGeoSamplePaths(ElmoGeoModelComparison.CAPABILITY_REVISION,geo,true,false),false);
     }
     @GetMapping("/api/v1/me")
     Map<String,Object> me(Authentication auth) {

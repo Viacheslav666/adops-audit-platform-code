@@ -369,6 +369,10 @@ jobs:
         env:
           ADOPS_DASHBOARD_GEO_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s5d_dashboard_geo.py
+      - name: S6u retained same-day GEO model-label comparison through local API (synthetic fixture only)
+        env:
+          ADOPS_GEO_MODEL_COMPARISON_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6u_geo_model_comparison.py
       - name: S5a dev session logout and expiry browser smoke
         run: python scripts/browser_smoke_s5a_session.py
       - name: Remove isolated fixture stack and data

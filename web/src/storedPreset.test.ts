@@ -5,13 +5,13 @@ import {parseEvaluationPathsV2} from './evaluationPathsV2';
 import {v6RuleIds} from './liveAiRobotsPolicy';
 import {supportedStoredRulesV18,planRequest,evaluatorForPlan,supportedForPlan,type SourceSelection} from './storedImport';
 import {buildStoredPreset,currentStoredPaths,presetSections,presetAdvisory,presetCommitment,F17_BLOCKER,CANONRY_BLOCKER,type PresetCapability,type PresetSelector,type PresetTransitions} from './storedPreset';
-const stored:string[]=[...supportedStoredRulesV18].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1'].sort();
+const stored:string[]=[...supportedStoredRulesV18].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1','N-49'].sort();
 const known=[...union,...Array.from({length:184-union.length},(_,i)=>'X-'+(1000+i))];
 // All test sections/titles synthetic, not a catalog export. Literal ALL is a distinct section.
 const catalog=parseCatalog({...catalogFixture,rules:catalogFixture.rules.map((r,i)=>({...r,id:known[i]!,section:i%3===0?'ALL':i%3===1?'Synthetic alpha':'Synthetic beta',title:'Synthetic '+(i+1)}))});
 const value=parseEvaluationPathsV2({catalogVersionId:catalog.version,totalRules:184,supportedEvaluationPaths:union,supportedEvaluationPathCount:union.length,
  liveHttp:{revision:'live-http-audit-v6',ruleIds:live,requiresExplicitEnablement:true},storedImport:{revision:'stored-import-evaluator-v18',ruleIds:stored,requiresStoredEvidence:true},fullRuleCompletionAssumed:false,contractRevision:'evaluation-paths-v2',
- storedGeoSample:{revision:'elmo-local-observed-sample-v1',ruleIds:['M-V1'],requiresStoredEvidence:true,authorizesMetricPass:false}},catalog);
+ storedGeoSample:{revision:'elmo-local-observed-sample-v2',ruleIds:['M-V1','N-49'],requiresStoredEvidence:true,authorizesMetricPass:false}},catalog);
 const paths:PresetCapability={kind:'ready',value,catalog,generation:1};
 const empty:PresetTransitions={elmoChoice:'',elmoManual:'',leaderHashes:'',canonryChoice:'',canonryManual:''};
 const all:PresetSelector={section:{kind:'all'},mode:'ALL',strategy:'ALL_MATCHING'};
@@ -36,7 +36,7 @@ describe('UI10 exact catalog-driven additive preset, advisory only',()=>{
   const included=known.filter(id=>stored.includes(id)),excluded=known.filter(id=>!stored.includes(id));
   expect(p.matchedSupportedIds).toEqual(included);expect(p.matchedUnsupportedIds).toEqual(excluded);
   expect(p.includedIds).toEqual(included);expect(p.excludedIds).toEqual(excluded);expect(p.nextIds).toEqual([...existing,...included]);expect(p.canApply).toBe(true);
-  expect(p.excludedIds).toContain('M-V1');expect(p.nextIds).toContain('M-V1');
+  expect(p.excludedIds).toContain('M-V1');expect(p.excludedIds).toContain('N-49');expect(p.nextIds).toContain('M-V1');
   const noOp=buildStoredPreset(catalog,paths,{...all,strategy:'STORED_PATH_ONLY'},included,empty);
   expect(noOp.additionIds).toEqual([]);expect(noOp.nextIds).toEqual(included);expect(noOp.canApply).toBe(false)
  });

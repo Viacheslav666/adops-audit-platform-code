@@ -22,6 +22,7 @@ final class ElmoGeoSampleService {
     }
     JsonNode history(UUID ws,UUID p,Authentication auth){return repo.history(ws,p,actor(auth));}
     JsonNode detail(UUID ws,UUID p,Authentication auth,UUID sampleId){return repo.detail(ws,p,actor(auth),sampleId);}
+    JsonNode compare(UUID ws,UUID p,Authentication auth,UUID sampleId,ElmoGeoModelComparison.Selection selection){return repo.compare(ws,p,actor(auth),sampleId,selection);}
     private static String actor(Authentication auth){
         if(auth==null||!auth.isAuthenticated()||auth instanceof AnonymousAuthenticationToken||auth.getName()==null||auth.getName().isBlank())
             throw new PlanOnlyProblem(HttpStatus.UNAUTHORIZED,"GEO_SAMPLE_AUTH_REQUIRED","Stored GEO sample unavailable or rejected");

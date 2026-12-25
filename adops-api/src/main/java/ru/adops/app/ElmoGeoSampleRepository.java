@@ -122,6 +122,25 @@ class ElmoGeoSampleRepository {
     JsonNode history(UUID ws,UUID p,String actor){return in(ws,()->{member(ws,p,actor,false);var out=json.createObjectNode();out.put("total",count("SELECT count(*)::int FROM s6_geo_sample WHERE workspace_id=? AND project_id=?",ws,p));var items=out.putArray("items");for(var r:db.query("SELECT "+SAMPLE_SUMMARY_COLUMNS+" FROM s6_geo_sample WHERE workspace_id=? AND project_id=? ORDER BY created_at DESC,id LIMIT 100",this::mapSample,ws,p))items.add(summary(r,false));return out;});}
     JsonNode detail(UUID ws,UUID p,String actor,UUID sampleId){return in(ws,()->{member(ws,p,actor,false);return summary(requiredSample(ws,p,sampleId),true);});}
 
+    JsonNode compare(UUID ws,UUID p,String actor,UUID sampleId,ElmoGeoModelComparison.Selection selection){
+        return in(ws,()->{
+            member(ws,p,actor,false);
+            final String raw;
+            try{raw=db.queryForObject("SELECT s6u_geo_comparison_proof(?,?,?,?::jsonb)::text",String.class,ws,p,sampleId,selection.json().toString());}
+            catch(DataAccessException e){
+                for(Throwable x=e;x!=null;x=x.getCause())if(x instanceof SQLException sql){
+                    String state=sql.getSQLState();
+                    if("P0002".equals(state))throw bad(404,"GEO_SAMPLE_NOT_FOUND");
+                    if("22023".equals(state))throw bad(400,"INVALID_GEO_COMPARISON_SELECTION");
+                    if("XX000".equals(state))throw bad(500,"INVALID_STORED_GEO_COMPARISON_SOURCE");
+                }
+                throw bad(503,"SERVICE_UNAVAILABLE");
+            }
+            try{return ElmoGeoModelComparison.verify(ws,p,sampleId,selection,json.readTree(raw));}
+            catch(Exception e){throw bad(500,"INVALID_STORED_GEO_COMPARISON_SOURCE");}
+        });
+    }
+
     private List<StoredSource> sources(Plan p){
         var b=p.binding();var ids=p.cells().stream().flatMap(c->c.selectedImportIds().stream()).toList();
         if(ids.isEmpty()||ids.size()>120)throw bad(400,"INVALID_SELECTION");

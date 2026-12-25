@@ -75,8 +75,8 @@ def validate_runtime_catalog(catalog,paths):
     assert paths["catalogVersionId"]==catalog_version and paths["totalRules"]==184
     stored=paths["storedImport"]["ruleIds"];assert paths["storedImport"]["revision"]=="stored-import-evaluator-v18"
     assert len(stored)==len(set(stored))==51 and set(stored)<=set(ids)
-    assert len(paths["liveHttp"]["ruleIds"])==38 and paths["storedGeoSample"]["ruleIds"]==["M-V1"]
-    assert paths["supportedEvaluationPathCount"]==90 and paths["fullRuleCompletionAssumed"] is False
+    assert len(paths["liveHttp"]["ruleIds"])==38 and paths["storedGeoSample"]["ruleIds"]==["M-V1","N-49"]
+    assert paths["supportedEvaluationPathCount"]==91 and paths["fullRuleCompletionAssumed"] is False
     assert {"M-07","M-X8","M-31","F-17","M-76","M-65"}<=set(stored)
     return rules,set(stored)
 
@@ -110,7 +110,7 @@ with sync_playwright() as pw:
         page.locator("button[type=submit]").click()
         expect(page.get_by_text("Версия каталога: "+catalog_version,exact=True)).to_be_visible(timeout=20000)
         allow_login=False
-        expect(page.get_by_text("Реализован путь оценки: 90 из 184",exact=True)).to_be_visible(timeout=20000)
+        expect(page.get_by_text("Реализован путь оценки: 91 из 184",exact=True)).to_be_visible(timeout=20000)
         page.get_by_role("combobox",name="Рабочая область",exact=True).select_option(value=workspace)
         selector=page.get_by_role("combobox",name="Проект",exact=True)
         options=selector.locator("option").filter(has_text=re.compile(r"^UI-S6s-\d+ · версия 2$"))
