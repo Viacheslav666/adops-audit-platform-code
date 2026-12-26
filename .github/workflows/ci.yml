@@ -38,6 +38,8 @@ jobs:
         run: node --experimental-vm-modules scripts/check_pinned_elmo_agent_readiness_fixture.mjs
       - name: Validate offline masked saved Elmo Agent Readiness adapter (fixture only)
         run: python -m unittest discover -s scripts -p "test_normalize_saved_elmo_agent_readiness.py"
+      - name: Validate explicit synthetic Elmo Agent Readiness witness derivatives (fixture only)
+        run: python -m unittest discover -s scripts -p "test_synthetic_elmo_agent_readiness_fixture.py"
       - name: Validate explicit synthetic Canonry traffic witness derivatives (fixture only)
         run: python -m unittest discover -s scripts -p "test_synthetic_canonry_traffic_fixture.py"
 
@@ -365,6 +367,10 @@ jobs:
         env:
           ADOPS_CANONRY_TRAFFIC_EVENTS_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6t_canonry_traffic_events.py
+      - name: S6v retained Elmo Agent Readiness page references through local API (synthetic fixture only)
+        env:
+          ADOPS_ELMO_AGENT_READINESS_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6v_elmo_agent_readiness.py
       - name: S5e guided stored rule preset through local UI (synthetic fixture only)
         env:
           ADOPS_STORED_RULE_PRESET_UI_SMOKE: fixture

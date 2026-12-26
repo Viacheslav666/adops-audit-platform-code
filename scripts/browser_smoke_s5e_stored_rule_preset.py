@@ -73,11 +73,11 @@ def validate_runtime_catalog(catalog,paths):
     assert all(rule_re.fullmatch(rid) for rid in ids)
     assert all(isinstance(r["section"],str) and r["section"].strip() and r["mode"] in ("AUTO","PARTIAL","MANUAL","UNCLASSIFIED") for r in rules)
     assert paths["catalogVersionId"]==catalog_version and paths["totalRules"]==184
-    stored=paths["storedImport"]["ruleIds"];assert paths["storedImport"]["revision"]=="stored-import-evaluator-v18"
-    assert len(stored)==len(set(stored))==51 and set(stored)<=set(ids)
+    stored=paths["storedImport"]["ruleIds"];assert paths["storedImport"]["revision"]=="stored-import-evaluator-v19"
+    assert len(stored)==len(set(stored))==52 and set(stored)<=set(ids)
     assert len(paths["liveHttp"]["ruleIds"])==38 and paths["storedGeoSample"]["ruleIds"]==["M-V1","N-49"]
-    assert paths["supportedEvaluationPathCount"]==91 and paths["fullRuleCompletionAssumed"] is False
-    assert {"M-07","M-X8","M-31","F-17","M-76","M-65"}<=set(stored)
+    assert paths["supportedEvaluationPathCount"]==92 and paths["fullRuleCompletionAssumed"] is False
+    assert {"M-07","M-X8","M-31","F-17","M-76","M-65","M-66"}<=set(stored)
     return rules,set(stored)
 
 with sync_playwright() as pw:
@@ -110,7 +110,7 @@ with sync_playwright() as pw:
         page.locator("button[type=submit]").click()
         expect(page.get_by_text("Версия каталога: "+catalog_version,exact=True)).to_be_visible(timeout=20000)
         allow_login=False
-        expect(page.get_by_text("Реализован путь оценки: 91 из 184",exact=True)).to_be_visible(timeout=20000)
+        expect(page.get_by_text("Реализован путь оценки: 92 из 184",exact=True)).to_be_visible(timeout=20000)
         page.get_by_role("combobox",name="Рабочая область",exact=True).select_option(value=workspace)
         selector=page.get_by_role("combobox",name="Проект",exact=True)
         options=selector.locator("option").filter(has_text=re.compile(r"^UI-S6s-\d+ · версия 2$"))
@@ -203,7 +203,7 @@ with sync_playwright() as pw:
                     expect(listing).to_have_count(0)
             advisory=preview.get_by_role("region",name="Предварительная совместимость набора",exact=True)
             expect(advisory).to_be_visible()
-            expect(advisory.get_by_text("Предполагаемая ревизия оценщика: "+("stored-import-evaluator-v18" if "M-65" in expected["Итоговый набор"] else "stored-import-evaluator-v17"),exact=True)).to_be_visible()
+            expect(advisory.get_by_text("Предполагаемая ревизия оценщика: "+("stored-import-evaluator-v19" if "M-66" in expected["Итоговый набор"] else "stored-import-evaluator-v18" if "M-65" in expected["Итоговый набор"] else "stored-import-evaluator-v17"),exact=True)).to_be_visible()
             admitted_by_revision=[]
             for title in ("Поддерживает предполагаемая ревизия","Не поддерживает предполагаемая ревизия"):
                 summary=advisory.get_by_text(re.compile(r"^"+re.escape(title)+r": \d+$"))

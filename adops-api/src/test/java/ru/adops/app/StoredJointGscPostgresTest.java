@@ -622,6 +622,37 @@ class StoredJointGscPostgresTest {
         var priorV17Evidence=stored.evidence(ws,p,VIEWER,v17Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
         var retainedV18Old=stored.evidence(ws,p,VIEWER,v18Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"CANONRY_TRAFFIC_EVENTS_OWNER".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
         assertEquals(priorV17Evidence,retainedV18Old);
+
+        // V19 adds committed test-only retimed masked Elmo readiness to the entire V18 lineage.
+        UUID readiness=StagingDatabaseRolesPostgresTest.seedV056Readiness(db.getDataSource(),ws,p,cfg,OWNER,"fresh");
+        var v19Sources=new ArrayList<>(v18Sources);v19Sources.add(sel("ELMO_AGENT_READINESS_OWNER",readiness));
+        var v19Rules=new ArrayList<>(v18Rules);v19Rules.add("M-66");
+        var v19=stored.createPlan(ws,p,OWNER,cfg,CAT,v19Rules,v19Sources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v19",v19.evaluatorRevision());
+        assertEquals("stored-import-evaluator-v18",scoped(ws,()->db.queryForObject("SELECT s6v_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v19.planId())));
+        assertEquals("stored-import-evaluator-v17",scoped(ws,()->db.queryForObject("SELECT s6t_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v19.planId())));
+        assertEquals("stored-import-evaluator-v16",scoped(ws,()->db.queryForObject("SELECT s6s_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v19.planId())));
+        assertEquals("stored-import-evaluator-v15",scoped(ws,()->db.queryForObject("SELECT s6r_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v19.planId())));
+        assertEquals("stored-import-evaluator-v13",scoped(ws,()->db.queryForObject("SELECT s6p_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v19.planId())));
+        assertEquals("stored-import-evaluator-v12",scoped(ws,()->db.queryForObject("SELECT s6p_browser_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v19.planId())));
+        assertEquals("stored-import-evaluator-v10",scoped(ws,()->db.queryForObject("SELECT s6m_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v19.planId())));
+        assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v19.planId())));
+        String v19Key=key();var v19Run=stored.launch(ws,p,OWNER,v19.planId(),v19.planHash(),v19Key,evaluator::evaluate);
+        assertEquals(Boolean.TRUE,scoped(ws,()->db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,v19Run.runId())));
+        var v19Rows=rules(v19Run.runId());assertEquals(new HashSet<>(v19Rules),v19Rows.keySet());
+        var readinessResult=v19Rows.get("M-66");assertEquals("PARTIAL",readinessResult.verdict());assertEquals(2,readinessResult.matchedEvidenceCount());assertEquals(0,readinessResult.omittedEvidenceCount());assertEquals(List.of("RETAINED_ELMO_AGENT_READINESS_PAGE_CANDIDATE"),readinessResult.reasonCodes());assertFalse(readinessResult.authorizesMetricPass());
+        for(String rule:v18Rules){
+            var before=v18Rows.get(rule);var after=v19Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.reasonCodes(),after.reasonCodes(),rule);assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var priorV18Evidence=stored.evidence(ws,p,VIEWER,v18Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
+        var retainedV19Old=stored.evidence(ws,p,VIEWER,v19Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).filter(e->!"ELMO_AGENT_READINESS_OWNER".equals(e.path("source").asText())).collect(java.util.stream.Collectors.toSet());
+        assertEquals(priorV18Evidence,retainedV19Old);
+        assertEquals(v19Run.runId(),stored.launch(ws,p,OWNER,v19.planId(),v19.planHash(),v19Key,(a,b)->{throw new AssertionError("V19 replay must not reevaluate");}).runId());
         assertEquals(v18Run.runId(),stored.launch(ws,p,OWNER,v18.planId(),v18.planHash(),v18Key,(a,b)->{throw new AssertionError("V18 replay must not reevaluate");}).runId());
         assertEquals(v13Run.runId(),stored.launch(ws,p,OWNER,v13.planId(),v13.planHash(),v13Key,(a,b)->{throw new AssertionError("V13 replay must not reevaluate");}).runId());
 
