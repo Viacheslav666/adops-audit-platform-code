@@ -171,7 +171,9 @@ with sync_playwright() as pw:
             expect(result).to_have_count(0);assert len(comparisons)==before and len([x for x in reads if x==sample_path])==n
             with page.expect_response(lambda r:r.url==base+sample_path and r.request.method=="GET",timeout=30000) as detail_response:open_sample.click()
             assert detail_response.value.status==200 and detail_response.value.json()==details[key]
-            expect(panel.get_by_text("Закреплённая GEO-выборка проверена: "+sid,exact=True)).to_be_visible(timeout=20000)
+            src=details[key]["result"];selected_cfg=src["binding"]["configVersionId"]
+            historical=" (историческая)" if selected_cfg!=(cfg if setup else new_cfg) else ""
+            expect(panel.get_by_text(f"Закреплённая GEO-выборка проверена: {sid}. Заявленное окно UTC {src['windowStart']} — {src['windowEnd']}. Конфигурация {selected_cfg}{historical}.",exact=True)).to_be_visible(timeout=20000)
             expect(pair).to_have_value("");expect(day_field).to_have_value("");expect(metric_field).to_have_value("");expect(compare_button).to_be_disabled()
             pair.select_option(pair_value);day_field.select_option(day);metric_field.select_option(metric);expect(compare_button).to_be_enabled()
             assert len(comparisons)==before
@@ -195,7 +197,7 @@ with sync_playwright() as pw:
                 expect(left.get_by_text("Выбрано в день: 3; подходящих: 2; неподходящих: 1.",exact=True)).to_be_visible()
                 expect(left.get_by_text("Заявленная положительная метка: 1; наблюдаемая доля: 1/2.",exact=True)).to_be_visible()
                 expect(right.get_by_text("Заявленная положительная метка: 3; наблюдаемая доля: 3/4.",exact=True)).to_be_visible()
-                expect(result.get_by_text("Абсолютное различие наблюдаемых долей: 2/8.",exact=True)).to_be_visible()
+                expect(result.get_by_text("Абсолютное различие наблюдаемых долей: 2/8. Не направление или оценка модели.",exact=True)).to_be_visible()
             else:
                 expect(result.get_by_text("Нет данных (NO_DATA)",exact=False)).to_be_visible()
                 expect(result.get_by_text("Нет подходящего набора для этого консервативного сравнения; это не негативный вывод о моделях и не доказательство отсутствия отличий.",exact=True)).to_be_visible()
