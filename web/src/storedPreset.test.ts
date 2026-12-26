@@ -3,14 +3,14 @@ import {catalogFixture} from './test-fixture';
 import {parseCatalog,type Catalog} from './model';
 import {parseEvaluationPathsV2} from './evaluationPathsV2';
 import {v6RuleIds} from './liveAiRobotsPolicy';
-import {supportedStoredRulesV20,planRequest,evaluatorForPlan,supportedForPlan,type SourceSelection} from './storedImport';
+import {supportedStoredRulesV21,planRequest,evaluatorForPlan,supportedForPlan,type SourceSelection} from './storedImport';
 import {buildStoredPreset,currentStoredPaths,presetSections,presetAdvisory,presetCommitment,F17_BLOCKER,CANONRY_BLOCKER,type PresetCapability,type PresetSelector,type PresetTransitions} from './storedPreset';
-const stored:string[]=[...supportedStoredRulesV20].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1','N-49'].sort();
+const stored:string[]=[...supportedStoredRulesV21].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1','N-49'].sort();
 const known=[...union,...Array.from({length:184-union.length},(_,i)=>'X-'+(1000+i))];
 // All test sections/titles synthetic, not a catalog export. Literal ALL is a distinct section.
 const catalog=parseCatalog({...catalogFixture,rules:catalogFixture.rules.map((r,i)=>({...r,id:known[i]!,section:i%3===0?'ALL':i%3===1?'Synthetic alpha':'Synthetic beta',title:'Synthetic '+(i+1)}))});
 const value=parseEvaluationPathsV2({catalogVersionId:catalog.version,totalRules:184,supportedEvaluationPaths:union,supportedEvaluationPathCount:union.length,
- liveHttp:{revision:'live-http-audit-v6',ruleIds:live,requiresExplicitEnablement:true},storedImport:{revision:'stored-import-evaluator-v20',ruleIds:stored,requiresStoredEvidence:true},fullRuleCompletionAssumed:false,contractRevision:'evaluation-paths-v2',
+ liveHttp:{revision:'live-http-audit-v6',ruleIds:live,requiresExplicitEnablement:true},storedImport:{revision:'stored-import-evaluator-v21',ruleIds:stored,requiresStoredEvidence:true},fullRuleCompletionAssumed:false,contractRevision:'evaluation-paths-v2',
  storedGeoSample:{revision:'elmo-local-observed-sample-v2',ruleIds:['M-V1','N-49'],requiresStoredEvidence:true,authorizesMetricPass:false}},catalog);
 const paths:PresetCapability={kind:'ready',value,catalog,generation:1};
 const empty:PresetTransitions={elmoChoice:'',elmoManual:'',leaderHashes:'',canonryChoice:'',canonryManual:''};
@@ -106,5 +106,13 @@ describe('UI10 exact catalog-driven additive preset, advisory only',()=>{
   const missing=presetAdvisory(none,['F-06'],ids=>planRequest(cfg,ids,none,30,[],known));expect(missing.revision).toBe('stored-import-evaluator-v20');expect(missing.requestFormed).toBe(false);
   const chosen=presetAdvisory([passages],['F-06'],ids=>planRequest(cfg,ids,[passages],30,[],known));expect(chosen.requestFormed).toBe(true);
   const state={choice:uuid,detailGeneration:'generation:1',verified:{source:'ELMO_ARTICLE_PASSAGES_OWNER',importId:uuid}};expect(presetCommitment(state)).not.toBe(presetCommitment({...state,detailGeneration:'generation:2'}));expect(presetCommitment(state)).not.toBe(presetCommitment({...state,verified:null}))
+ });
+ it('V21 capability adds only the rule, never the source; advisory remains unformed until explicit compatible source, detail generation changes commitment',()=>{
+  const existing=['M-07'],videoSelector:PresetSelector={section:{kind:'section',value:catalog.rules.find(r=>r.id==='M-68')!.section},mode:'ALL',strategy:'STORED_PATH_ONLY'},preview=buildStoredPreset(catalog,paths,videoSelector,existing,empty);
+  expect(preview.includedIds).toContain('M-68');expect(preview.previousIds).toEqual(existing);
+  const none:SourceSelection[]=[],video:SourceSelection={source:'HAR_VIDEO_RESPONSE_OWNER',importId:uuid};
+  const missing=presetAdvisory(none,['M-68'],ids=>planRequest(cfg,ids,none,30,[],known));expect(missing.revision).toBe('stored-import-evaluator-v21');expect(missing.requestFormed).toBe(false);
+  const chosen=presetAdvisory([video],['M-68'],ids=>planRequest(cfg,ids,[video],30,[],known));expect(chosen.requestFormed).toBe(true);
+  const state={choice:uuid,detailGeneration:'generation:1',verified:{source:'HAR_VIDEO_RESPONSE_OWNER',importId:uuid}};expect(presetCommitment(state)).not.toBe(presetCommitment({...state,detailGeneration:'generation:2'}));expect(presetCommitment(state)).not.toBe(presetCommitment({...state,verified:null}))
  });
 });
