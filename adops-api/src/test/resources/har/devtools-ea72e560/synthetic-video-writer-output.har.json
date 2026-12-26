@@ -1,0 +1,1103 @@
+{
+  "log": {
+    "version": "1.2",
+    "creator": {
+      "name": "WebInspector",
+      "version": "537.36"
+    },
+    "pages": [
+      {
+        "startedDateTime": "2026-01-01T00:00:00.001Z",
+        "id": "page_1",
+        "title": "https://example.com/fixture",
+        "pageTimings": {
+          "onContentLoad": 400.00009536743164,
+          "onLoad": 500
+        }
+      }
+    ],
+    "entries": [
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-unassociated.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2025-12-31T23:59:59.990Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        }
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "document",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "text/html"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.000Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-404.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.010Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-410.webm",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 410,
+          "statusText": "Gone",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "x-unknown"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.020Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-html.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "text/html"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.030Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-json.ogg",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "application/json"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.040Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-ok.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.050Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "image",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-image.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.060Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-unselected.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.070Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-status-zero.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 0,
+          "statusText": "",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.080Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-cache.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": 0,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.090Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "_fromCache": "memory",
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-sw.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": true
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.100Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-error.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": "synthetic-failure",
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.110Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-query.mp4?synthetic=1",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.120Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-redirect.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 302,
+          "statusText": "",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "/fixture-video-ok.mp4",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.130Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-403.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 403,
+          "statusText": "",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.140Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-429.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 429,
+          "statusText": "",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.150Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-octet.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "application/octet-stream"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.160Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-other-mime.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/webm"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.170Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "synthetic-unknown",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-type-unknown.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "image/png"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.180Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-unknown-mime.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "application/x-synthetic"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.190Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.org/fixture-video-third-party.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.200Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "POST",
+          "url": "https://example.com/fixture-video-method.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 404,
+          "statusText": "Not Found",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.210Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      }
+    ]
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "log": {
+    "version": "1.2",
+    "creator": {
+      "name": "WebInspector",
+      "version": "537.36"
+    },
+    "pages": [
+      {
+        "startedDateTime": "2026-01-01T00:00:00.001Z",
+        "id": "page_1",
+        "title": "https://example.com/fixture",
+        "pageTimings": {
+          "onContentLoad": 400.00009536743164,
+          "onLoad": 500
+        }
+      }
+    ],
+    "entries": [
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "document",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "text/html"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.000Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      },
+      {
+        "_initiator": null,
+        "_priority": null,
+        "_resourceType": "media",
+        "cache": {},
+        "request": {
+          "method": "GET",
+          "url": "https://example.com/fixture-video-ok.mp4",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "queryString": [],
+          "cookies": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": 200,
+          "statusText": "OK",
+          "httpVersion": "HTTP/2",
+          "headers": [],
+          "cookies": [],
+          "content": {
+            "size": 0,
+            "mimeType": "video/mp4"
+          },
+          "redirectURL": "",
+          "headersSize": -1,
+          "bodySize": -1,
+          "_transferSize": 0,
+          "_error": null,
+          "_fetchedViaServiceWorker": false
+        },
+        "serverIPAddress": "",
+        "startedDateTime": "2026-01-01T00:00:00.050Z",
+        "time": 30.99989891052246,
+        "timings": {
+          "blocked": 0.9999275207519531,
+          "dns": -1,
+          "ssl": -1,
+          "connect": -1,
+          "send": 0,
+          "wait": 19.999980926513672,
+          "receive": 9.999990463256836,
+          "_blocked_queueing": 0.9999275207519531
+        },
+        "pageref": "page_1"
+      }
+    ]
+  }
+}
