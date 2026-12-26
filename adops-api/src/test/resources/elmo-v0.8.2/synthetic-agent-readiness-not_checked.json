@@ -1,0 +1,333 @@
+{
+  "schemaVersion": 1,
+  "auditedAt": "2026-01-02T11:00:00.000Z",
+  "userAgent": "ElmoBot/1.0 (+https://www.elmohq.com/docs/user-guide/agent-readiness-audit#elmobot)",
+  "hosts": [
+    {
+      "host": "example.com",
+      "outcome": "site",
+      "finalOrigin": "https://example.com",
+      "hops": []
+    }
+  ],
+  "sites": [
+    {
+      "origin": "https://example.com",
+      "aliases": [],
+      "pages": [
+        "https://example.com/",
+        "https://example.com/synthetic-one",
+        "https://example.com/synthetic-two"
+      ],
+      "checks": [
+        {
+          "id": "robots-valid",
+          "group": "reach",
+          "title": "robots.txt",
+          "status": "fail",
+          "evidence": "There is no robots.txt (HTTP 404).",
+          "fix": "Serve a plain-text /robots.txt (RFC 9309) with at least one User-agent group and a Sitemap line."
+        },
+        {
+          "id": "robots-ai-search",
+          "group": "reach",
+          "title": "AI Search Crawlers Allowed",
+          "status": "pass",
+          "evidence": "No robots.txt rules, so nothing blocks OAI-SearchBot, Claude-SearchBot, and PerplexityBot."
+        },
+        {
+          "id": "robots-ai-user",
+          "group": "reach",
+          "title": "AI User Agents Allowed",
+          "status": "pass",
+          "evidence": "No robots.txt rules, so nothing blocks ChatGPT-User, Claude-User, and Perplexity-User."
+        },
+        {
+          "id": "robots-ai-training",
+          "group": "reach",
+          "title": "AI Training Crawlers",
+          "status": "info",
+          "evidence": "No robots.txt rules, so nothing blocks GPTBot, ClaudeBot, Google-Extended, and CCBot.",
+          "fix": "Decide deliberately whether GPTBot, ClaudeBot, Google-Extended, and CCBot may use your content for training, and say so in robots.txt."
+        },
+        {
+          "id": "content-signals",
+          "group": "reach",
+          "title": "Content Signals",
+          "status": "warn",
+          "evidence": "No robots.txt, so there's nowhere to declare Content Signals.",
+          "fix": "Add a Content-Signal line to robots.txt (for example `Content-Signal: search=yes, ai-input=yes, ai-train=no`) to state how AI systems may use your content."
+        },
+        {
+          "id": "bot-reachability",
+          "group": "reach",
+          "title": "Reachable by AI Agents",
+          "status": "pass",
+          "evidence": "The homepage loads for ChatGPT-User, OAI-SearchBot, Claude-User, and PerplexityBot. Sent with each bot's user agent from Elmo's address, so sites that verify bots by IP may treat the real bots differently."
+        },
+        {
+          "id": "noindex",
+          "group": "reach",
+          "title": "Pages Not Hidden From Search",
+          "status": "pass",
+          "evidence": "No sampled page is marked noindex (3 pages checked)."
+        },
+        {
+          "id": "snippet-directives",
+          "group": "reach",
+          "title": "Snippets Allowed",
+          "status": "pass",
+          "evidence": "No sampled page restricts snippets (3 pages checked)."
+        },
+        {
+          "id": "content-public",
+          "group": "reach",
+          "title": "Content Without Signing In",
+          "status": "pass",
+          "evidence": "All 3 sampled pages are publicly readable."
+        },
+        {
+          "id": "redirect-hygiene",
+          "group": "reach",
+          "title": "Clean Redirects",
+          "status": "pass",
+          "evidence": "No meta-refresh, JavaScript redirects, or long chains across 3 pages."
+        },
+        {
+          "id": "not-found",
+          "group": "reach",
+          "title": "Real 404 Pages",
+          "status": "pass",
+          "evidence": "A missing page returns HTTP 404 with a plain-text or markdown body."
+        },
+        {
+          "id": "content-no-js",
+          "group": "read",
+          "title": "Content Without JavaScript",
+          "status": "not_checked",
+          "evidence": "Couldn't check page content: it was not fetched."
+        },
+        {
+          "id": "page-token-budget",
+          "group": "read",
+          "title": "Page Size for Agents",
+          "status": "not_checked",
+          "evidence": "Couldn't check page size: it was not fetched."
+        },
+        {
+          "id": "markdown-accept",
+          "group": "read",
+          "title": "Markdown via Accept Header",
+          "status": "warn",
+          "evidence": "3 of 3 pages serve markdown when asked with `Accept: text/markdown`, but 3 omit `Vary: Accept`.",
+          "fix": "Return a markdown version of each page when a request sends `Accept: text/markdown`, with `Vary: Accept` so caches keep the two apart.",
+          "pages": [
+            "https://example.com/",
+            "https://example.com/synthetic-one",
+            "https://example.com/synthetic-two"
+          ]
+        },
+        {
+          "id": "markdown-suffix",
+          "group": "read",
+          "title": "Markdown at .md URLs",
+          "status": "fail",
+          "evidence": "No sampled page serves markdown at a `.md` URL (3 pages checked).",
+          "fix": "Serve each page's markdown at the same path with `.md` appended (and `/index.md` for the homepage)."
+        },
+        {
+          "id": "markdown-alternate",
+          "group": "read",
+          "title": "Markdown Alternate Link",
+          "status": "not_checked",
+          "evidence": "Couldn't check page markup: it was not fetched."
+        },
+        {
+          "id": "markdown-bot-ua",
+          "group": "read",
+          "title": "Markdown for AI User Agents",
+          "status": "pass",
+          "evidence": "ChatGPT-User, Claude-User get markdown."
+        },
+        {
+          "id": "markdown-quality",
+          "group": "read",
+          "title": "Markdown Quality",
+          "status": "warn",
+          "evidence": "3 of 3 markdown documents have no frontmatter.",
+          "fix": "Start markdown documents with a `---` frontmatter block (title, description, canonical URL, last updated) and close every code fence.",
+          "pages": [
+            "https://example.com/",
+            "https://example.com/synthetic-one",
+            "https://example.com/synthetic-two"
+          ]
+        },
+        {
+          "id": "llms-txt",
+          "group": "read",
+          "title": "llms.txt",
+          "status": "fail",
+          "evidence": "/llms.txt returned HTTP 404.",
+          "fix": "Publish /llms.txt as described at llmstxt.org: an H1 with the site name, a `>` summary, and sections of annotated markdown links."
+        },
+        {
+          "id": "llms-txt-links",
+          "group": "read",
+          "title": "llms.txt Links Resolve",
+          "status": "not_checked",
+          "evidence": "There's no llms.txt to check."
+        },
+        {
+          "id": "llms-full-txt",
+          "group": "read",
+          "title": "llms-full.txt",
+          "status": "warn",
+          "evidence": "/llms-full.txt returned HTTP 404.",
+          "fix": "Publish /llms-full.txt with the full text of your key pages or docs in one markdown file."
+        },
+        {
+          "id": "llms-txt-sections",
+          "group": "read",
+          "title": "Docs Section llms.txt",
+          "status": "not_checked",
+          "evidence": "No /docs section was found to check."
+        },
+        {
+          "id": "sitemap",
+          "group": "read",
+          "title": "Sitemap",
+          "status": "pass",
+          "evidence": "Valid sitemap at https://example.com/sitemap.xml with 3 entries read."
+        },
+        {
+          "id": "sitemap-lastmod",
+          "group": "read",
+          "title": "Sitemap Freshness Dates",
+          "status": "warn",
+          "evidence": "0% of 3 sitemap entries have a lastmod date.",
+          "fix": "Give every sitemap entry an accurate `<lastmod>`, so crawlers can find new and updated pages first."
+        },
+        {
+          "id": "link-headers",
+          "group": "read",
+          "title": "Discovery Link Headers",
+          "status": "warn",
+          "evidence": "The homepage sends no discovery Link header.",
+          "fix": "Add an HTTP Link header (RFC 8288) to the homepage pointing at your sitemap, llms.txt (`rel=\"describedby\"`), and markdown alternate."
+        },
+        {
+          "id": "agent-view",
+          "group": "read",
+          "title": "Agent View",
+          "status": "pass",
+          "evidence": "`?mode=agent` returns a leaner view than the homepage."
+        },
+        {
+          "id": "json-ld-organization",
+          "group": "understand",
+          "title": "Organization Structured Data",
+          "status": "not_checked",
+          "evidence": "Couldn't check the homepage: it was not fetched."
+        },
+        {
+          "id": "json-ld-sameas",
+          "group": "understand",
+          "title": "Entity Links (sameAs)",
+          "status": "not_checked",
+          "evidence": "Couldn't check the homepage: it was not fetched."
+        },
+        {
+          "id": "schema-breadth",
+          "group": "understand",
+          "title": "Page Structured Data",
+          "status": "not_checked",
+          "evidence": "Couldn't check page markup: it was not fetched."
+        },
+        {
+          "id": "metadata",
+          "group": "understand",
+          "title": "Page Metadata",
+          "status": "not_checked",
+          "evidence": "Couldn't check page markup: it was not fetched."
+        },
+        {
+          "id": "content-freshness",
+          "group": "understand",
+          "title": "Content Freshness",
+          "status": "not_checked",
+          "evidence": "Couldn't check page markup: it was not fetched."
+        },
+        {
+          "id": "citable-passages",
+          "group": "understand",
+          "title": "Quotable Passages",
+          "status": "not_checked",
+          "evidence": "No article pages were in the sample."
+        },
+        {
+          "id": "authorship",
+          "group": "understand",
+          "title": "Article Authors",
+          "status": "not_checked",
+          "evidence": "No article pages were in the sample."
+        },
+        {
+          "id": "trust-pages",
+          "group": "understand",
+          "title": "About, Contact, and Privacy Pages",
+          "status": "not_checked",
+          "evidence": "Couldn't check the homepage: it was not fetched."
+        },
+        {
+          "id": "pricing",
+          "group": "understand",
+          "title": "Pricing Page",
+          "status": "not_checked",
+          "evidence": "Couldn't check the homepage: it was not fetched."
+        },
+        {
+          "id": "document-structure",
+          "group": "understand",
+          "title": "Document Structure",
+          "status": "not_checked",
+          "evidence": "Couldn't check page markup: it was not fetched."
+        },
+        {
+          "id": "accessible-controls",
+          "group": "understand",
+          "title": "Accessible Controls",
+          "status": "not_checked",
+          "evidence": "Couldn't check page markup: it was not fetched."
+        },
+        {
+          "id": "hidden-instructions",
+          "group": "understand",
+          "title": "No Hidden Instructions to AI",
+          "status": "not_checked",
+          "evidence": "Couldn't check page markup: it was not fetched."
+        },
+        {
+          "id": "schema-feeds",
+          "group": "understand",
+          "title": "Schema Feeds (NLWeb)",
+          "status": "not_checked",
+          "evidence": "There's no robots.txt to check."
+        }
+      ],
+      "summary": {
+        "pass": 11,
+        "warn": 6,
+        "fail": 3,
+        "notChecked": 18
+      },
+      "blockedAudit": false,
+      "score": 70
+    }
+  ],
+  "score": 70,
+  "requests": {
+    "used": 19,
+    "limit": 75,
+    "budgetExhausted": false
+  }
+}
