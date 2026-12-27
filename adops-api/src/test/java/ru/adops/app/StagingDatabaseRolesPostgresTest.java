@@ -157,7 +157,7 @@ class StagingDatabaseRolesPostgresTest {
         seedV20BeforeV060(ownerSource);
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("61").load().migrate();
         seedV21BeforeV062(ownerSource);
-        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("62").load().migrate();
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("63").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
@@ -1104,7 +1104,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(61,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(62,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -2995,6 +2995,16 @@ class StagingDatabaseRolesPostgresTest {
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3_elmo_audit_manifest_preview FROM adops_gsc_fixture_worker");}
         owner.execute("REVOKE EXECUTE ON FUNCTION s3v_elmo_audit_manifest_import_proof(s3_elmo_audit_manifest_preview,s3_elmo_audit_manifest_import) FROM adops_runtime");
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3v_elmo_audit_manifest_import_proof(s3_elmo_audit_manifest_preview,s3_elmo_audit_manifest_import) TO adops_runtime");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3w_canonry_agent_journey_token(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3w_canonry_agent_journey_token(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3w_canonry_agent_journey_normalized_digest(jsonb) TO PUBLIC");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3w_canonry_agent_journey_normalized_digest(jsonb) FROM PUBLIC");}
+        owner.execute("GRANT UPDATE(receipt) ON s3_canonry_agent_journey_preview TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(receipt) ON s3_canonry_agent_journey_preview FROM adops_runtime");}
+        owner.execute("GRANT SELECT(receipt) ON s3_canonry_agent_journey_preview TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3_canonry_agent_journey_preview FROM adops_gsc_fixture_worker");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s3w_canonry_agent_journey_import_proof(s3_canonry_agent_journey_preview,s3_canonry_agent_journey_import) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3w_canonry_agent_journey_import_proof(s3_canonry_agent_journey_preview,s3_canonry_agent_journey_import) TO adops_runtime");}
         guard.verify();
     }
 
@@ -4534,4 +4544,204 @@ class StagingDatabaseRolesPostgresTest {
         guard.verify();
     }
 
+
+    private static final String JOURNEY_PREVIEW_SQL="INSERT INTO s3_canonry_agent_journey_preview(workspace_id,project_id,id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,created_by,receipt,expires_at,preview_hash,already_held_native_report,authorized_project_scope,no_personal_secrets_or_restricted_data,acknowledge_unverified_and_no_coverage) VALUES(?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?::jsonb,clock_timestamp(),?,true,true,true,true) RETURNING preview_hash";
+    private static final String JOURNEY_CONFIRM_SQL="INSERT INTO s3_canonry_agent_journey_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,preview_hash,created_by,confirm_import,idem_key,request_sha256) VALUES(?,?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?,true,?,?) RETURNING request_sha256";
+    private static final String JOURNEY_FILE_PROJECTION="(r-ARRAY['receiptId','workspaceId','projectId','configVersionId','catalogVersionId','source','sourceVersion','normalizerRevision','bindingRevision','sourceTrust','authorizesMetricPass','populationCoverageKnown','parsedAt','fileSha256','fileBytes','bindingSha256','declarationSha256','normalizedSha256'])||jsonb_build_object('schema','canonry-agent-journey-owner-file-v1')";
+    private static String journeyCanonical(com.fasterxml.jackson.databind.JsonNode r){
+        return runtime.queryForObject("SELECT s3w_canonry_agent_journey_canonical("+JOURNEY_FILE_PROJECTION+",'file') FROM (SELECT ?::jsonb AS r) x",String.class,r.toString());
+    }
+    private static com.fasterxml.jackson.databind.node.ObjectNode journeyRehash(com.fasterxml.jackson.databind.node.ObjectNode r,boolean file){
+        if(file){
+            String canonical=journeyCanonical(r);r.put("fileBytes",canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+            r.put("fileSha256",runtime.queryForObject("SELECT encode(sha256(convert_to(?,'UTF8')),'hex')",String.class,canonical));
+        }
+        r.put("bindingSha256",runtime.queryForObject("SELECT s3w_canonry_agent_journey_binding_digest(?::jsonb)",String.class,r.toString()));
+        r.put("declarationSha256",runtime.queryForObject("SELECT s3w_canonry_agent_journey_declaration_digest(?::jsonb,true,true,true,true)",String.class,r.toString()));
+        r.put("normalizedSha256",runtime.queryForObject("SELECT s3w_canonry_agent_journey_normalized_digest(?::jsonb)",String.class,r.toString()));return r;
+    }
+    private static String journeyPreview(UUID project,UUID config,String actor,com.fasterxml.jackson.databind.JsonNode r){
+        return in(ws1,()->runtime.queryForObject(JOURNEY_PREVIEW_SQL,String.class,ws1,project,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),actor,r.toString(),HASH));
+    }
+    private static String journeyConfirm(UUID project,UUID config,UUID imported,String actor,com.fasterxml.jackson.databind.JsonNode r,String previewHash,String key){
+        return in(ws1,()->runtime.queryForObject(JOURNEY_CONFIRM_SQL,String.class,ws1,project,imported,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),previewHash,actor,key,HASH));
+    }
+    
+
+    private static void journeyValidate(UUID project,UUID config,com.fasterxml.jackson.databind.JsonNode r){
+        in(ws1,()->runtime.queryForObject("SELECT true FROM (SELECT s3w_canonry_agent_journey_validate(?::jsonb,?,?,?,'2026-12-23-v1',?,s3w_canonry_agent_journey_origin_sha(?,?,?),clock_timestamp(),true,true,true,true)) q",Boolean.class,r.toString(),ws1,project,config,UUID.fromString(r.path("receiptId").asText()),ws1,project,config));
+    }
+    @Test void v063AgentJourneyIndependentSequenceAndImmutableScope()throws Exception{
+        var mapper=new ObjectMapper().findAndRegisterModules();UUID project=UUID.randomUUID(),config=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V063 pinned synthetic agent journey')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com:443/fixture\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        String viewer=principal(ISSUER,"v063-viewer-"+UUID.randomUUID()),secondOwner=principal(ISSUER,"v063-owner-"+UUID.randomUUID());provision(ws1,viewer,"VIEWER","");provision(ws1,secondOwner,"OWNER","");
+        var parsed=runtime.queryForObject("SELECT clock_timestamp()-interval '7200 seconds'",java.time.OffsetDateTime.class).toInstant();
+        byte[] raw=ru.adops.app.connector.canonry.CanonryAgentJourneyReportParserTest.fixtureBytes();
+        var binding=new ru.adops.app.connector.canonry.CanonryAgentJourneyReportParser.Binding(ws1,project,config,"2026-12-23-v1","https://example.com");
+        var receipt=ru.adops.app.connector.canonry.CanonryAgentJourneyReportParser.parse(binding,UUID.randomUUID(),parsed,raw);
+        com.fasterxml.jackson.databind.node.ObjectNode r=mapper.valueToTree(receipt);
+        assertEquals(new String(raw,java.nio.charset.StandardCharsets.US_ASCII),journeyCanonical(r));
+        assertEquals(35,r.size());assertEquals(4,r.path("reportedEventCount").asInt());assertEquals(2,r.path("reportedErrorCount").asInt());assertEquals(4,r.path("rows").size());
+        assertEquals(List.of(200,404,200,500),r.path("rows").findValues("reportedStatus").stream().map(com.fasterxml.jackson.databind.JsonNode::asInt).toList());
+        assertEquals(r.at("/rows/0/pathSha256"),r.at("/rows/2/pathSha256"));assertNotEquals(r.at("/rows/0/ordinal"),r.at("/rows/2/ordinal"));
+        assertEquals(r.path("reportedStartedAt"),r.at("/rows/0/observedAt"));assertEquals(r.path("reportedEndedAt"),r.at("/rows/3/observedAt"));
+        String originHash=in(ws1,()->runtime.queryForObject("SELECT s3w_canonry_agent_journey_origin_sha(?,?,?)",String.class,ws1,project,config));assertEquals(r.path("expectedOriginSha256").asText(),originHash);
+        // Actual sealed upstream synthetic producer bytes normalized offline; no native capture or target request.
+        assertThrows(DataAccessException.class,()->journeyPreview(project,config,viewer,r));
+        String hash=journeyPreview(project,config,principal,r);UUID preview=receipt.receiptId();
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3w_canonry_agent_journey_preview_proof(p) FROM s3_canonry_agent_journey_preview p WHERE id=?",Boolean.class,preview)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_agent_journey_preview WHERE id=?",Integer.class,preview)));
+        UUID imported=UUID.randomUUID();String key=UUID.randomUUID().toString();
+        assertEquals("P0635",state(assertThrows(DataAccessException.class,()->journeyConfirm(project,config,imported,principal,r,HASH,key))));
+        assertThrows(DataAccessException.class,()->journeyConfirm(project,config,imported,viewer,r,hash,key));
+        assertEquals("P0641",state(assertThrows(DataAccessException.class,()->journeyConfirm(project,config,imported,secondOwner,r,hash,key))));
+        String request=journeyConfirm(project,config,imported,principal,r,hash,key);assertNotNull(request);
+        String importProof="SELECT s3w_canonry_agent_journey_import_proof(p,i) FROM s3_canonry_agent_journey_import i JOIN s3_canonry_agent_journey_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?";
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject(importProof,Boolean.class,imported)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_agent_journey_import WHERE id=?",Integer.class,imported)));
+        assertEquals("P0640",state(assertThrows(DataAccessException.class,()->journeyConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0637",state(assertThrows(DataAccessException.class,()->journeyConfirm(project,config,UUID.randomUUID(),principal,r,hash,UUID.randomUUID().toString()))));
+        // Separate explicit source families may hold the same declared native SHA. This test-only typed collision
+        // does not claim matching raw native bytes, authenticity or automatic source reuse.
+        var traffic=ru.adops.app.connector.canonry.CanonryTrafficEventsReportParser.parse(new ru.adops.app.connector.canonry.CanonryTrafficEventsReportParser.Binding(ws1,project,config,"2026-12-23-v1","https://example.com"),UUID.randomUUID(),parsed,ru.adops.app.connector.canonry.CanonryTrafficEventsReportParserTest.fixtureBytes());
+        com.fasterxml.jackson.databind.node.ObjectNode sibling=mapper.valueToTree(traffic);
+        sibling.put("nativeFileSha256",r.path("nativeFileSha256").asText()).put("nativeFileBytes",r.path("nativeFileBytes").asInt());trafficRehash(sibling,true);
+        String siblingHash=trafficPreview(project,config,principal,sibling);UUID siblingId=UUID.randomUUID();assertNotNull(trafficConfirm(project,config,siblingId,principal,sibling,siblingHash,key));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_traffic_events_import WHERE project_id=? AND native_file_sha256=?",Integer.class,project,r.path("nativeFileSha256").asText())));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_agent_journey_import WHERE project_id=? AND native_file_sha256=?",Integer.class,project,r.path("nativeFileSha256").asText())));
+        // Independent source-only dedup by declared native SHA or same canonical file across actors.
+        var sameNative=r.deepCopy();sameNative.put("receiptId",UUID.randomUUID().toString());((com.fasterxml.jackson.databind.node.ObjectNode)sameNative.at("/rows/0")).put("reportedStatus",201);journeyRehash(sameNative,true);assertNotEquals(r.path("fileSha256"),sameNative.path("fileSha256"));
+        String sameNativeHash=journeyPreview(project,config,secondOwner,sameNative);
+        assertEquals("P0638",state(assertThrows(DataAccessException.class,()->journeyConfirm(project,config,UUID.randomUUID(),secondOwner,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+        var sameFile=r.deepCopy();sameFile.put("receiptId",UUID.randomUUID().toString());journeyRehash(sameFile,true);assertEquals(r.path("fileSha256"),sameFile.path("fileSha256"));
+        String sameFileHash=journeyPreview(project,config,principal,sameFile);
+        assertEquals("P0638",state(assertThrows(DataAccessException.class,()->journeyConfirm(project,config,UUID.randomUUID(),principal,sameFile,sameFileHash,UUID.randomUUID().toString()))));
+        // Forge canonical masked files and all dependent digests: independent DB semantic checks must reject.
+        String emptySha="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        for(String bad:List.of("EVENT_COUNT","EVENT_ZERO","ERROR_COUNT","ORDINAL","DUPLICATE_ORDINAL","ROW_ORDER","ROW_FLOAT","STATUS","STATUS_TYPE","METHOD","PATH_EMPTY_SHA","SOURCE_EMPTY_SHA","AGENT","CORRELATION","CORRELATION_BASIS","SOURCE_TYPE","WINDOW_REVERSED","WINDOW_CAP","ROW_BEFORE","ROW_AFTER","ROW_TIE","GAP_EXACT","START_MISMATCH","END_MISMATCH","REASON_ORDER","REASON_DUPLICATE","REASON_UNKNOWN","REASON_TYPE","NO_IP","TWO_IP","UNUSUAL_DOCUMENTED","TRUST_FAKE","TRUST_FORGED","VERIFICATION_FORGED","MANIFEST_EMPTY_SHA","MANIFEST_TYPE","NATIVE_PRECISION","NATIVE_YEAR","NATIVE_CALENDAR","NATIVE_EMPTY_SHA","RELEASE","WRONG_FILE_SHA","WRONG_FILE_BYTES","EXTRA_ROOT")){
+            var forged=r.deepCopy();forged.put("receiptId",UUID.randomUUID().toString());
+            var rows=(com.fasterxml.jackson.databind.node.ArrayNode)forged.path("rows");var row=(com.fasterxml.jackson.databind.node.ObjectNode)rows.get(0);var second=(com.fasterxml.jackson.databind.node.ObjectNode)rows.get(1);
+            switch(bad){
+                case "EVENT_COUNT" -> forged.put("reportedEventCount",5);
+                case "EVENT_ZERO" -> {forged.put("reportedEventCount",0).put("reportedErrorCount",0);rows.removeAll();}
+                case "ERROR_COUNT" -> forged.put("reportedErrorCount",1);
+                case "ORDINAL" -> row.put("ordinal",3);
+                case "DUPLICATE_ORDINAL" -> second.put("ordinal",1);
+                case "ROW_ORDER" -> {var before=rows.get(0).deepCopy();rows.set(0,rows.get(1));rows.set(1,before);}
+                case "ROW_FLOAT" -> row.put("ordinal",1.5);
+                case "STATUS" -> row.put("reportedStatus",600);
+                case "STATUS_TYPE" -> row.put("reportedStatus","200");
+                case "METHOD" -> row.put("reportedMethod","POST");
+                case "PATH_EMPTY_SHA" -> row.put("pathSha256",emptySha);
+                case "SOURCE_EMPTY_SHA" -> forged.put("declaredSourceSha256",emptySha);
+                case "AGENT" -> forged.put("reportedAgentId","other");
+                case "CORRELATION" -> forged.put("reportedCorrelation","unlinked");
+                case "CORRELATION_BASIS" -> forged.put("reportedCorrelationBasis","unlinked");
+                case "SOURCE_TYPE" -> forged.put("reportedSourceType","wordpress");
+                case "WINDOW_REVERSED" -> forged.put("windowEnd","2026-01-02T09:00:00.000000Z");
+                case "WINDOW_CAP" -> forged.put("windowEnd","2026-01-10T10:00:00.000000Z");
+                case "ROW_BEFORE" -> row.put("observedAt","2026-01-02T09:59:59.999000Z");
+                case "ROW_AFTER" -> row.put("observedAt","2026-01-02T11:00:00.001000Z");
+                case "ROW_TIE" -> second.put("observedAt",row.path("observedAt").asText());
+                case "GAP_EXACT" -> {second.put("observedAt","2026-01-02T10:30:00.000000Z");((com.fasterxml.jackson.databind.node.ObjectNode)rows.get(2)).put("observedAt","2026-01-02T10:31:00.000000Z");((com.fasterxml.jackson.databind.node.ObjectNode)rows.get(3)).put("observedAt","2026-01-02T10:32:00.000000Z");forged.put("reportedEndedAt","2026-01-02T10:32:00.000000Z");}
+                case "START_MISMATCH" -> forged.put("reportedStartedAt","2026-01-02T10:00:00.001000Z");
+                case "END_MISMATCH" -> forged.put("reportedEndedAt","2026-01-02T10:04:00.001000Z");
+                case "REASON_ORDER" -> row.putArray("reportedTrustReasons").add("documented-user-agent").add("ip-in-published-list");
+                case "REASON_DUPLICATE" -> row.putArray("reportedTrustReasons").add("ip-in-published-list").add("ip-in-published-list");
+                case "REASON_UNKNOWN" -> row.putArray("reportedTrustReasons").add("unknown");
+                case "REASON_TYPE" -> row.putArray("reportedTrustReasons").add(true);
+                case "NO_IP" -> row.putArray("reportedTrustReasons").add("documented-user-agent");
+                case "TWO_IP" -> row.putArray("reportedTrustReasons").add("ip-in-published-list").add("no-ip").add("documented-user-agent");
+                case "UNUSUAL_DOCUMENTED" -> row.putArray("reportedTrustReasons").add("unusual-user-agent").add("ip-in-published-list").add("documented-user-agent");
+                case "TRUST_FAKE" -> {row.put("reportedVerificationStatus","claimed_unverified").put("reportedTrust","unknown");row.putArray("reportedTrustReasons").add("scanner-path").add("no-ip");}
+                case "TRUST_FORGED" -> row.put("reportedTrust","likely_real");
+                case "VERIFICATION_FORGED" -> row.put("reportedVerificationStatus","claimed_unverified");
+                case "MANIFEST_EMPTY_SHA" -> row.put("verificationManifestSha256",emptySha);
+                case "MANIFEST_TYPE" -> row.put("verificationManifestSha256",true);
+                case "NATIVE_PRECISION" -> row.put("observedAt","2026-01-02T10:00:00.000001Z");
+                case "NATIVE_YEAR" -> forged.put("windowStart","1969-12-31T23:59:59.999000Z");
+                case "NATIVE_CALENDAR" -> forged.put("windowStart","2026-02-29T11:00:00.000000Z");
+                case "NATIVE_EMPTY_SHA" -> forged.put("nativeFileSha256",emptySha);
+                case "RELEASE" -> forged.put("nativeRelease","v7.200.1");
+                case "WRONG_FILE_SHA" -> forged.put("fileSha256","a".repeat(64));
+                case "WRONG_FILE_BYTES" -> forged.put("fileBytes",r.path("fileBytes").asInt()+1);
+                case "EXTRA_ROOT" -> forged.put("rawField","synthetic denied shape");
+                default -> throw new AssertionError(bad);
+            }
+            journeyRehash(forged,!Set.of("WRONG_FILE_SHA","WRONG_FILE_BYTES","EXTRA_ROOT").contains(bad));
+            assertEquals("P0642",state(assertThrows(DataAccessException.class,()->journeyPreview(project,config,principal,forged))),bad);
+        }
+        // Historical proof independently rejects a substituted frozen origin even when all typed and envelope digests are rehashed.
+        var forgedOrigin=r.deepCopy();forgedOrigin.put("expectedOriginSha256","a".repeat(64));journeyRehash(forgedOrigin,true);
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("""
+            WITH candidate AS (
+              SELECT jsonb_populate_record(p,jsonb_build_object('receipt',?::jsonb,'file_sha256',?::text,'binding_sha256',?::text,'declaration_sha256',?::text)) AS q
+              FROM s3_canonry_agent_journey_preview p WHERE id=?
+            ) SELECT s3w_canonry_agent_journey_preview_proof(jsonb_populate_record(q,jsonb_build_object('preview_hash',s3w_canonry_agent_journey_preview_digest(q)))) FROM candidate
+            """,Boolean.class,forgedOrigin.toString(),forgedOrigin.path("fileSha256").asText(),forgedOrigin.path("bindingSha256").asText(),forgedOrigin.path("declarationSha256").asText(),preview)))));
+        // Future report completion and future parser time independently fail against DB preview time.
+        for(String field:List.of("windowEnd","parsedAt")){
+            var future=r.deepCopy();future.put("receiptId",UUID.randomUUID().toString()).put(field,"2099-12-31T23:00:00.000000Z");
+            journeyRehash(future,field.equals("windowEnd"));assertEquals("P0642",state(assertThrows(DataAccessException.class,()->journeyPreview(project,config,principal,future))),field);
+        }
+        var origin=r.deepCopy();origin.put("receiptId",UUID.randomUUID().toString()).put("expectedOriginSha256","a".repeat(64));journeyRehash(origin,true);
+        assertEquals("P0634",state(assertThrows(DataAccessException.class,()->journeyPreview(project,config,principal,origin))));
+        // Exact sealed native ordinary/mixed masks: zero errors and null manifest are valid source-only.
+        for(String variant:List.of("ordinary","mixed")){
+            byte[] masked;try(var stream=getClass().getResourceAsStream("/canonry-v7.200.0/synthetic-agent-journey-"+variant+".masked.json")){assertNotNull(stream);masked=stream.readAllBytes();}
+            var variantReceipt=ru.adops.app.connector.canonry.CanonryAgentJourneyReportParser.parse(binding,UUID.randomUUID(),parsed,masked);
+            com.fasterxml.jackson.databind.node.ObjectNode v=mapper.valueToTree(variantReceipt);assertEquals(variant.equals("ordinary")?3:4,v.path("rows").size());assertEquals(variant.equals("ordinary")?0:2,v.path("reportedErrorCount").asInt());assertEquals(new String(masked,java.nio.charset.StandardCharsets.US_ASCII),journeyCanonical(v));
+            if(variant.equals("mixed"))assertTrue(v.at("/rows/1/verificationManifestSha256").isNull());journeyPreview(project,config,principal,v);
+        }
+        // Structural-only minimal and dense boundary fixtures, no matching native preimage claim.
+        var minimum=r.deepCopy();minimum.put("receiptId",UUID.randomUUID().toString()).put("nativeFileBytes",1).put("reportedEventCount",1).put("reportedErrorCount",0).put("windowStart","1970-01-01T00:00:00.000000Z").put("windowEnd","1970-01-01T00:00:00.001000Z").put("reportedStartedAt","1970-01-01T00:00:00.000000Z").put("reportedEndedAt","1970-01-01T00:00:00.000000Z");
+        var minRow=(com.fasterxml.jackson.databind.node.ObjectNode)r.at("/rows/0").deepCopy();minRow.put("observedAt","1970-01-01T00:00:00.000000Z").put("reportedStatus",100).put("reportedVerificationStatus","claimed_unverified").put("reportedTrust","unknown").putNull("verificationManifestSha256");minRow.putArray("reportedTrustReasons").add("no-ip");minimum.putArray("rows").add(minRow);
+        journeyRehash(minimum,true);assertEquals(1120,minimum.path("fileBytes").asInt());journeyValidate(project,config,minimum);
+        var dense=r.deepCopy();dense.put("receiptId",UUID.randomUUID().toString()).put("reportedEventCount",100).put("reportedErrorCount",0);
+        var inv=dense.putArray("rows");var original=(com.fasterxml.jackson.databind.node.ObjectNode)r.at("/rows/0");
+        var start=java.time.Instant.parse("2026-01-02T10:00:00Z");
+        var fmt=new java.time.format.DateTimeFormatterBuilder().appendInstant(6).toFormatter();
+        for(int oi=1;oi<=100;oi++){var entry=original.deepCopy();entry.put("ordinal",oi).put("observedAt",fmt.format(start.plusSeconds(oi-1)));inv.add(entry);}
+        dense.put("reportedEndedAt",fmt.format(start.plusSeconds(99)));journeyRehash(dense,true);journeyValidate(project,config,dense);
+        // Declared report end may occur after parsedAt as long as both independently precede actual preview creation.
+        var later=r.deepCopy();later.put("receiptId",UUID.randomUUID().toString());
+        var windowEnd=parsed.plusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);var windowStart=windowEnd.minusSeconds(3600);
+        for(int oi=0;oi<4;oi++)((com.fasterxml.jackson.databind.node.ObjectNode)later.path("rows").get(oi)).put("observedAt",fmt.format(windowStart.plusSeconds(oi*60L)));
+        later.put("windowStart",fmt.format(windowStart)).put("windowEnd",fmt.format(windowEnd)).put("reportedStartedAt",fmt.format(windowStart)).put("reportedEndedAt",fmt.format(windowStart.plusSeconds(180)));assertTrue(windowEnd.isAfter(parsed));journeyRehash(later,true);journeyValidate(project,config,later);
+        // Saturate rolling preview quota without confirming a duplicate.
+        for(int oi=0;oi<5;oi++){var extra=r.deepCopy();extra.put("receiptId",UUID.randomUUID().toString());journeyRehash(extra,true);journeyPreview(project,config,principal,extra);}
+        assertEquals(10,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_canonry_agent_journey_preview WHERE project_id=?",Integer.class,project)));
+        var capped=r.deepCopy();capped.put("receiptId",UUID.randomUUID().toString());journeyRehash(capped,true);
+        assertEquals("P0633",state(assertThrows(DataAccessException.class,()->journeyPreview(project,config,principal,capped))));
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("""
+            SELECT s3w_canonry_agent_journey_import_proof(p,jsonb_populate_record(i,jsonb_build_object('created_at',p.expires_at)))
+            FROM s3_canonry_agent_journey_import i JOIN s3_canonry_agent_journey_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?
+            """,Boolean.class,imported)))));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s3_canonry_agent_journey_preview SET receipt='{}' WHERE id=?",preview)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("DELETE FROM s3_canonry_agent_journey_import WHERE id=?",imported)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"M-06\"]',?::jsonb,90,'[]',clock_timestamp(),?)",ws1,project,UUID.randomUUID(),config,principal,"[{\"source\":\"CANONRY_AGENT_JOURNEY_OWNER\",\"importId\":\""+imported+"\"}]",HASH)));
+        UUID rotated=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws1,project,rotated);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",rotated,ws1,project);return true;});
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject(importProof,Boolean.class,imported)));
+        assertEquals("P0640",state(assertThrows(DataAccessException.class,()->journeyConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0631",state(assertThrows(DataAccessException.class,()->journeyConfirm(project,config,UUID.randomUUID(),secondOwner,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+    }
+
+    @Test void v063AgentJourneyCanonicalIndependentDigestVectors()throws Exception{
+        var fixed=ru.adops.app.connector.canonry.CanonryAgentJourneyReportParserTest.fixedReceipt();var mapper=new ObjectMapper().findAndRegisterModules();com.fasterxml.jackson.databind.JsonNode r=mapper.valueToTree(fixed);String j=r.toString();
+        assertEquals(2463,fixed.fileBytes());assertEquals("2a1386e35fac80527e0d1c978c766656598b2bbb788b5b1105ab55b0da42841f",fixed.fileSha256());assertEquals(new String(ru.adops.app.connector.canonry.CanonryAgentJourneyReportParserTest.fixtureBytes(),java.nio.charset.StandardCharsets.US_ASCII),journeyCanonical(r));
+        assertEquals("90521996c13f907fe6948f0e1149ecfc0fc23b1c39f08d48ff74d973ea5f4689",runtime.queryForObject("SELECT s3w_canonry_agent_journey_binding_digest(?::jsonb)",String.class,j));
+        assertEquals("203a063d894e930963bf01ce74ebcb39fbca790742dd4f4af0b68538dbff0e39",runtime.queryForObject("SELECT s3w_canonry_agent_journey_declaration_digest(?::jsonb,true,true,true,true)",String.class,j));
+        assertEquals("4e8f3e35e2e65d956396b5b660b185433b2068a289bea5ae211c16c13f70efaa",runtime.queryForObject("SELECT s3w_canonry_agent_journey_normalized_digest(?::jsonb)",String.class,j));
+        String previewHash=runtime.queryForObject("""
+            SELECT s3w_canonry_agent_journey_preview_digest(jsonb_populate_record(NULL::s3_canonry_agent_journey_preview,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'config_version_id',?::text,'catalog_version','2026-12-23-v1','id',?::text,'created_by','owner-é',
+              'created_at','2026-01-03T00:00:00.123456Z','expires_at','2026-01-03T00:15:00.123456Z','receipt',?::jsonb)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.configVersionId().toString(),fixed.receiptId().toString(),j);
+        assertEquals("ddfab1d07c6b1a938379f6bff0e54b0f4bc5ddbefa6754f257ab26715f15b415",previewHash);
+        String confirm=runtime.queryForObject("""
+            SELECT s3w_canonry_agent_journey_request_digest(jsonb_populate_record(NULL::s3_canonry_agent_journey_import,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'created_by','owner-é','idem_key','fixture-key-12345678','preview_id',?::text,'preview_hash',?::text,'confirm_import',true)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.receiptId().toString(),previewHash);
+        assertEquals("893b61ff5982c83d04ddb8042fbf4f370475f5d5f0040e7cd72d38ffea0ec318",confirm);
+    }
 }

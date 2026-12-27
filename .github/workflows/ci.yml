@@ -36,8 +36,12 @@ jobs:
         run: python -m unittest discover -s scripts -p "test_normalize_saved_har_video_response.py"
       - name: Verify pinned Canonry synthetic traffic-events producer (offline SQLite and shims)
         run: node scripts/check_pinned_canonry_traffic_fixture.mjs
+      - name: Validate pinned actual synthetic Canonry agent-journey detail producer (fixture only)
+        run: node scripts/check_pinned_canonry_agent_journey_fixture.mjs
       - name: Validate offline masked saved Canonry traffic-events adapter (fixture only)
         run: python -m unittest discover -s scripts -p "test_normalize_saved_canonry_traffic_events.py"
+      - name: Validate offline masked saved Canonry agent journey adapter (synthetic fixture only)
+        run: python -m unittest discover -s scripts -p "test_normalize_saved_canonry_agent_journey.py"
       - name: Verify pinned Elmo synthetic Agent Readiness producer (offline shims)
         run: node --experimental-vm-modules scripts/check_pinned_elmo_agent_readiness_fixture.mjs
       - name: Validate offline masked saved Elmo Agent Readiness adapter (fixture only)
@@ -387,6 +391,10 @@ jobs:
         env:
           ADOPS_ELMO_AUDIT_MANIFEST_IMPORT_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s3v_elmo_audit_manifest.py
+      - name: S3w masked owner Canonry agent journey detail through local API (synthetic fixtures only)
+        env:
+          ADOPS_CANONRY_AGENT_JOURNEY_IMPORT_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s3w_canonry_agent_journey.py
       - name: S6s retained HAR image response observations through local API (synthetic fixture only)
         env:
           ADOPS_HAR_IMAGE_RESPONSE_STORED_EVAL_UI_SMOKE: fixture
