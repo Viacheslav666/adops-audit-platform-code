@@ -203,7 +203,7 @@ with sync_playwright() as pw:
                     expect(listing).to_have_count(0)
             advisory=preview.get_by_role("region",name="Предварительная совместимость набора",exact=True)
             expect(advisory).to_be_visible()
-            expect(advisory.get_by_text("Предполагаемая ревизия оценщика: "+("stored-import-evaluator-v20" if "F-06" in expected["Итоговый набор"] else "stored-import-evaluator-v19" if "M-66" in expected["Итоговый набор"] else "stored-import-evaluator-v18" if "M-65" in expected["Итоговый набор"] else "stored-import-evaluator-v17"),exact=True)).to_be_visible()
+            expect(advisory.get_by_text("Предполагаемая ревизия оценщика: "+("stored-import-evaluator-v21" if "M-68" in expected["Итоговый набор"] else "stored-import-evaluator-v20" if "F-06" in expected["Итоговый набор"] else "stored-import-evaluator-v19" if "M-66" in expected["Итоговый набор"] else "stored-import-evaluator-v18" if "M-65" in expected["Итоговый набор"] else "stored-import-evaluator-v17"),exact=True)).to_be_visible()
             admitted_by_revision=[]
             for title in ("Поддерживает предполагаемая ревизия","Не поддерживает предполагаемая ревизия"):
                 summary=advisory.get_by_text(re.compile(r"^"+re.escape(title)+r": \d+$"))
