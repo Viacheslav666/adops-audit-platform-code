@@ -52,6 +52,8 @@ jobs:
         run: python -m unittest discover -s scripts -p "test_synthetic_elmo_article_passages_fixture.py"
       - name: Validate explicit synthetic HAR video witness derivatives (fixture only)
         run: python -m unittest discover -s scripts -p "test_synthetic_har_video_response_fixture.py"
+      - name: Validate explicit synthetic Elmo audit status inventory derivatives (fixture only)
+        run: python -m unittest discover -s scripts -p "test_synthetic_elmo_audit_manifest_fixture.py"
       - name: Validate explicit synthetic Elmo Agent Readiness witness derivatives (fixture only)
         run: python -m unittest discover -s scripts -p "test_synthetic_elmo_agent_readiness_fixture.py"
       - name: Validate explicit synthetic Canonry traffic witness derivatives (fixture only)
@@ -405,6 +407,10 @@ jobs:
         env:
           ADOPS_HAR_VIDEO_RESPONSE_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6x_har_video_response.py
+      - name: S6y retained Elmo report status inventory through local API (synthetic fixture only)
+        env:
+          ADOPS_ELMO_AUDIT_MANIFEST_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6y_elmo_audit_manifest.py
       - name: S5e guided stored rule preset through local UI (synthetic fixture only)
         env:
           ADOPS_STORED_RULE_PRESET_UI_SMOKE: fixture

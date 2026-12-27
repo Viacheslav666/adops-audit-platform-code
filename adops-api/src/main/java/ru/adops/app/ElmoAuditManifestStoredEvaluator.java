@@ -1,0 +1,108 @@
+package ru.adops.app;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
+import ru.adops.app.connector.elmo.ElmoAuditManifestReportParser;
+import ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Receipt;
+import ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Check;
+import java.time.Instant;
+import java.util.*;
+
+/** V22 owner-reported status inventory only; no actual execution, quality or concordance assertion. */
+final class ElmoAuditManifestStoredEvaluator {
+    static final String SOURCE=ElmoAuditManifestReportParser.SOURCE_KIND,KIND="ELMO_AUDIT_MANIFEST_ROW",RULE="S-01",AGE_BASIS="OWNER_DECLARED_REPORT_END";
+    static final Set<String> SUPPORTED=Set.of(RULE);
+    static final String SOURCE_MISSING="FRESH_COMPATIBLE_ELMO_AUDIT_MANIFEST_REQUIRED",NO_WITNESS="REPORTED_ELMO_AUDIT_STATUS_GROUPS_INSUFFICIENT",POSITIVE="RETAINED_ELMO_AUDIT_STATUS_MANIFEST";
+    private static final List<String> MISSING=List.of("ACTUAL_AUDIT_EXECUTION","CROSS_TOOL_CONCORDANCE","INDEPENDENT_NATIVE_REPORT_VERIFICATION","REPRESENTATIVE_AUDIT_COVERAGE");
+    private ElmoAuditManifestStoredEvaluator(){}
+    record Context(UUID workspaceId,UUID projectId,UUID configVersionId,String catalogVersionId,UUID importId,
+                   Instant planAt,int maxAgeDays,String expectedOrigin){
+        Context{
+            if(workspaceId==null||projectId==null||configVersionId==null||importId==null||!ElmoAuditManifestReportParser.CATALOG.equals(catalogVersionId)||
+                planAt==null||maxAgeDays<1||maxAgeDays>90||expectedOrigin==null||!expectedOrigin.equals(ElmoAuditManifestReportParser.expectedOrigin(expectedOrigin)))throw invalid();
+            try{ElmoAuditManifestReportParser.timestamp(planAt);}catch(RuntimeException e){throw invalid();}
+        }
+        Instant threshold(){return planAt.minusSeconds(Math.min(maxAgeDays,30)*86400L);}
+    }
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    record Snapshot(String source,UUID importId,UUID configVersionId,String sourceVersion,String normalizerRevision,String bindingRevision,
+                    String normalizedSha256,String importedAt,String observationAt,String ageBasis,String freshness,String sourceTrust,
+                    boolean populationCoverageKnown,boolean authorizesMetricPass,JsonNode receiptSummary){
+        Snapshot{if(receiptSummary==null)throw invalid();receiptSummary=receiptSummary.deepCopy();}
+        @Override public JsonNode receiptSummary(){return receiptSummary.deepCopy();}
+        @Override public String toString(){return "ElmoAuditManifestStoredSource[redacted]";}
+    }
+    record Proof(UUID previewId,String previewCreatedAt,String previewExpiresAt,String previewHash,String importCreatedAt,String requestSha256){
+        @Override public String toString(){return "ElmoAuditManifestStoredProof[redacted]";}
+    }
+    static final class Verified {
+        private final Context context;private final Snapshot snapshot;private final Receipt receipt;private final Proof proof;private final List<Check> rows;
+        Verified(Context c,Snapshot s,Receipt r,Proof p){
+            ElmoAuditManifestStoredReceiptDecoder.validate(c,s,r,p);context=c;snapshot=s;receipt=r;proof=p;rows=index(r);
+        }
+        Context context(){return context;} Snapshot snapshot(){return snapshot;} Receipt receipt(){return receipt;} Proof proof(){return proof;} List<Check> rows(){return rows;}
+        @Override public String toString(){return "VerifiedElmoAuditManifestStored[redacted]";}
+    }
+    record Ref(String kind,int ordinal){Ref{if(!KIND.equals(kind)||ordinal<1||ordinal>39)throw invalid();}}
+    private static final List<String> IDS=List.of("robots-valid","robots-ai-search","robots-ai-user","robots-ai-training","content-signals","bot-reachability","noindex","snippet-directives","content-public","redirect-hygiene","not-found","content-no-js","page-token-budget","markdown-accept","markdown-suffix","markdown-alternate","markdown-bot-ua","markdown-quality","llms-txt","llms-txt-links","llms-full-txt","llms-txt-sections","sitemap","sitemap-lastmod","link-headers","agent-view","json-ld-organization","json-ld-sameas","schema-breadth","metadata","content-freshness","citable-passages","authorship","trust-pages","pricing","document-structure","accessible-controls","hidden-instructions","schema-feeds");
+    private static final Set<String> STATUSES=Set.of("pass","warn","fail","not_checked","info");
+    private static final Set<String> REPORTED_EVALUATED=Set.of("pass","warn","fail");
+    private static List<Check> index(Receipt r){
+        var rows=List.copyOf(r.checks());if(rows.size()!=39)throw invalid();
+        for(int i=0;i<39;i++)if(validateRow(rows.get(i)).ordinal()!=i+1)throw invalid();
+        return rows;
+    }
+    private static Check validateRow(Check r){
+        if(r==null||r.ordinal()<1||r.ordinal()>39||!IDS.get(r.ordinal()-1).equals(r.checkId())||
+            !(r.ordinal()<=11?"reach":r.ordinal()<=26?"read":"understand").equals(r.group())||
+            r.reportedStatus()==null||!STATUSES.contains(r.reportedStatus()))throw invalid();
+        return r;
+    }
+    static boolean eligible(Verified source){
+        if(source==null||!"FRESH".equals(source.snapshot().freshness()))return false;
+        var groups=new HashSet<String>();
+        for(var row:source.rows())if(REPORTED_EVALUATED.contains(row.reportedStatus()))groups.add(row.group());
+        return groups.equals(Set.of("reach","read","understand"));
+    }
+    /** Exact retained status row only after the entire inventory eligibility gate. */
+    static Check evidence(Verified source,int ordinal){
+        if(!eligible(source)||ordinal<1||ordinal>39)throw invalid();
+        return source.rows().get(ordinal-1);
+    }
+    static Check parseRow(JsonNode n){
+        try{
+            if(n==null||!n.isObject()||n.size()!=4||!n.has("ordinal")||!n.has("checkId")||!n.has("group")||!n.has("reportedStatus"))throw invalid();
+            return validateRow(new Check(integer(n,"ordinal"),text(n,"checkId"),text(n,"group"),text(n,"reportedStatus")));
+        }catch(RuntimeException e){throw invalid();}
+    }
+    record Outcome(String verdict,List<String> reasonCodes,List<String> missingSources,List<Ref> evidence,int matchedEvidenceCount,int omittedEvidenceCount){
+        Outcome{
+            reasonCodes=List.copyOf(reasonCodes);missingSources=List.copyOf(missingSources);evidence=List.copyOf(evidence);
+            if("PARTIAL".equals(verdict)){
+                if(!reasonCodes.equals(List.of(POSITIVE))||!missingSources.equals(MISSING)||matchedEvidenceCount!=39||
+                    evidence.size()!=matchedEvidenceCount||omittedEvidenceCount!=0||
+                    !evidence.equals(java.util.stream.IntStream.rangeClosed(1,39).mapToObj(i->new Ref(KIND,i)).toList()))throw invalid();
+            }else if(!"NO_DATA".equals(verdict)||!evidence.isEmpty()||matchedEvidenceCount!=0||omittedEvidenceCount!=0||
+                !(reasonCodes.equals(List.of(SOURCE_MISSING))&&missingSources.equals(missing("FRESH_COMPATIBLE_IMPORT"))||
+                  reasonCodes.equals(List.of(NO_WITNESS))&&missingSources.equals(missing("REPORTED_EVALUATED_STATUS_EACH_GROUP"))))throw invalid();
+        }
+        String status(){return "COMPLETED";}boolean complete(){return false;}boolean authorizesMetricPass(){return false;}
+    }
+    static Outcome evaluate(String ruleId,Verified source){
+        if(!RULE.equals(ruleId))throw invalid();
+        if(source==null||"STALE".equals(source.snapshot().freshness()))return noData(SOURCE_MISSING,"FRESH_COMPATIBLE_IMPORT");
+        if(!"FRESH".equals(source.snapshot().freshness()))throw invalid();
+        if(!eligible(source))return noData(NO_WITNESS,"REPORTED_EVALUATED_STATUS_EACH_GROUP");
+        var refs=source.rows().stream().map(r->new Ref(KIND,r.ordinal())).toList();
+        return new Outcome("PARTIAL",List.of(POSITIVE),MISSING,refs,39,0);
+    }
+    private static Outcome noData(String reason,String extra){return new Outcome("NO_DATA",List.of(reason),missing(extra),List.of(),0,0);}
+    private static List<String> missing(String extra){var keys=new TreeSet<>(MISSING);keys.add(extra);return List.copyOf(keys);}
+    private static String text(JsonNode n,String k){var v=n.get(k);if(v==null||!v.isTextual())throw invalid();return v.textValue();}
+    private static int integer(JsonNode n,String k){var v=n.get(k);if(v==null||!v.isIntegralNumber()||!v.canConvertToInt())throw invalid();return v.intValue();}
+    static Instant time(String s){try{var at=Instant.parse(s);if(!ElmoAuditManifestReportParser.timestamp(at).equals(s))throw invalid();return at;}catch(RuntimeException e){throw invalid();}}
+    static Instant nativeTime(String s){var at=time(s);if(at.getNano()%1_000_000!=0)throw invalid();return at;}
+    static boolean sha(String s){return s!=null&&s.matches("[0-9a-f]{64}");}
+    static boolean nonemptySha(String s){return sha(s)&&!ElmoAuditManifestReportParser.EMPTY_SHA.equals(s);}
+    static IllegalArgumentException invalid(){return new IllegalArgumentException("INVALID_STORED_SOURCE");}
+}

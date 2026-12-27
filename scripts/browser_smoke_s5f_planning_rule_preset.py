@@ -47,7 +47,7 @@ def validate_runtime(catalog,paths):
     assert all(isinstance(r["section"],str) and r["section"].strip() and r["mode"] in ("AUTO","PARTIAL","MANUAL","UNCLASSIFIED") for r in rules)
     assert paths["catalogVersionId"]==catalog_version and paths["contractRevision"]=="evaluation-paths-v2" and paths["totalRules"]==184
     union=paths["supportedEvaluationPaths"];http=paths["liveHttp"]["ruleIds"];stored=paths["storedImport"]["ruleIds"]
-    assert len(union)==len(set(union))==94 and len(http)==len(set(http))==38 and len(stored)==len(set(stored))==54
+    assert len(union)==len(set(union))==95 and len(http)==len(set(http))==38 and len(stored)==len(set(stored))==55
     assert paths["storedGeoSample"]["ruleIds"]==["M-V1","N-49"] and set(union)==set(http+stored+["M-V1","N-49"])<=set(ids)
     assert paths["fullRuleCompletionAssumed"] is False
     return rules,set(union),set(http)
@@ -88,7 +88,7 @@ with sync_playwright() as pw:
         page.locator("button[type=submit]").click()
         expect(page.get_by_text("Версия каталога: "+catalog_version,exact=True)).to_be_visible(timeout=20000)
         allow_login=False
-        expect(page.get_by_text("Реализован путь оценки: 94 из 184",exact=True)).to_be_visible(timeout=20000)
+        expect(page.get_by_text("Реализован путь оценки: 95 из 184",exact=True)).to_be_visible(timeout=20000)
         project_pattern=r"^UI-S1d-enabled-\d+ · версия 1$" if args.phase=="fixture" else r"^UI-S2c-enabled-\d+ · версия 2$"
         def select_project():
             page.get_by_role("combobox",name="Рабочая область",exact=True).select_option(value=workspace)
