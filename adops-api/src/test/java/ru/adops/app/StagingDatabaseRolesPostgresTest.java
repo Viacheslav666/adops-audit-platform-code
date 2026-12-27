@@ -154,7 +154,7 @@ class StagingDatabaseRolesPostgresTest {
         seedV19BeforeV058(ownerSource);
         Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("59").load().migrate();
         seedV20BeforeV060(ownerSource);
-        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("60").load().migrate();
+        Flyway.configure().dataSource(ownerSource).locations("classpath:db/migration").target("61").load().migrate();
         // Run exact grant script twice to confirm repeatable privilege reconciliation.
         execute(migratorSource,read("grants.sql"));execute(migratorSource,read("grants.sql"));runtime=new JdbcTemplate(runtimeSource);tx=new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
         principal=principal(ISSUER,SUB);provision(ws1,principal,"OWNER","Lab One");provision(ws2,principal,"VIEWER","Lab Two",true); // explicit owner creates second workspace, then viewer separately
@@ -1101,7 +1101,7 @@ class StagingDatabaseRolesPostgresTest {
         assertTrue(runtime.queryForObject("SELECT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication FROM pg_roles WHERE rolname=current_user",Boolean.class));
         assertFalse(runtime.queryForObject("SELECT pg_has_role(current_user,'adops_owner','MEMBER')",Boolean.class));assertFalse(runtime.queryForObject("SELECT has_schema_privilege(current_user,'public','CREATE') OR has_database_privilege(current_user,current_database(),'CREATE,TEMP')",Boolean.class));
         assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE n.nspname='public' AND c.relkind='r' AND r.rolname<>'adops_owner'",Integer.class));
-        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(59,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
+        assertEquals(0,runtime.queryForObject("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname ~ '^s[1236]_' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)",Integer.class));assertEquals(60,runtime.queryForObject("SELECT count(*)::int FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class));
         for(String sql:List.of("CREATE TABLE public.forbidden(id int)","CREATE TEMP TABLE forbidden(id int)","CREATE SCHEMA forbidden","CREATE ROLE forbidden","SET ROLE adops_owner","ALTER TABLE s1_workspace DISABLE ROW LEVEL SECURITY","TRUNCATE s1_workspace","DELETE FROM catalog_rule","INSERT INTO catalog_version(version,source_sha256,rule_count) VALUES('bad','"+HASH+"',184)"))assertThrows(DataAccessException.class,()->runtime.execute(sql),sql);
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s1_member(workspace_id,principal,role) VALUES(?,?,'OWNER')",ws1,"oidc:"+HASH)));
         assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s1_member SET role='OWNER' WHERE principal=?",principal)));
@@ -2982,6 +2982,16 @@ class StagingDatabaseRolesPostgresTest {
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3_har_video_response_preview FROM adops_gsc_fixture_worker");}
         owner.execute("REVOKE EXECUTE ON FUNCTION s3u_har_video_response_import_proof(s3_har_video_response_preview,s3_har_video_response_import) FROM adops_runtime");
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3u_har_video_response_import_proof(s3_har_video_response_preview,s3_har_video_response_import) TO adops_runtime");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3v_elmo_audit_manifest_token(text) TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3v_elmo_audit_manifest_token(text) FROM adops_gsc_fixture_worker");}
+        owner.execute("GRANT EXECUTE ON FUNCTION s3v_elmo_audit_manifest_normalized_digest(jsonb) TO PUBLIC");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE EXECUTE ON FUNCTION s3v_elmo_audit_manifest_normalized_digest(jsonb) FROM PUBLIC");}
+        owner.execute("GRANT UPDATE(receipt) ON s3_elmo_audit_manifest_preview TO adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(receipt) ON s3_elmo_audit_manifest_preview FROM adops_runtime");}
+        owner.execute("GRANT SELECT(receipt) ON s3_elmo_audit_manifest_preview TO adops_gsc_fixture_worker");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE SELECT(receipt) ON s3_elmo_audit_manifest_preview FROM adops_gsc_fixture_worker");}
+        owner.execute("REVOKE EXECUTE ON FUNCTION s3v_elmo_audit_manifest_import_proof(s3_elmo_audit_manifest_preview,s3_elmo_audit_manifest_import) FROM adops_runtime");
+        try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("GRANT EXECUTE ON FUNCTION s3v_elmo_audit_manifest_import_proof(s3_elmo_audit_manifest_preview,s3_elmo_audit_manifest_import) TO adops_runtime");}
         guard.verify();
     }
 
@@ -4154,5 +4164,190 @@ class StagingDatabaseRolesPostgresTest {
         owner.execute("GRANT UPDATE(provider_brand_id) ON s3_elmo_import TO adops_runtime");
         try{assertThrows(IllegalStateException.class,guard::verify);}finally{owner.execute("REVOKE UPDATE(provider_brand_id) ON s3_elmo_import FROM adops_runtime");}
         guard.verify();
+    }
+
+    private static final String MANIFEST_PREVIEW_SQL="INSERT INTO s3_elmo_audit_manifest_preview(workspace_id,project_id,id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,created_by,receipt,expires_at,preview_hash,already_held_native_report,authorized_project_scope,no_personal_secrets_or_restricted_data,acknowledge_unverified_and_no_coverage) VALUES(?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?::jsonb,clock_timestamp(),?,true,true,true,true) RETURNING preview_hash";
+    private static final String MANIFEST_CONFIRM_SQL="INSERT INTO s3_elmo_audit_manifest_import(workspace_id,project_id,id,preview_id,config_version_id,catalog_version,file_sha256,native_file_sha256,binding_sha256,declaration_sha256,preview_hash,created_by,confirm_import,idem_key,request_sha256) VALUES(?,?,?,?,?,'2026-12-23-v1',?,?,?,?,?,?,true,?,?) RETURNING request_sha256";
+    private static final String MANIFEST_FILE_PROJECTION="(r-ARRAY['receiptId','workspaceId','projectId','configVersionId','catalogVersionId','source','sourceVersion','normalizerRevision','bindingRevision','sourceTrust','authorizesMetricPass','populationCoverageKnown','parsedAt','fileSha256','fileBytes','bindingSha256','declarationSha256','normalizedSha256'])||jsonb_build_object('schema','elmo-audit-manifest-owner-file-v1')";
+    private static String manifestCanonical(com.fasterxml.jackson.databind.JsonNode r){
+        return runtime.queryForObject("SELECT s3v_elmo_audit_manifest_canonical("+MANIFEST_FILE_PROJECTION+",'file') FROM (SELECT ?::jsonb AS r) x",String.class,r.toString());
+    }
+    private static com.fasterxml.jackson.databind.node.ObjectNode manifestRehash(com.fasterxml.jackson.databind.node.ObjectNode r,boolean file){
+        if(file){
+            String canonical=manifestCanonical(r);r.put("fileBytes",canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+            r.put("fileSha256",runtime.queryForObject("SELECT encode(sha256(convert_to(?,'UTF8')),'hex')",String.class,canonical));
+        }
+        r.put("bindingSha256",runtime.queryForObject("SELECT s3v_elmo_audit_manifest_binding_digest(?::jsonb)",String.class,r.toString()));
+        r.put("declarationSha256",runtime.queryForObject("SELECT s3v_elmo_audit_manifest_declaration_digest(?::jsonb,true,true,true,true)",String.class,r.toString()));
+        r.put("normalizedSha256",runtime.queryForObject("SELECT s3v_elmo_audit_manifest_normalized_digest(?::jsonb)",String.class,r.toString()));return r;
+    }
+    private static String manifestPreview(UUID project,UUID config,String actor,com.fasterxml.jackson.databind.JsonNode r){
+        return in(ws1,()->runtime.queryForObject(MANIFEST_PREVIEW_SQL,String.class,ws1,project,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),actor,r.toString(),HASH));
+    }
+    private static String manifestConfirm(UUID project,UUID config,UUID imported,String actor,com.fasterxml.jackson.databind.JsonNode r,String previewHash,String key){
+        return in(ws1,()->runtime.queryForObject(MANIFEST_CONFIRM_SQL,String.class,ws1,project,imported,UUID.fromString(r.path("receiptId").asText()),config,r.path("fileSha256").asText(),r.path("nativeFileSha256").asText(),r.path("bindingSha256").asText(),r.path("declarationSha256").asText(),previewHash,actor,key,HASH));
+    }
+    
+
+    private static void manifestValidate(UUID project,UUID config,com.fasterxml.jackson.databind.JsonNode r){
+        in(ws1,()->runtime.queryForObject("SELECT true FROM (SELECT s3v_elmo_audit_manifest_validate(?::jsonb,?,?,?,'2026-12-23-v1',?,s3v_elmo_audit_manifest_origin_hashes(?,?,?),clock_timestamp(),true,true,true,true)) q",Boolean.class,r.toString(),ws1,project,config,UUID.fromString(r.path("receiptId").asText()),ws1,project,config));
+    }
+    @Test void v061AuditManifestIndependentMatrixAndImmutableScope()throws Exception{
+        var mapper=new ObjectMapper().findAndRegisterModules();UUID project=UUID.randomUUID(),config=UUID.randomUUID();
+        in(ws1,()->{runtime.update("INSERT INTO s1_project(workspace_id,id,name) VALUES(?,?,'V061 pinned synthetic full audit manifest')",ws1,project);runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,1,'{\"siteUrl\":\"https://example.com:443/fixture\"}')",ws1,project,config);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",config,ws1,project);return true;});
+        String viewer=principal(ISSUER,"v061-viewer-"+UUID.randomUUID()),secondOwner=principal(ISSUER,"v061-owner-"+UUID.randomUUID());provision(ws1,viewer,"VIEWER","");provision(ws1,secondOwner,"OWNER","");
+        var parsed=runtime.queryForObject("SELECT clock_timestamp()-interval '7200 seconds'",java.time.OffsetDateTime.class).toInstant();
+        byte[] raw=ru.adops.app.connector.elmo.ElmoAuditManifestReportParserTest.fixtureBytes();
+        var binding=new ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Binding(ws1,project,config,"2026-12-23-v1","https://example.com");
+        var receipt=ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.parse(binding,UUID.randomUUID(),parsed,raw);
+        com.fasterxml.jackson.databind.node.ObjectNode r=mapper.valueToTree(receipt);
+        assertEquals(new String(raw,java.nio.charset.StandardCharsets.US_ASCII),manifestCanonical(r));
+        assertEquals(30,r.size());assertEquals(3,r.path("sampledPageCount").asInt());assertEquals(3,r.path("pages").size());assertEquals(39,r.path("checks").size());
+        assertEquals("robots-valid",r.at("/checks/0/checkId").asText());assertEquals("reach",r.at("/checks/10/group").asText());assertEquals("read",r.at("/checks/11/group").asText());assertEquals("understand",r.at("/checks/26/group").asText());assertEquals("schema-feeds",r.at("/checks/38/checkId").asText());
+        assertFalse(r.path("reportedBudgetExhausted").asBoolean());assertTrue(r.path("reportedRequestUsed").asInt()<=r.path("reportedRequestLimit").asInt());
+        String rootHash=runtime.queryForObject("SELECT encode(sha256(convert_to('https://example.com/','UTF8')),'hex')",String.class);
+        assertEquals(rootHash,r.at("/pages/0/pageUrlSha256").asText());
+        var scopeProof=mapper.readTree(in(ws1,()->runtime.queryForObject("SELECT s3v_elmo_audit_manifest_origin_hashes(?,?,?)::text",String.class,ws1,project,config)));
+        assertEquals(2,scopeProof.size());assertEquals(r.path("expectedOriginSha256"),scopeProof.path("expectedOriginSha256"));assertEquals(rootHash,scopeProof.path("rootPageUrlSha256").asText());assertFalse(scopeProof.toString().contains("example.com"));
+        // Actual sealed upstream synthetic producer bytes normalized offline; no native capture or target request.
+        assertThrows(DataAccessException.class,()->manifestPreview(project,config,viewer,r));
+        String hash=manifestPreview(project,config,principal,r);UUID preview=receipt.receiptId();
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject("SELECT s3v_elmo_audit_manifest_preview_proof(p) FROM s3_elmo_audit_manifest_preview p WHERE id=?",Boolean.class,preview)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_audit_manifest_preview WHERE id=?",Integer.class,preview)));
+        UUID imported=UUID.randomUUID();String key=UUID.randomUUID().toString();
+        assertEquals("P0615",state(assertThrows(DataAccessException.class,()->manifestConfirm(project,config,imported,principal,r,HASH,key))));
+        assertThrows(DataAccessException.class,()->manifestConfirm(project,config,imported,viewer,r,hash,key));
+        assertEquals("P0621",state(assertThrows(DataAccessException.class,()->manifestConfirm(project,config,imported,secondOwner,r,hash,key))));
+        String request=manifestConfirm(project,config,imported,principal,r,hash,key);assertNotNull(request);
+        String importProof="SELECT s3v_elmo_audit_manifest_import_proof(p,i) FROM s3_elmo_audit_manifest_import i JOIN s3_elmo_audit_manifest_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?";
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject(importProof,Boolean.class,imported)));
+        assertEquals(0,in(ws2,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_audit_manifest_import WHERE id=?",Integer.class,imported)));
+        assertEquals("P0620",state(assertThrows(DataAccessException.class,()->manifestConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0617",state(assertThrows(DataAccessException.class,()->manifestConfirm(project,config,UUID.randomUUID(),principal,r,hash,UUID.randomUUID().toString()))));
+        // Separate explicit constituent imports from the same sealed synthetic native report.
+        // Independent source-family dedup must not imply automatic reuse or provenance authentication.
+        var readiness=ru.adops.app.connector.elmo.ElmoAgentReadinessReportParser.parse(new ru.adops.app.connector.elmo.ElmoAgentReadinessReportParser.Binding(ws1,project,config,"2026-12-23-v1","https://example.com"),UUID.randomUUID(),parsed,ru.adops.app.connector.elmo.ElmoAgentReadinessReportParserTest.fixtureBytes());
+        com.fasterxml.jackson.databind.node.ObjectNode sibling=mapper.valueToTree(readiness);
+        assertEquals(r.path("nativeFileSha256"),sibling.path("nativeFileSha256"));assertEquals(r.path("nativeFileBytes"),sibling.path("nativeFileBytes"));
+        String siblingHash=readinessPreview(project,config,principal,sibling);UUID siblingId=UUID.randomUUID();
+        assertNotNull(readinessConfirm(project,config,siblingId,principal,sibling,siblingHash,key));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_agent_readiness_import WHERE project_id=? AND native_file_sha256=?",Integer.class,project,r.path("nativeFileSha256").asText())));
+        assertEquals(1,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_audit_manifest_import WHERE project_id=? AND native_file_sha256=?",Integer.class,project,r.path("nativeFileSha256").asText())));
+        // Independent source-only dedup by declared native SHA or same canonical file across actors.
+        var sameNative=r.deepCopy();sameNative.put("receiptId",UUID.randomUUID().toString()).put("reportedRequestUsed",r.path("reportedRequestUsed").asInt()-1);manifestRehash(sameNative,true);assertNotEquals(r.path("fileSha256"),sameNative.path("fileSha256"));
+        String sameNativeHash=manifestPreview(project,config,secondOwner,sameNative);
+        assertEquals("P0618",state(assertThrows(DataAccessException.class,()->manifestConfirm(project,config,UUID.randomUUID(),secondOwner,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+        var sameFile=r.deepCopy();sameFile.put("receiptId",UUID.randomUUID().toString());manifestRehash(sameFile,true);assertEquals(r.path("fileSha256"),sameFile.path("fileSha256"));
+        String sameFileHash=manifestPreview(project,config,principal,sameFile);
+        assertEquals("P0618",state(assertThrows(DataAccessException.class,()->manifestConfirm(project,config,UUID.randomUUID(),principal,sameFile,sameFileHash,UUID.randomUUID().toString()))));
+        // Forge canonical masked files and all dependent digests: independent DB semantic checks must reject.
+        String emptySha="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        for(String bad:List.of("SAMPLED_COUNT","SAMPLED_ZERO","SAMPLED_CAP","INVENTORY_GAP","ROOT_HASH","DUPLICATE_HASH","INVENTORY_ORDER","CHECK_ORDINAL","CHECK_ID","CHECK_GROUP","CHECK_STATUS","CHECK_STATUS_TYPE","CHECK_COUNT","CHECK_DUPLICATE","CHECK_ORDER","CHECK_FLOAT","BUDGET_TRUE","BUDGET_STRING","USED_LIMIT","USED_CAP","LIMIT_ZERO","LIMIT_CAP","NATIVE_PRECISION","NATIVE_YEAR","NATIVE_CALENDAR","NATIVE_EMPTY_SHA","RELEASE","WRONG_FILE_SHA","WRONG_FILE_BYTES","EXTRA_ROOT")){
+            var forged=r.deepCopy();forged.put("receiptId",UUID.randomUUID().toString());
+            var pages=(com.fasterxml.jackson.databind.node.ArrayNode)forged.path("pages");var checks=(com.fasterxml.jackson.databind.node.ArrayNode)forged.path("checks");var check=(com.fasterxml.jackson.databind.node.ObjectNode)checks.get(0);var first=(com.fasterxml.jackson.databind.node.ObjectNode)pages.get(0);var page2=(com.fasterxml.jackson.databind.node.ObjectNode)pages.get(1);
+            switch(bad){
+                case "SAMPLED_COUNT" -> forged.put("sampledPageCount",5);
+                case "SAMPLED_ZERO" -> {forged.put("sampledPageCount",0);pages.removeAll();}
+                case "SAMPLED_CAP" -> {forged.put("sampledPageCount",101);for(int i=4;i<=101;i++)pages.addObject().put("ordinal",i).put("pageUrlSha256",String.format("%064x",i));}
+                case "INVENTORY_GAP" -> page2.put("ordinal",4);
+                case "ROOT_HASH" -> first.put("pageUrlSha256","a".repeat(64));
+                case "DUPLICATE_HASH" -> page2.put("pageUrlSha256",first.path("pageUrlSha256").asText());
+                case "INVENTORY_ORDER" -> {var before=pages.get(0).deepCopy();pages.set(0,pages.get(1));pages.set(1,before);}
+                case "CHECK_ORDINAL" -> check.put("ordinal",2);
+                case "CHECK_ID" -> check.put("checkId","robots-ai-search");
+                case "CHECK_GROUP" -> check.put("group","read");
+                case "CHECK_STATUS" -> check.put("reportedStatus","PASS");
+                case "CHECK_STATUS_TYPE" -> check.put("reportedStatus",true);
+                case "CHECK_COUNT" -> checks.remove(38);
+                case "CHECK_DUPLICATE" -> checks.set(1,check.deepCopy());
+                case "CHECK_ORDER" -> {var before=checks.get(0).deepCopy();checks.set(0,checks.get(1));checks.set(1,before);}
+                case "CHECK_FLOAT" -> check.put("ordinal",1.5);
+                case "BUDGET_TRUE" -> forged.put("reportedBudgetExhausted",true);
+                case "BUDGET_STRING" -> forged.put("reportedBudgetExhausted","false");
+                case "USED_LIMIT" -> forged.put("reportedRequestUsed",76);
+                case "USED_CAP" -> forged.put("reportedRequestUsed",1000001);
+                case "LIMIT_ZERO" -> forged.put("reportedRequestLimit",0);
+                case "LIMIT_CAP" -> forged.put("reportedRequestLimit",1000001);
+                case "NATIVE_PRECISION" -> forged.put("auditedAt","2026-01-02T11:00:00.000001Z");
+                case "NATIVE_YEAR" -> forged.put("auditedAt","1969-12-31T23:59:59.999000Z");
+                case "NATIVE_CALENDAR" -> forged.put("auditedAt","2026-02-29T11:00:00.000000Z");
+                case "NATIVE_EMPTY_SHA" -> forged.put("nativeFileSha256",emptySha);
+                case "RELEASE" -> forged.put("nativeRelease","v0.8.3");
+                case "WRONG_FILE_SHA" -> forged.put("fileSha256","a".repeat(64));
+                case "WRONG_FILE_BYTES" -> forged.put("fileBytes",r.path("fileBytes").asInt()+1);
+                case "EXTRA_ROOT" -> forged.put("rawField","synthetic denied shape");
+                default -> throw new AssertionError(bad);
+            }
+            manifestRehash(forged,!Set.of("WRONG_FILE_SHA","WRONG_FILE_BYTES","EXTRA_ROOT").contains(bad));
+            assertEquals("P0622",state(assertThrows(DataAccessException.class,()->manifestPreview(project,config,principal,forged))),bad);
+        }
+        // Historical proof independently rejects a substituted root even when all typed and envelope digests are rehashed.
+        var forgedRoot=r.deepCopy();((com.fasterxml.jackson.databind.node.ObjectNode)forgedRoot.at("/pages/0")).put("pageUrlSha256","a".repeat(64));manifestRehash(forgedRoot,true);
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("""
+            WITH candidate AS (
+              SELECT jsonb_populate_record(p,jsonb_build_object('receipt',?::jsonb,'file_sha256',?::text,'binding_sha256',?::text,'declaration_sha256',?::text)) AS q
+              FROM s3_elmo_audit_manifest_preview p WHERE id=?
+            ) SELECT s3v_elmo_audit_manifest_preview_proof(jsonb_populate_record(q,jsonb_build_object('preview_hash',s3v_elmo_audit_manifest_preview_digest(q)))) FROM candidate
+            """,Boolean.class,forgedRoot.toString(),forgedRoot.path("fileSha256").asText(),forgedRoot.path("bindingSha256").asText(),forgedRoot.path("declarationSha256").asText(),preview)))));
+        // Future report completion and future parser time independently fail against DB preview time.
+        for(String field:List.of("auditedAt","parsedAt")){
+            var future=r.deepCopy();future.put("receiptId",UUID.randomUUID().toString()).put(field,"2099-12-31T23:00:00.000000Z");
+            manifestRehash(future,field.equals("auditedAt"));assertEquals("P0622",state(assertThrows(DataAccessException.class,()->manifestPreview(project,config,principal,future))),field);
+        }
+        var origin=r.deepCopy();origin.put("receiptId",UUID.randomUUID().toString()).put("expectedOriginSha256","a".repeat(64));manifestRehash(origin,true);
+        assertEquals("P0614",state(assertThrows(DataAccessException.class,()->manifestPreview(project,config,principal,origin))));
+        // Full masks from all eight sealed synthetic reports. First was already imported above.
+        for(String family:List.of("agent-readiness","article-passages"))for(String variant:List.of("warn","fail","pass","not_checked")){
+            if(family.equals("agent-readiness")&&variant.equals("warn"))continue;
+            byte[] masked;try(var stream=getClass().getResourceAsStream("/elmo-v0.8.2/synthetic-"+family+"-"+variant+".audit-manifest.masked.json")){assertNotNull(stream);masked=stream.readAllBytes();}
+            var variantReceipt=ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.parse(binding,UUID.randomUUID(),parsed,masked);
+            com.fasterxml.jackson.databind.node.ObjectNode v=mapper.valueToTree(variantReceipt);assertEquals(39,v.path("checks").size());assertEquals(family.equals("agent-readiness")?3:4,v.path("sampledPageCount").asInt());assertEquals(new String(masked,java.nio.charset.StandardCharsets.US_ASCII),manifestCanonical(v));
+            manifestPreview(project,config,principal,v);
+        }
+        // Validate structural-only min and dense boundaries directly with frozen scope, without consuming preview quota.
+        var minimum=r.deepCopy();minimum.put("receiptId",UUID.randomUUID().toString()).put("nativeFileBytes",1).put("reportedRequestUsed",0).put("reportedRequestLimit",1).put("sampledPageCount",1).put("auditedAt","1970-01-01T00:00:00.000000Z");
+        minimum.putArray("pages").addObject().put("ordinal",1).put("pageUrlSha256",rootHash);
+        for(var c:minimum.path("checks"))((com.fasterxml.jackson.databind.node.ObjectNode)c).put("reportedStatus","fail");
+        manifestRehash(minimum,true);assertEquals(3818,minimum.path("fileBytes").asInt());manifestValidate(project,config,minimum);
+        var dense=r.deepCopy();dense.put("receiptId",UUID.randomUUID().toString()).put("sampledPageCount",100).put("reportedRequestUsed",1000000).put("reportedRequestLimit",1000000);
+        var inv=dense.putArray("pages");for(int oi=1;oi<=100;oi++)inv.addObject().put("ordinal",oi).put("pageUrlSha256",oi==1?rootHash:String.format("%064x",oi));
+        manifestRehash(dense,true);manifestValidate(project,config,dense);
+        var later=r.deepCopy();later.put("receiptId",UUID.randomUUID().toString());
+        var audited=parsed.plusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        java.time.format.DateTimeFormatter millis=java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'000Z'").withZone(java.time.ZoneOffset.UTC);
+        later.put("auditedAt",millis.format(audited));assertTrue(audited.isAfter(parsed));manifestRehash(later,true);manifestValidate(project,config,later);
+        assertEquals(10,in(ws1,()->runtime.queryForObject("SELECT count(*)::int FROM s3_elmo_audit_manifest_preview WHERE project_id=?",Integer.class,project)));
+        var capped=r.deepCopy();capped.put("receiptId",UUID.randomUUID().toString());manifestRehash(capped,true);
+        assertEquals("P0613",state(assertThrows(DataAccessException.class,()->manifestPreview(project,config,principal,capped))));
+        assertEquals("XX000",state(assertThrows(DataAccessException.class,()->in(ws1,()->runtime.queryForObject("""
+            SELECT s3v_elmo_audit_manifest_import_proof(p,jsonb_populate_record(i,jsonb_build_object('created_at',p.expires_at)))
+            FROM s3_elmo_audit_manifest_import i JOIN s3_elmo_audit_manifest_preview p ON (p.workspace_id,p.project_id,p.id)=(i.workspace_id,i.project_id,i.preview_id) WHERE i.id=?
+            """,Boolean.class,imported)))));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("UPDATE s3_elmo_audit_manifest_preview SET receipt='{}' WHERE id=?",preview)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("DELETE FROM s3_elmo_audit_manifest_import WHERE id=?",imported)));
+        assertThrows(DataAccessException.class,()->in(ws1,()->runtime.update("INSERT INTO s6_stored_plan(workspace_id,project_id,id,config_version_id,catalog_version,created_by,rule_ids,sources,max_age_days,important_url_sha256,expires_at,plan_hash) VALUES(?,?,?,?,'2026-12-23-v1',?,'[\"M-06\"]',?::jsonb,90,'[]',clock_timestamp(),?)",ws1,project,UUID.randomUUID(),config,principal,"[{\"source\":\"ELMO_AUDIT_MANIFEST_OWNER\",\"importId\":\""+imported+"\"}]",HASH)));
+        UUID rotated=UUID.randomUUID();in(ws1,()->{runtime.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws1,project,rotated);runtime.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",rotated,ws1,project);return true;});
+        assertEquals(Boolean.TRUE,in(ws1,()->runtime.queryForObject(importProof,Boolean.class,imported)));
+        assertEquals("P0620",state(assertThrows(DataAccessException.class,()->manifestConfirm(project,config,UUID.randomUUID(),principal,r,hash,key))));
+        assertEquals("P0611",state(assertThrows(DataAccessException.class,()->manifestConfirm(project,config,UUID.randomUUID(),secondOwner,sameNative,sameNativeHash,UUID.randomUUID().toString()))));
+    }
+
+    @Test void v061AuditManifestCanonicalIndependentDigestVectors()throws Exception{
+        var fixed=ru.adops.app.connector.elmo.ElmoAuditManifestReportParserTest.fixedReceipt();var mapper=new ObjectMapper().findAndRegisterModules();com.fasterxml.jackson.databind.JsonNode r=mapper.valueToTree(fixed);String j=r.toString();
+        assertEquals(4053,fixed.fileBytes());assertEquals("d2dd74033ffa60e00d34290e0c1f008bf5c1d1f55c10ef7605d7dd29b8bccea1",fixed.fileSha256());assertEquals(new String(ru.adops.app.connector.elmo.ElmoAuditManifestReportParserTest.fixtureBytes(),java.nio.charset.StandardCharsets.US_ASCII),manifestCanonical(r));
+        assertEquals("f79e01609e33cfda18d6ea493a20de532fc90aa5770faef8b44ba14b238b48ef",runtime.queryForObject("SELECT s3v_elmo_audit_manifest_binding_digest(?::jsonb)",String.class,j));
+        assertEquals("ad243df9ddacda659f89e7229de56656fe1a65756ecd8ffb6d025f92d775ac5a",runtime.queryForObject("SELECT s3v_elmo_audit_manifest_declaration_digest(?::jsonb,true,true,true,true)",String.class,j));
+        assertEquals("0cab9971be8120f17b6a7c4a0eea882d791b2f8551afd101f1b5599c00cc7e14",runtime.queryForObject("SELECT s3v_elmo_audit_manifest_normalized_digest(?::jsonb)",String.class,j));
+        String previewHash=runtime.queryForObject("""
+            SELECT s3v_elmo_audit_manifest_preview_digest(jsonb_populate_record(NULL::s3_elmo_audit_manifest_preview,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'config_version_id',?::text,'catalog_version','2026-12-23-v1','id',?::text,'created_by','owner-é',
+              'created_at','2026-01-03T00:00:00.123456Z','expires_at','2026-01-03T00:15:00.123456Z','receipt',?::jsonb)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.configVersionId().toString(),fixed.receiptId().toString(),j);
+        assertEquals("9f776573d097431fae706ec134ef66798c4caf79a5cc7f12ed281a5bc6dbfd6c",previewHash);
+        String confirm=runtime.queryForObject("""
+            SELECT s3v_elmo_audit_manifest_request_digest(jsonb_populate_record(NULL::s3_elmo_audit_manifest_import,
+              jsonb_build_object('workspace_id',?::text,'project_id',?::text,'created_by','owner-é','idem_key','fixture-key-12345678','preview_id',?::text,'preview_hash',?::text,'confirm_import',true)))
+            """,String.class,fixed.workspaceId().toString(),fixed.projectId().toString(),fixed.receiptId().toString(),previewHash);
+        assertEquals("942b9916fc86c6e3bd11e25ea5183140cc71d6f37936b7ea4d81a24b36c33baa",confirm);
     }
 }

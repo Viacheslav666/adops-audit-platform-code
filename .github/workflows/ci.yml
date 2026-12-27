@@ -46,6 +46,8 @@ jobs:
         run: node scripts/check_pinned_elmo_article_passages_fixture.mjs
       - name: Validate offline masked saved Elmo editorial passages adapter (fixture only)
         run: python -m unittest discover -s scripts -p "test_normalize_saved_elmo_article_passages.py"
+      - name: Validate offline masked saved Elmo audit status manifest adapter (eight synthetic native fixtures only)
+        run: python -m unittest discover -s scripts -p "test_normalize_saved_elmo_audit_manifest.py"
       - name: Validate explicit synthetic Elmo editorial passage witness derivatives (fixture only)
         run: python -m unittest discover -s scripts -p "test_synthetic_elmo_article_passages_fixture.py"
       - name: Validate explicit synthetic HAR video witness derivatives (fixture only)
@@ -379,6 +381,10 @@ jobs:
         env:
           ADOPS_ELMO_ARTICLE_PASSAGES_IMPORT_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s3t_elmo_article_passages.py
+      - name: S3v masked owner Elmo audit status manifest through local API (synthetic fixtures only)
+        env:
+          ADOPS_ELMO_AUDIT_MANIFEST_IMPORT_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s3v_elmo_audit_manifest.py
       - name: S6s retained HAR image response observations through local API (synthetic fixture only)
         env:
           ADOPS_HAR_IMAGE_RESPONSE_STORED_EVAL_UI_SMOKE: fixture
