@@ -76,7 +76,7 @@ class StoredImportElmoAuditManifestWorkflowPostgresTest {
         assertCode(409,"SOURCE_IMPORT_UNAVAILABLE",()->service.create(ws2,p,OWNER,manifestRequest(rules,null,saved)));
         assertCode(403,"WORKSPACE_ACCESS_DENIED",()->service.create(ws,p,VIEWER,manifestRequest(rules,null,saved)));
         assertCode(400,"INVALID_STORED_PLAN",()->service.create(ws,p,OWNER,manifestRequest(List.of("S-01","F-06"),null,saved)));
-        assertCode(400,"INVALID_STORED_PLAN",()->service.create(ws,p,OWNER,manifestRequest(List.of("F-06"),null,saved)));
+        var invalidOld=assertThrows(PlanOnlyProblem.class,()->service.create(ws,p,OWNER,manifestRequest(List.of("F-06"),null,saved)));assertEquals(400,invalidOld.status.value());assertEquals("INVALID_REQUEST",invalidOld.code);
         var plan=service.create(ws,p,OWNER,manifestRequest(rules,null,saved));assertEquals(StoredImportEvaluator.REVISION_V22,plan.evaluatorRevision());assertEquals(rules,plan.supportedRuleIds());
         var snapshot=json.valueToTree(plan).path("sources").get(0);assertEquals(15,snapshot.size());assertEquals(28,snapshot.path("receiptSummary").size());
         assertFalse(snapshot.has("proof"));assertFalse(snapshot.path("receiptSummary").has("checks"));assertFalse(snapshot.path("receiptSummary").has("pages"));assertEquals("FRESH",snapshot.path("freshness").asText());
