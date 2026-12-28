@@ -80,8 +80,13 @@ BEGIN
  RETURN true;
 END $$;
 
-CREATE OR REPLACE FUNCTION s6ab_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
- SELECT CASE WHEN s6ac_prior_outer_revision(revision,rules)<>'stored-import-evaluator-v25' THEN s6ac_prior_outer_revision(revision,rules)
+-- Evaluate each predecessor once. Repeating an immutable SQL helper in CASE expands
+-- the older revision chain geometrically in stored-run proof and evidence guards.
+CREATE OR REPLACE FUNCTION s6ab_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+ DECLARE prior_revision text;
+BEGIN
+ prior_revision:=s6ac_prior_outer_revision(revision,rules);
+ RETURN CASE WHEN prior_revision<>'stored-import-evaluator-v25' THEN prior_revision
  WHEN rules ? 'M-70' THEN 'stored-import-evaluator-v24'
  WHEN rules ? 'S-02' THEN 'stored-import-evaluator-v23'
  WHEN rules ? 'S-01' THEN 'stored-import-evaluator-v22'
@@ -96,8 +101,148 @@ CREATE OR REPLACE FUNCTION s6ab_prior_outer_revision(revision text,rules jsonb) 
  WHEN rules ?| ARRAY['M-76','F-12','N-43'] THEN 'stored-import-evaluator-v13'
  WHEN rules ? 'M-23' THEN 'stored-import-evaluator-v12'
  WHEN rules ?| ARRAY['M-18','M-19','M-25'] THEN 'stored-import-evaluator-v11'
- ELSE 'stored-import-evaluator-v25' END
-$$;
+ ELSE 'stored-import-evaluator-v25' END;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6aa_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+ DECLARE prior_revision text;
+BEGIN
+ prior_revision:=s6ab_prior_outer_revision(revision,rules);
+ RETURN CASE WHEN prior_revision<>'stored-import-evaluator-v24' THEN prior_revision
+ WHEN rules ? 'S-02' THEN 'stored-import-evaluator-v23'
+ WHEN rules ? 'S-01' THEN 'stored-import-evaluator-v22'
+ WHEN rules ? 'M-68' THEN 'stored-import-evaluator-v21'
+ WHEN rules ? 'F-06' THEN 'stored-import-evaluator-v20'
+ WHEN rules ? 'M-66' THEN 'stored-import-evaluator-v19'
+ WHEN rules ? 'M-65' THEN 'stored-import-evaluator-v18'
+ WHEN rules ? 'M-07' THEN 'stored-import-evaluator-v17'
+ WHEN rules ? 'M-X8' THEN 'stored-import-evaluator-v16'
+ WHEN rules ? 'S-12' THEN 'stored-import-evaluator-v15'
+ WHEN rules ?| ARRAY['N-44','N-45','N-46'] THEN 'stored-import-evaluator-v14'
+ WHEN rules ?| ARRAY['M-76','F-12','N-43'] THEN 'stored-import-evaluator-v13'
+ WHEN rules ? 'M-23' THEN 'stored-import-evaluator-v12'
+ WHEN rules ?| ARRAY['M-18','M-19','M-25'] THEN 'stored-import-evaluator-v11'
+ ELSE 'stored-import-evaluator-v24' END;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6z_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+ DECLARE prior_revision text;
+BEGIN
+ prior_revision:=s6aa_prior_outer_revision(revision,rules);
+ RETURN CASE WHEN prior_revision<>'stored-import-evaluator-v23' THEN prior_revision
+ WHEN rules ? 'S-01' THEN 'stored-import-evaluator-v22'
+ WHEN rules ? 'M-68' THEN 'stored-import-evaluator-v21'
+ WHEN rules ? 'F-06' THEN 'stored-import-evaluator-v20'
+ WHEN rules ? 'M-66' THEN 'stored-import-evaluator-v19'
+ WHEN rules ? 'M-65' THEN 'stored-import-evaluator-v18'
+ WHEN rules ? 'M-07' THEN 'stored-import-evaluator-v17'
+ WHEN rules ? 'M-X8' THEN 'stored-import-evaluator-v16'
+ WHEN rules ? 'S-12' THEN 'stored-import-evaluator-v15'
+ WHEN rules ?| ARRAY['N-44','N-45','N-46'] THEN 'stored-import-evaluator-v14'
+ WHEN rules ?| ARRAY['M-76','F-12','N-43'] THEN 'stored-import-evaluator-v13'
+ WHEN rules ? 'M-23' THEN 'stored-import-evaluator-v12'
+ WHEN rules ?| ARRAY['M-18','M-19','M-25'] THEN 'stored-import-evaluator-v11'
+ ELSE 'stored-import-evaluator-v23' END;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6y_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+ DECLARE prior_revision text;
+BEGIN
+ prior_revision:=s6z_prior_outer_revision(revision,rules);
+ RETURN CASE WHEN prior_revision<>'stored-import-evaluator-v22' THEN prior_revision
+ WHEN rules ? 'M-68' THEN 'stored-import-evaluator-v21'
+ WHEN rules ? 'F-06' THEN 'stored-import-evaluator-v20'
+ WHEN rules ? 'M-66' THEN 'stored-import-evaluator-v19'
+ WHEN rules ? 'M-65' THEN 'stored-import-evaluator-v18'
+ WHEN rules ? 'M-07' THEN 'stored-import-evaluator-v17'
+ WHEN rules ? 'M-X8' THEN 'stored-import-evaluator-v16'
+ WHEN rules ? 'S-12' THEN 'stored-import-evaluator-v15'
+ WHEN rules ?| ARRAY['N-44','N-45','N-46'] THEN 'stored-import-evaluator-v14'
+ WHEN rules ?| ARRAY['M-76','F-12','N-43'] THEN 'stored-import-evaluator-v13'
+ WHEN rules ? 'M-23' THEN 'stored-import-evaluator-v12'
+ WHEN rules ?| ARRAY['M-18','M-19','M-25'] THEN 'stored-import-evaluator-v11'
+ ELSE 'stored-import-evaluator-v22' END;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6x_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+ DECLARE prior_revision text;
+BEGIN
+ prior_revision:=s6y_prior_outer_revision(revision,rules);
+ RETURN CASE WHEN prior_revision<>'stored-import-evaluator-v21' THEN prior_revision
+ WHEN rules ? 'F-06' THEN 'stored-import-evaluator-v20'
+ WHEN rules ? 'M-66' THEN 'stored-import-evaluator-v19'
+ WHEN rules ? 'M-65' THEN 'stored-import-evaluator-v18'
+ WHEN rules ? 'M-07' THEN 'stored-import-evaluator-v17'
+ WHEN rules ? 'M-X8' THEN 'stored-import-evaluator-v16'
+ WHEN rules ? 'S-12' THEN 'stored-import-evaluator-v15'
+ WHEN rules ?| ARRAY['N-44','N-45','N-46'] THEN 'stored-import-evaluator-v14'
+ WHEN rules ?| ARRAY['M-76','F-12','N-43'] THEN 'stored-import-evaluator-v13'
+ WHEN rules ? 'M-23' THEN 'stored-import-evaluator-v12'
+ WHEN rules ?| ARRAY['M-18','M-19','M-25'] THEN 'stored-import-evaluator-v11'
+ ELSE 'stored-import-evaluator-v21' END;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6w_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+ DECLARE prior_revision text;
+BEGIN
+ prior_revision:=s6x_prior_outer_revision(revision,rules);
+ RETURN CASE WHEN prior_revision<>'stored-import-evaluator-v20' THEN prior_revision
+ WHEN rules ? 'M-66' THEN 'stored-import-evaluator-v19'
+ WHEN rules ? 'M-65' THEN 'stored-import-evaluator-v18'
+ WHEN rules ? 'M-07' THEN 'stored-import-evaluator-v17'
+ WHEN rules ? 'M-X8' THEN 'stored-import-evaluator-v16'
+ WHEN rules ? 'S-12' THEN 'stored-import-evaluator-v15'
+ WHEN rules ?| ARRAY['N-44','N-45','N-46'] THEN 'stored-import-evaluator-v14'
+ WHEN rules ?| ARRAY['M-76','F-12','N-43'] THEN 'stored-import-evaluator-v13'
+ WHEN rules ? 'M-23' THEN 'stored-import-evaluator-v12'
+ WHEN rules ?| ARRAY['M-18','M-19','M-25'] THEN 'stored-import-evaluator-v11'
+ ELSE 'stored-import-evaluator-v20' END;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6v_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+ DECLARE prior_revision text;
+BEGIN
+ prior_revision:=s6w_prior_outer_revision(revision,rules);
+ RETURN CASE WHEN prior_revision<>'stored-import-evaluator-v19' THEN prior_revision
+ WHEN rules ? 'M-65' THEN 'stored-import-evaluator-v18'
+ WHEN rules ? 'M-07' THEN 'stored-import-evaluator-v17'
+ WHEN rules ? 'M-X8' THEN 'stored-import-evaluator-v16'
+ WHEN rules ? 'S-12' THEN 'stored-import-evaluator-v15'
+ WHEN rules ?| ARRAY['N-44','N-45','N-46'] THEN 'stored-import-evaluator-v14'
+ WHEN rules ?| ARRAY['M-76','F-12','N-43'] THEN 'stored-import-evaluator-v13'
+ WHEN rules ? 'M-23' THEN 'stored-import-evaluator-v12'
+ WHEN rules ?| ARRAY['M-18','M-19','M-25'] THEN 'stored-import-evaluator-v11'
+ ELSE 'stored-import-evaluator-v19' END;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6t_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+ DECLARE prior_revision text;
+BEGIN
+ prior_revision:=s6v_prior_outer_revision(revision,rules);
+ RETURN CASE WHEN prior_revision<>'stored-import-evaluator-v18' THEN prior_revision
+ WHEN rules ? 'M-07' THEN 'stored-import-evaluator-v17'
+ WHEN rules ? 'M-X8' THEN 'stored-import-evaluator-v16'
+ WHEN rules ? 'S-12' THEN 'stored-import-evaluator-v15'
+ WHEN rules ?| ARRAY['N-44','N-45','N-46'] THEN 'stored-import-evaluator-v14'
+ WHEN rules ?| ARRAY['M-76','F-12','N-43'] THEN 'stored-import-evaluator-v13'
+ WHEN rules ? 'M-23' THEN 'stored-import-evaluator-v12'
+ WHEN rules ?| ARRAY['M-18','M-19','M-25'] THEN 'stored-import-evaluator-v11'
+ ELSE 'stored-import-evaluator-v18' END;
+END $$;
+
+CREATE OR REPLACE FUNCTION s6s_prior_outer_revision(revision text,rules jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+ DECLARE prior_revision text;
+BEGIN
+ prior_revision:=s6t_prior_outer_revision(revision,rules);
+ RETURN CASE WHEN prior_revision<>'stored-import-evaluator-v17' THEN prior_revision
+ WHEN rules ? 'M-X8' THEN 'stored-import-evaluator-v16'
+ WHEN rules ? 'S-12' THEN 'stored-import-evaluator-v15'
+ WHEN rules ?| ARRAY['N-44','N-45','N-46'] THEN 'stored-import-evaluator-v14'
+ WHEN rules ?| ARRAY['M-76','F-12','N-43'] THEN 'stored-import-evaluator-v13'
+ WHEN rules ? 'M-23' THEN 'stored-import-evaluator-v12'
+ WHEN rules ?| ARRAY['M-18','M-19','M-25'] THEN 'stored-import-evaluator-v11'
+ ELSE 'stored-import-evaluator-v17' END;
+END $$;
 
 CREATE OR REPLACE FUNCTION s6ab_residual_sources(revision text,rules jsonb,sources jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE STRICT AS $$
  SELECT CASE WHEN s6ac_prior_outer_revision(revision,rules)='stored-import-evaluator-v25' AND NOT rules ?| ARRAY['S-01','M-70'] THEN (SELECT coalesce(jsonb_agg(j ORDER BY ord),'[]'::jsonb) FROM jsonb_array_elements(s6ac_residual_sources(revision,rules,sources)) WITH ORDINALITY t(j,ord) WHERE j->>'source'<>'ELMO_AUDIT_MANIFEST_OWNER') ELSE s6ac_residual_sources(revision,rules,sources) END
