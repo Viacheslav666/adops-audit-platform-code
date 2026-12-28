@@ -128,7 +128,7 @@ class StoredImportElmoAuditManifestWorkflowPostgresTest {
         UUID positive=manifestImport(manifestFixture("positive")),stale=manifestImport(manifestFixture("stale")),zeroReach=manifestImport(manifestFixture("zero-reach")),zeroRead=manifestImport(manifestFixture("zero-read"));
         assertCode(409,"SOURCE_IMPORT_UNAVAILABLE",()->service.create(ws2,p,OWNER,manifestRequest(single,null,positive)));
         assertCode(403,"WORKSPACE_ACCESS_DENIED",()->service.create(ws,p,VIEWER,manifestRequest(single,null,positive)));
-        assertCode(400,"INVALID_STORED_PLAN",()->service.create(ws,p,OWNER,manifestRequest(single,null,null)));
+        var empty=assertThrows(PlanOnlyProblem.class,()->service.create(ws,p,OWNER,manifestRequest(single,null,null)));assertEquals(400,empty.status.value());assertEquals("INVALID_REQUEST",empty.code);
         var pl=service.create(ws,p,OWNER,manifestRequest(single,null,positive));assertEquals(StoredImportEvaluator.REVISION_V24,pl.evaluatorRevision());
         var run=service.launch(ws,p,OWNER,key(),launch(pl));var one=service.rules(ws,p,VIEWER,run.runId()).items().getFirst();var rows=service.evidence(ws,p,VIEWER,run.runId()).items();
         assertEquals("PARTIAL",one.verdict());assertEquals("COMPLETED",one.status());assertFalse(one.complete());assertEquals(Boolean.FALSE,one.authorizesMetricPass());
