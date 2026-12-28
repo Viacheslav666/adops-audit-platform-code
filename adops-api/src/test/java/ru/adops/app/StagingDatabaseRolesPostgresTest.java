@@ -4303,8 +4303,9 @@ class StagingDatabaseRolesPostgresTest {
             manifestRehash(forged,!Set.of("WRONG_FILE_SHA","WRONG_FILE_BYTES","EXTRA_ROOT").contains(bad));
             assertEquals("P0622",state(assertThrows(DataAccessException.class,()->manifestPreview(project,config,principal,forged))),bad);
         }
-        // V066 uses ordinal 31. Recompute the full set of digests for invalid typed rows;
-        // the original immutable manifest proof must reject, not silently emit NO_DATA.
+        // V066 uses ordinal 31. Recompute the full set of digests for invalid typed values.
+        // Extra fields cannot be canonicalized or digested: prove a valid complete receipt
+        // first, then mutate only the check shape and require explicit rejection.
         for(String bad:List.of("ORDINAL","ID","GROUP","STATUS","EXTRA")){
             var forged=r.deepCopy();forged.put("receiptId",UUID.randomUUID().toString());
             var check=(com.fasterxml.jackson.databind.node.ObjectNode)forged.at("/checks/30");
@@ -4314,10 +4315,23 @@ class StagingDatabaseRolesPostgresTest {
                 case "ID" -> check.put("checkId","sitemap-lastmod");
                 case "GROUP" -> check.put("group","read");
                 case "STATUS" -> check.put("reportedStatus","WARN");
-                case "EXTRA" -> check.put("rawField","synthetic denied shape");
+                case "EXTRA" -> {
+                    manifestRehash(forged,true);
+                    manifestValidate(project,config,forged);
+                    check.put("rawField","synthetic denied shape");
+                    var canonicalFailure=assertThrows(DataAccessException.class,()->manifestCanonical(forged));
+                    assertEquals("P0001",state(canonicalFailure));
+                    assertTrue(canonicalFailure.getMostSpecificCause().getMessage().contains("S3v canonical object"));
+                    var digestFailure=assertThrows(DataAccessException.class,()->runtime.queryForObject("SELECT s3v_elmo_audit_manifest_normalized_digest(?::jsonb)",String.class,forged.toString()));
+                    assertEquals("P0001",state(digestFailure));
+                    assertTrue(digestFailure.getMostSpecificCause().getMessage().contains("S3v digest check"));
+                    var shapeFailure=assertThrows(DataAccessException.class,()->manifestValidate(project,config,forged));
+                    assertEquals("P0001",state(shapeFailure));
+                    assertTrue(shapeFailure.getMostSpecificCause().getMessage().contains("S3v exact check row shape"));
+                }
                 default -> throw new AssertionError(bad);
             }
-            manifestRehash(forged,true);
+            if(!"EXTRA".equals(bad))manifestRehash(forged,true);
             assertEquals("P0622",state(assertThrows(DataAccessException.class,()->manifestPreview(project,config,principal,forged))),bad);
         }
         // Historical proof independently rejects a substituted root even when all typed and envelope digests are rehashed.
