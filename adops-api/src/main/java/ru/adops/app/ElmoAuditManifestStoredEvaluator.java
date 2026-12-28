@@ -20,6 +20,9 @@ final class ElmoAuditManifestStoredEvaluator {
     private static final List<String> SAMEAS_MISSING=List.of("ACTUAL_VISIBLE_SOCIAL_LINK_VERIFICATION","INDEPENDENT_NATIVE_REPORT_VERIFICATION","OWNER_SOCIAL_PROFILE_REGISTRY","PROFILE_OWNERSHIP_CONFIRMATION","PROFILE_STATUS_VERIFICATION","REPRESENTATIVE_MARKET_LANGUAGE_COVERAGE","SOCIAL_PROFILE_URL_CONCORDANCE");
     static final String REACHABILITY_RULE="M-63",REACHABILITY_POSITIVE="RETAINED_ELMO_BOT_REACHABILITY_STATUS",REACHABILITY_NO_WITNESS="NO_RETAINED_ELMO_BOT_REACHABILITY_STATUS";
     private static final List<String> REACHABILITY_MISSING=List.of("ACTUAL_AI_BOT_UA_RESPONSE_DETAILS","CURRENT_SITE_RESPONSE_VERIFICATION","INDEPENDENT_NATIVE_REPORT_VERIFICATION","PROBE_SCOPE_AND_COVERAGE_VERIFICATION","VERIFIED_REAL_BOT_AVAILABILITY");
+    static final String PRICING_RULE="N-26",PRICING_POSITIVE="RETAINED_ELMO_HOMEPAGE_PRICING_LINK_STATUS",PRICING_NO_WITNESS="NO_RETAINED_ELMO_HOMEPAGE_PRICING_LINK_STATUS";
+    private static final List<String> PRICING_MISSING=List.of("ACTUAL_VISIBLE_PRICE_AND_TERMS","APPROVED_BUSINESS_REFERENCE","CONTACT_GUARANTEE_RETURN_VERIFICATION","INDEPENDENT_NATIVE_REPORT_VERIFICATION","MARKET_CURRENCY_OFFER_CONCORDANCE","PRICING_LINK_AND_DESTINATION_VERIFICATION","REPRESENTATIVE_PAGE_COVERAGE");
+    private static final Set<String> PRICING_ELIGIBLE=Set.of("info","pass","warn");
     static final String SOURCE_MISSING="FRESH_COMPATIBLE_ELMO_AUDIT_MANIFEST_REQUIRED",NO_WITNESS="REPORTED_ELMO_AUDIT_STATUS_GROUPS_INSUFFICIENT",POSITIVE="RETAINED_ELMO_AUDIT_STATUS_MANIFEST";
     private static final List<String> MISSING=List.of("ACTUAL_AUDIT_EXECUTION","CROSS_TOOL_CONCORDANCE","INDEPENDENT_NATIVE_REPORT_VERIFICATION","REPRESENTATIVE_AUDIT_COVERAGE");
     private ElmoAuditManifestStoredEvaluator(){}
@@ -110,6 +113,14 @@ final class ElmoAuditManifestStoredEvaluator {
         if(ordinal!=6||!reachabilityEligible(source))throw invalid();
         return source.rows().get(5);
     }
+    /** V28 retains only the original pricing-link label; INFO is not an evaluated group. */
+    static boolean pricingEligible(Verified source){
+        return source!=null&&"FRESH".equals(source.snapshot().freshness())&&PRICING_ELIGIBLE.contains(source.rows().get(34).reportedStatus());
+    }
+    static Check pricingEvidence(Verified source,int ordinal){
+        if(ordinal!=35||!pricingEligible(source))throw invalid();
+        return source.rows().get(34);
+    }
     static Check parseRow(JsonNode n){
         try{
             if(n==null||!n.isObject()||n.size()!=4||!n.has("ordinal")||!n.has("checkId")||!n.has("group")||!n.has("reportedStatus"))throw invalid();
@@ -119,7 +130,13 @@ final class ElmoAuditManifestStoredEvaluator {
     record Outcome(String verdict,List<String> reasonCodes,List<String> missingSources,List<Ref> evidence,int matchedEvidenceCount,int omittedEvidenceCount){
         Outcome{
             reasonCodes=List.copyOf(reasonCodes);missingSources=List.copyOf(missingSources);evidence=List.copyOf(evidence);
-            if(reachabilityShape(reasonCodes,missingSources)){
+            if(pricingShape(reasonCodes,missingSources)){
+                if("PARTIAL".equals(verdict)){
+                    if(!reasonCodes.equals(List.of(PRICING_POSITIVE))||!missingSources.equals(PRICING_MISSING)||matchedEvidenceCount!=1||omittedEvidenceCount!=0||!evidence.equals(List.of(new Ref(KIND,35))))throw invalid();
+                }else if(!"NO_DATA".equals(verdict)||!evidence.isEmpty()||matchedEvidenceCount!=0||omittedEvidenceCount!=0||
+                    !(reasonCodes.equals(List.of(SOURCE_MISSING))&&missingSources.equals(pricingMissing("FRESH_COMPATIBLE_IMPORT"))||
+                      reasonCodes.equals(List.of(PRICING_NO_WITNESS))&&missingSources.equals(pricingMissing("RETAINED_REPORTED_HOMEPAGE_PRICING_LINK_STATUS"))))throw invalid();
+            }else if(reachabilityShape(reasonCodes,missingSources)){
                 if("PARTIAL".equals(verdict)){
                     if(!reasonCodes.equals(List.of(REACHABILITY_POSITIVE))||!missingSources.equals(REACHABILITY_MISSING)||matchedEvidenceCount!=1||omittedEvidenceCount!=0||!evidence.equals(List.of(new Ref(KIND,6))))throw invalid();
                 }else if(!"NO_DATA".equals(verdict)||!evidence.isEmpty()||matchedEvidenceCount!=0||omittedEvidenceCount!=0||
@@ -151,6 +168,7 @@ final class ElmoAuditManifestStoredEvaluator {
                 !(reasonCodes.equals(List.of(SOURCE_MISSING))&&missingSources.equals(missing("FRESH_COMPATIBLE_IMPORT"))||
                   reasonCodes.equals(List.of(NO_WITNESS))&&missingSources.equals(missing("REPORTED_EVALUATED_STATUS_EACH_GROUP"))))throw invalid();
         }
+        boolean pricing(){return pricingShape(reasonCodes,missingSources);}
         boolean reachability(){return reachabilityShape(reasonCodes,missingSources);}
         boolean sameas(){return sameasShape(reasonCodes,missingSources);}
         boolean freshness(){return freshnessShape(reasonCodes,missingSources);}
@@ -205,6 +223,16 @@ final class ElmoAuditManifestStoredEvaluator {
     private static Outcome reachabilityNoData(String reason,String extra){return new Outcome("NO_DATA",List.of(reason),reachabilityMissing(extra),List.of(),0,0);}
     private static List<String> reachabilityMissing(String extra){var keys=new TreeSet<>(REACHABILITY_MISSING);keys.add(extra);return List.copyOf(keys);}
     private static boolean reachabilityShape(List<String> reason,List<String> missing){return reason.equals(List.of(REACHABILITY_POSITIVE))||reason.equals(List.of(REACHABILITY_NO_WITNESS))||reason.equals(List.of(SOURCE_MISSING))&&missing.equals(reachabilityMissing("FRESH_COMPATIBLE_IMPORT"));}
+    static Outcome evaluatePricing(String ruleId,Verified source){
+        if(!PRICING_RULE.equals(ruleId))throw invalid();
+        if(source==null||"STALE".equals(source.snapshot().freshness()))return pricingNoData(SOURCE_MISSING,"FRESH_COMPATIBLE_IMPORT");
+        if(!"FRESH".equals(source.snapshot().freshness()))throw invalid();
+        if(!pricingEligible(source))return pricingNoData(PRICING_NO_WITNESS,"RETAINED_REPORTED_HOMEPAGE_PRICING_LINK_STATUS");
+        return new Outcome("PARTIAL",List.of(PRICING_POSITIVE),PRICING_MISSING,List.of(new Ref(KIND,35)),1,0);
+    }
+    private static Outcome pricingNoData(String reason,String extra){return new Outcome("NO_DATA",List.of(reason),pricingMissing(extra),List.of(),0,0);}
+    private static List<String> pricingMissing(String extra){var keys=new TreeSet<>(PRICING_MISSING);keys.add(extra);return List.copyOf(keys);}
+    private static boolean pricingShape(List<String> reason,List<String> missing){return reason.equals(List.of(PRICING_POSITIVE))||reason.equals(List.of(PRICING_NO_WITNESS))||reason.equals(List.of(SOURCE_MISSING))&&missing.equals(pricingMissing("FRESH_COMPATIBLE_IMPORT"));}
     private static Outcome noData(String reason,String extra){return new Outcome("NO_DATA",List.of(reason),missing(extra),List.of(),0,0);}
     private static List<String> missing(String extra){var keys=new TreeSet<>(MISSING);keys.add(extra);return List.copyOf(keys);}
     private static String text(JsonNode n,String k){var v=n.get(k);if(v==null||!v.isTextual())throw invalid();return v.textValue();}

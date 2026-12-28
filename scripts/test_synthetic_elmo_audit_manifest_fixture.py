@@ -168,6 +168,48 @@ class SyntheticAuditManifestTest(unittest.TestCase):
             with self.assertRaises(ValueError):h.bot_reachability_status_native(status,ANCHOR)
         for variant in ("bot-reachability-pass","bot-reachability-not_checked","bot-reachability-error","../bot-reachability-warn"):
             with self.assertRaises(ValueError):h.masked_fixture(variant,ANCHOR)
+    def test_explicit_pricing_status_and_info_only_group_derivatives(self):
+        digests={h.sha(h.shifted_native(ANCHOR))}
+        mask_digests={h.sha(h.masked_fixture("positive",ANCHOR))}
+        for i,variant in enumerate(h.PRICING_VARIANTS):
+            with self.subTest(variant=variant):
+                anchor=ANCHOR+dt.timedelta(milliseconds=i+1)
+                shifted=h.shifted_native(anchor);old=json.loads(shifted)
+                self.assertEqual(shifted.replace(h._time(anchor).encode(),h.ORIGINAL.encode(),1),h.sealed_native())
+                is_info_only=variant=="pricing-info-only-understand"
+                status="info" if is_info_only else h._pricing_status(variant)
+                native=h.pricing_info_only_understand_native(anchor) if is_info_only else h.pricing_status_native(status,anchor)
+                actual=json.loads(native);checks=actual["sites"][0]["checks"];original=old["sites"][0]["checks"]
+                self.assertEqual((checks[34]["id"],checks[34]["group"],original[34]["status"],checks[34]["status"]),("pricing","understand","info",status))
+                statuses=[c["status"] for c in checks]
+                summary=actual["sites"][0]["summary"]
+                self.assertEqual(summary,{"pass":statuses.count("pass"),"warn":statuses.count("warn"),"fail":statuses.count("fail"),"notChecked":statuses.count("not_checked")})
+                self.assertEqual(sum(summary.values())+statuses.count("info"),39)
+                for j,(a,b) in enumerate(zip(original,checks,strict=True)):
+                    want=status if j==34 else "not_checked" if is_info_only and a["group"]=="understand" else a["status"]
+                    self.assertEqual(b["status"],want)
+                    b["status"]=a["status"]
+                actual["sites"][0]["summary"]=old["sites"][0]["summary"]
+                self.assertEqual(old,actual)
+                mask=h.masked_fixture(variant,anchor)
+                self.assertEqual(mask,normalize(native,h.ORIGIN,"v0.8.2"))
+                projected=json.loads(mask);expected=json.loads(h.sealed_mask())
+                self.assertEqual(projected["checks"][34],{"ordinal":35,"checkId":"pricing","group":"understand","reportedStatus":status})
+                self.assertEqual(projected["auditedAt"],h._time(anchor,True))
+                self.assertEqual((projected["nativeFileSha256"],projected["nativeFileBytes"]),(h.sha(native),len(native)))
+                self.assertNotIn(h.sha(native),digests);digests.add(h.sha(native))
+                self.assertNotIn(h.sha(mask),mask_digests);mask_digests.add(h.sha(mask))
+                self.assertEqual(eligible(projected["checks"]),not is_info_only)
+                for j,row in enumerate(expected["checks"]):
+                    if j==34:row["reportedStatus"]=status
+                    elif is_info_only and row["group"]=="understand":row["reportedStatus"]="not_checked"
+                for key in ("auditedAt","nativeFileBytes","nativeFileSha256"):expected.pop(key);projected.pop(key)
+                self.assertEqual(expected,projected)
+        self.assertEqual(len(digests),6);self.assertEqual(len(mask_digests),6)
+        for status in ("info","error","WARN","../../pass",None):
+            with self.assertRaises(ValueError):h.pricing_status_native(status,ANCHOR)
+        for variant in ("pricing-info","pricing-not_checked","pricing-error","../pricing-warn","pricing-info-only-read"):
+            with self.assertRaises(ValueError):h.masked_fixture(variant,ANCHOR)
     def test_exact_elapsed_cutoff(self):
         sample=json.loads(h.masked_fixture("positive",ANCHOR))
         audited=dt.datetime.fromisoformat(sample["auditedAt"].replace("Z","+00:00"))

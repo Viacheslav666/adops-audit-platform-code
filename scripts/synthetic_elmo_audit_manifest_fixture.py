@@ -127,6 +127,38 @@ BOT_VARIANTS=("bot-reachability-warn","bot-reachability-fail","bot-reachability-
 def _bot_status(variant):
     if variant not in BOT_VARIANTS:raise ValueError("Invalid synthetic bot-reachability variant")
     return variant.removeprefix("bot-reachability-").replace("-","_")
+PRICING_VARIANTS=("pricing-warn","pricing-pass","pricing-fail","pricing-not-checked","pricing-info-only-understand")
+def pricing_status_native(status,anchor):
+    if status not in ("warn","pass","fail","not_checked"):raise ValueError("Invalid pricing synthetic status")
+    # Explicit non-producer status-only mutation; FAIL is not a native pricing outcome.
+    shifted=shifted_native(anchor);before=json.loads(shifted);after=json.loads(shifted)
+    checks=after["sites"][0]["checks"]
+    if len(checks)!=39 or checks[34]["id"]!="pricing" or checks[34]["group"]!="understand" or checks[34]["status"]!="info":
+        raise ValueError("Unexpected sealed pricing fixture")
+    checks[34]["status"]=status;after["sites"][0]["summary"]=_summary(checks)
+    reversed_value=json.loads(json.dumps(after,ensure_ascii=True,allow_nan=False))
+    reversed_value["sites"][0]["checks"][34]["status"]="info"
+    reversed_value["sites"][0]["summary"]=before["sites"][0]["summary"]
+    if reversed_value!=before:raise ValueError("Unexpected unrelated pricing mutation")
+    return json.dumps(after,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode("ascii")
+def pricing_info_only_understand_native(anchor):
+    # Deliberately mutated synthetic native fixture, NOT new producer output.
+    shifted=shifted_native(anchor);before=json.loads(shifted);after=json.loads(shifted)
+    checks=after["sites"][0]["checks"]
+    if len(checks)!=39 or checks[34]["id"]!="pricing" or checks[34]["group"]!="understand" or checks[34]["status"]!="info" or any(c["group"]!="understand" for c in checks[26:39]) or any(c["group"]=="understand" for c in checks[:26]):
+        raise ValueError("Unexpected sealed pricing matrix")
+    for i,c in enumerate(checks):
+        if c["group"]=="understand" and i!=34:c["status"]="not_checked"
+    after["sites"][0]["summary"]=_summary(checks)
+    reversed_value=json.loads(json.dumps(after,ensure_ascii=True,allow_nan=False))
+    for i,c in enumerate(reversed_value["sites"][0]["checks"]):
+        if c["group"]=="understand" and i!=34:c["status"]=before["sites"][0]["checks"][i]["status"]
+    reversed_value["sites"][0]["summary"]=before["sites"][0]["summary"]
+    if reversed_value!=before:raise ValueError("Unexpected unrelated pricing group mutation")
+    return json.dumps(after,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode("ascii")
+def _pricing_status(variant):
+    if variant not in PRICING_VARIANTS[:4]:raise ValueError("Invalid synthetic pricing variant")
+    return variant.removeprefix("pricing-").replace("-","_")
 def masked_fixture(variant,anchor=None):
     if variant=="stale":
         if anchor is not None:raise ValueError("Sealed stale fixture must not be shifted")
@@ -136,6 +168,8 @@ def masked_fixture(variant,anchor=None):
     elif type(variant) is str and variant.startswith("zero-") and variant[5:] in GROUPS:native=zero_group_native(variant[5:],anchor)
     elif variant in ("sameas-warn","sameas-pass","sameas-info"):native=sameas_status_native(variant[7:],anchor)
     elif variant in BOT_VARIANTS:native=bot_reachability_status_native(_bot_status(variant),anchor)
+    elif variant=="pricing-info-only-understand":native=pricing_info_only_understand_native(anchor)
+    elif variant in PRICING_VARIANTS[:4]:native=pricing_status_native(_pricing_status(variant),anchor)
     else:raise ValueError("Invalid synthetic fixture variant")
     masked=normalize(native,ORIGIN,"v0.8.2")
     old=sealed_mask(NOTCHECKED if variant=="retimed-native-notchecked" else WARN)
@@ -153,6 +187,12 @@ def masked_fixture(variant,anchor=None):
     if variant in BOT_VARIANTS:
         if expected["checks"][5]!={"ordinal":6,"checkId":"bot-reachability","group":"reach","reportedStatus":"pass"}:raise ValueError("Unexpected original bot-reachability mask")
         expected["checks"][5]["reportedStatus"]=_bot_status(variant)
+    if variant in PRICING_VARIANTS:
+        if expected["checks"][34]!={"ordinal":35,"checkId":"pricing","group":"understand","reportedStatus":"info"}:raise ValueError("Unexpected original pricing mask")
+        if variant=="pricing-info-only-understand":
+            for i,row in enumerate(expected["checks"]):
+                if row["group"]=="understand" and i!=34:row["reportedStatus"]="not_checked"
+        else:expected["checks"][34]["reportedStatus"]=_pricing_status(variant)
     if json.loads(masked)!=expected:raise ValueError("Unexpected synthetic mask projection")
     return masked
 
@@ -161,7 +201,7 @@ if __name__=="__main__":
     import sys
     p=argparse.ArgumentParser(description="Emit only a verified masked synthetic audit manifest fixture")
     p.add_argument("--synthetic-test-only",required=True,action="store_true")
-    p.add_argument("--variant",choices=("stale","positive","zero-reach","zero-read","zero-understand","retimed-native-notchecked","sameas-warn","sameas-pass","sameas-info")+BOT_VARIANTS,required=True)
+    p.add_argument("--variant",choices=("stale","positive","zero-reach","zero-read","zero-understand","retimed-native-notchecked","sameas-warn","sameas-pass","sameas-info")+BOT_VARIANTS+PRICING_VARIANTS,required=True)
     p.add_argument("--anchor",help="explicit report completion YYYY-MM-DDTHH:mm:ss.SSSZ")
     args=p.parse_args()
     try:

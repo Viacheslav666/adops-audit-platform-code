@@ -45,7 +45,7 @@ export function matchesManifestEvidence(e:ManifestEvidence,rows:ManifestRow[]){r
 
 export const sitemapLastmodRuleId='M-70' as const;
 export const isSitemapLastmodRule=(id:string)=>id===sitemapLastmodRuleId;
-export const usesManifestRule=(id:string)=>isManifestRule(id)||isSitemapLastmodRule(id)||isContentFreshnessRule(id)||isSameAsIssueRule(id)||isBotReachabilityRule(id);
+export const usesManifestRule=(id:string)=>isManifestRule(id)||isSitemapLastmodRule(id)||isContentFreshnessRule(id)||isSameAsIssueRule(id)||isBotReachabilityRule(id)||isPricingRule(id);
 export const sitemapLastmodPositive='RETAINED_ELMO_SITEMAP_LASTMOD_WARNING',sitemapLastmodUnavailable=manifestUnavailable,sitemapLastmodNoWarning='NO_RETAINED_ELMO_SITEMAP_LASTMOD_WARNING';
 const sitemapLastmodBaseMissing=['ACTUAL_SITEMAP_ENTRY_VERIFICATION','CMS_CONTENT_CHANGE_HISTORY','INDEPENDENT_NATIVE_REPORT_VERIFICATION','LASTMOD_DATE_ACCURACY','REPRESENTATIVE_SITEMAP_COVERAGE'];
 export const sitemapLastmodMissingFor=(reason:string)=>[...sitemapLastmodBaseMissing,...(reason===sitemapLastmodUnavailable?['FRESH_COMPATIBLE_IMPORT']:reason===sitemapLastmodNoWarning?['RETAINED_REPORTED_SITEMAP_LASTMOD_WARNING']:[])].sort();
@@ -94,4 +94,17 @@ export function deriveBotReachability(source:ManifestSourceSnapshot|undefined,ro
  const reason=source?.freshness!=='FRESH'?botReachabilityUnavailable:row?.checkId==='bot-reachability'&&row.group==='reach'&&['pass','warn','fail'].includes(row.reportedStatus)?botReachabilityPositive:botReachabilityNoWitness;
  const refs=reason===botReachabilityPositive?[6]:[];
  return {verdict:refs.length?'PARTIAL' as const:'NO_DATA' as const,reasonCodes:[reason],missingSources:botReachabilityMissingFor(reason),refs,matchedEvidenceCount:refs.length,omittedEvidenceCount:0}
+}
+
+export const pricingRuleId='N-26' as const;
+export const isPricingRule=(id:string)=>id===pricingRuleId;
+export const pricingPositive='RETAINED_ELMO_HOMEPAGE_PRICING_LINK_STATUS',pricingUnavailable=manifestUnavailable,pricingNoWitness='NO_RETAINED_ELMO_HOMEPAGE_PRICING_LINK_STATUS';
+const pricingBaseMissing=['ACTUAL_VISIBLE_PRICE_AND_TERMS','APPROVED_BUSINESS_REFERENCE','CONTACT_GUARANTEE_RETURN_VERIFICATION','INDEPENDENT_NATIVE_REPORT_VERIFICATION','MARKET_CURRENCY_OFFER_CONCORDANCE','PRICING_LINK_AND_DESTINATION_VERIFICATION','REPRESENTATIVE_PAGE_COVERAGE'];
+export const pricingMissingFor=(reason:string)=>[...pricingBaseMissing,...(reason===pricingUnavailable?['FRESH_COMPATIBLE_IMPORT']:reason===pricingNoWitness?['RETAINED_REPORTED_HOMEPAGE_PRICING_LINK_STATUS']:[])].sort();
+export function derivePricing(source:ManifestSourceSnapshot|undefined,rows:ManifestRow[]){
+ if(!source&&rows.length||source&&rows.length!==39)throw invalid();
+ const exactRows=rows.map((r,i)=>parseCheck(r,i+1)),row=exactRows[34];
+ const reason=source?.freshness!=='FRESH'?pricingUnavailable:row?.checkId==='pricing'&&row.group==='understand'&&['info','pass','warn'].includes(row.reportedStatus)?pricingPositive:pricingNoWitness;
+ const refs=reason===pricingPositive?[35]:[];
+ return {verdict:refs.length?'PARTIAL' as const:'NO_DATA' as const,reasonCodes:[reason],missingSources:pricingMissingFor(reason),refs,matchedEvidenceCount:refs.length,omittedEvidenceCount:0}
 }

@@ -930,6 +930,45 @@ class StoredJointGscPostgresTest {
         assertEquals(priorV26Evidence,v27Evidence);
         assertEquals(priorV26Evidence.size(),stored.evidence(ws,p,VIEWER,v27Run.runId()).size());
         assertEquals(v27Run.runId(),stored.launch(ws,p,OWNER,v27.planId(),v27.planHash(),v27Key,(a,b)->{throw new AssertionError("V27 replay must not reevaluate");}).runId());
+        // V28 adds the independent ordinal35 retained pricing-link label, reusing the exact V27 evidence union.
+        var v28Rules=new ArrayList<>(v27Rules);v28Rules.add("N-26");
+        var v28=stored.createPlan(ws,p,OWNER,cfg,CAT,v28Rules,v23Sources,90,List.of(),List.of(graphPolicy),List.of(own,reciprocal),policies,leaderPolicy);
+        assertEquals("stored-import-evaluator-v28",v28.evaluatorRevision());
+        assertEquals("stored-import-evaluator-v27",scoped(ws,()->db.queryForObject("SELECT s6ae_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v26",scoped(ws,()->db.queryForObject("SELECT s6ad_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v25",scoped(ws,()->db.queryForObject("SELECT s6ac_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v24",scoped(ws,()->db.queryForObject("SELECT s6ab_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v23",scoped(ws,()->db.queryForObject("SELECT s6aa_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v22",scoped(ws,()->db.queryForObject("SELECT s6z_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v21",scoped(ws,()->db.queryForObject("SELECT s6y_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v20",scoped(ws,()->db.queryForObject("SELECT s6x_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v19",scoped(ws,()->db.queryForObject("SELECT s6w_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v18",scoped(ws,()->db.queryForObject("SELECT s6v_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v17",scoped(ws,()->db.queryForObject("SELECT s6t_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v16",scoped(ws,()->db.queryForObject("SELECT s6s_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v15",scoped(ws,()->db.queryForObject("SELECT s6r_prior_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v13",scoped(ws,()->db.queryForObject("SELECT s6p_outer_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v12",scoped(ws,()->db.queryForObject("SELECT s6p_browser_revision(evaluator_revision,rule_ids) FROM s6_stored_plan WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v10",scoped(ws,()->db.queryForObject("SELECT s6m_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v28.planId())));
+        assertEquals("stored-import-evaluator-v9",scoped(ws,()->db.queryForObject("SELECT s6l_prior_revision(p0) FROM s6_stored_plan p0 WHERE id=?",String.class,v28.planId())));
+        String v28Key=key();var v28Run=stored.launch(ws,p,OWNER,v28.planId(),v28.planHash(),v28Key,evaluator::evaluate);
+        assertTrue(scoped(ws,()->db.queryForObject("SELECT s6m_run_proof(?,?,?)",Boolean.class,ws,p,v28Run.runId())));
+        var v28Rows=rules(v28Run.runId());assertEquals(new HashSet<>(v28Rules),v28Rows.keySet());
+        var n26=v28Rows.get("N-26");assertEquals("PARTIAL",n26.verdict());assertEquals(1,n26.matchedEvidenceCount());assertEquals(0,n26.omittedEvidenceCount());assertEquals(List.of("RETAINED_ELMO_HOMEPAGE_PRICING_LINK_STATUS"),n26.reasonCodes());assertFalse(n26.authorizesMetricPass());
+        assertEquals(v28Rows.get("S-01").evidenceIds().get(34),n26.evidenceIds().getFirst());
+        for(String rule:v27Rules){
+            var before=v27Rows.get(rule);var after=v28Rows.get(rule);
+            assertEquals(before.status(),after.status(),rule);assertEquals(before.verdict(),after.verdict(),rule);
+            assertEquals(before.reasonCodes(),after.reasonCodes(),rule);assertEquals(before.missingSources(),after.missingSources(),rule);
+            assertEquals(before.matchedEvidenceCount(),after.matchedEvidenceCount(),rule);assertEquals(before.omittedEvidenceCount(),after.omittedEvidenceCount(),rule);
+            assertEquals(before.jointWitnessGroups(),after.jointWitnessGroups(),rule);assertEquals(before.witnessGroups(),after.witnessGroups(),rule);
+            assertEquals(before.authorizesMetricPass(),after.authorizesMetricPass(),rule);
+        }
+        var priorV27Evidence=stored.evidence(ws,p,VIEWER,v27Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
+        var v28Evidence=stored.evidence(ws,p,VIEWER,v28Run.runId()).stream().map(e->{ObjectNode row=json.valueToTree(e);row.remove("evidenceId");return row;}).collect(java.util.stream.Collectors.toSet());
+        assertEquals(priorV27Evidence,v28Evidence);
+        assertEquals(priorV27Evidence.size(),stored.evidence(ws,p,VIEWER,v28Run.runId()).size());
+        assertEquals(v28Run.runId(),stored.launch(ws,p,OWNER,v28.planId(),v28.planHash(),v28Key,(a,b)->{throw new AssertionError("V28 replay must not reevaluate");}).runId());
         assertEquals(v18Run.runId(),stored.launch(ws,p,OWNER,v18.planId(),v18.planHash(),v18Key,(a,b)->{throw new AssertionError("V18 replay must not reevaluate");}).runId());
         assertEquals(v13Run.runId(),stored.launch(ws,p,OWNER,v13.planId(),v13.planHash(),v13Key,(a,b)->{throw new AssertionError("V13 replay must not reevaluate");}).runId());
 

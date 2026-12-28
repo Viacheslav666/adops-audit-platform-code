@@ -450,6 +450,6 @@ with sync_playwright() as pw:
         assert uploads.count(second_preview)==commits.count(second_commit)==1
         assert uploads.count(preview_path)==commits.count(commit_path)==1
         assert len(plans)==28 and len(runs)==29 and runs[0]==runs[1] and read(run_path)["total"]==27 and not blocked and not leaks
-        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==100 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
+        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==101 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
         print("Browser S6ad actual local API V27 retained original synthetic Elmo M63/M56/N10/M70/S01 shared union39 or {6,24,28,31}, 16 narrow subsets, explicit synthetic status/group derivatives and genuine sealed unavailable retime/stale/missing, frozen F5, prior revisions, masked UI8 export, exact 429 preview quota boundary and isolated second project; mocked viewer UI only; no provider or target navigation.")
     finally:browser.close()

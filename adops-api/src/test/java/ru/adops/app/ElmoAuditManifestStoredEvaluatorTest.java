@@ -235,4 +235,39 @@ class ElmoAuditManifestStoredEvaluatorTest {
         assertEquals("NO_DATA",evaluateReachability(REACHABILITY_RULE,decode(fixture(),context(ANCHOR.plusSeconds(5*86400L).plusNanos(1000),5))).verdict());
         assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",positive.reasonCodes(),positive.missingSources(),List.of(new Ref(KIND,24)),1,0));
     }
+    @Test void pricingRetainsEvaluatedLabelOnlyAndIndependentOfInventory()throws Exception{
+        var v=decode(fixture(),context(FRESH,90));var positive=evaluatePricing(PRICING_RULE,v);
+        assertEquals("PARTIAL",positive.verdict());assertEquals("COMPLETED",positive.status());assertFalse(positive.complete());assertFalse(positive.authorizesMetricPass());
+        assertEquals(List.of(PRICING_POSITIVE),positive.reasonCodes());assertEquals(List.of("ACTUAL_VISIBLE_PRICE_AND_TERMS","APPROVED_BUSINESS_REFERENCE","CONTACT_GUARANTEE_RETURN_VERIFICATION","INDEPENDENT_NATIVE_REPORT_VERIFICATION","MARKET_CURRENCY_OFFER_CONCORDANCE","PRICING_LINK_AND_DESTINATION_VERIFICATION","REPRESENTATIVE_PAGE_COVERAGE"),positive.missingSources());
+        assertEquals(List.of(new Ref(KIND,35)),positive.evidence());assertEquals(1,positive.matchedEvidenceCount());assertEquals(0,positive.omittedEvidenceCount());assertTrue(positive.pricing());
+        assertEquals(new ElmoAuditManifestReportParser.Check(35,"pricing","understand","info"),pricingEvidence(v,35));assertEquals(evidence(v,35),pricingEvidence(v,35));
+        for(int ordinal:List.of(34,36,6,24,28,31))assertThrows(IllegalArgumentException.class,()->pricingEvidence(v,ordinal));
+        for(String status:List.of("warn","pass")){
+            var n=masked();((ObjectNode)n.get("checks").get(34)).put("reportedStatus",status);
+            var evaluated=decode(modified(n,PARSED),context(FRESH,30));assertEquals(positive,evaluatePricing(PRICING_RULE,evaluated));assertEquals(status,pricingEvidence(evaluated,35).reportedStatus());
+        }
+        for(String status:List.of("not_checked","fail")){
+            var n=masked();((ObjectNode)n.get("checks").get(34)).put("reportedStatus",status);
+            var un=decode(modified(n,PARSED),context(FRESH,30));var no=evaluatePricing(PRICING_RULE,un);
+            assertEquals("NO_DATA",no.verdict());assertEquals(List.of(PRICING_NO_WITNESS),no.reasonCodes());assertTrue(no.missingSources().contains("RETAINED_REPORTED_HOMEPAGE_PRICING_LINK_STATUS"));assertTrue(no.evidence().isEmpty());assertEquals(0,no.matchedEvidenceCount());assertEquals(0,no.omittedEvidenceCount());
+            assertEquals(39,evaluate(RULE,un).matchedEvidenceCount());assertThrows(IllegalArgumentException.class,()->pricingEvidence(un,35));assertEquals(List.of(SOURCE_MISSING),evaluatePricing(PRICING_RULE,decode(modified(n,PARSED),context(FRESH.plusNanos(1000),30))).reasonCodes());
+        }
+        var infoOnly=masked();for(var r:infoOnly.get("checks"))if("understand".equals(r.get("group").asText())&&r.get("ordinal").asInt()!=35)((ObjectNode)r).put("reportedStatus","not_checked");
+        var infoOnlySource=decode(modified(infoOnly,PARSED),context(FRESH,30));assertFalse(eligible(infoOnlySource));assertEquals("NO_DATA",evaluate(RULE,infoOnlySource).verdict());assertEquals(positive,evaluatePricing(PRICING_RULE,infoOnlySource));
+        var bad=masked();((ObjectNode)bad.get("checks").get(34)).put("reportedStatus","PASS");assertThrows(IllegalArgumentException.class,()->decode(modified(bad,PARSED),context(FRESH,30)));
+        for(String group:List.of("reach","read","understand")){
+            var n=masked();for(var row:n.get("checks"))if(group.equals(row.get("group").asText()))((ObjectNode)row).put("reportedStatus","not_checked");
+            var partial=decode(modified(n,PARSED),context(FRESH,30));assertFalse(eligible(partial));assertEquals("NO_DATA",evaluate(RULE,partial).verdict());
+            if(group.equals("understand"))assertEquals("NO_DATA",evaluatePricing(PRICING_RULE,partial).verdict());else assertEquals(positive,evaluatePricing(PRICING_RULE,partial));
+        }
+        try(var in=getClass().getResourceAsStream("/elmo-v0.8.2/synthetic-agent-readiness-not_checked.audit-manifest.masked.json")){
+            assertNotNull(in);byte[] unavailable=in.readAllBytes();assertEquals("0b41eed59bb74d6236e84dd87252a1d7cd03d31623472200eb084d90e09c0758",java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(unavailable)));
+            var vUn=decode(modified((ObjectNode)JSON.readTree(unavailable),PARSED),context(FRESH,30));assertEquals("not_checked",vUn.rows().get(34).reportedStatus());assertEquals("NO_DATA",evaluatePricing(PRICING_RULE,vUn).verdict());assertEquals("NO_DATA",evaluate(RULE,vUn).verdict());
+        }
+        assertEquals(evaluatePricing(PRICING_RULE,null),evaluatePricing(PRICING_RULE,decode(fixture(),context(FRESH.plusNanos(1000),30))));
+        assertTrue(evaluatePricing(PRICING_RULE,null).pricing());assertThrows(IllegalArgumentException.class,()->evaluatePricing(RULE,v));assertThrows(IllegalArgumentException.class,()->evaluate(PRICING_RULE,v));
+        assertEquals(positive,evaluatePricing(PRICING_RULE,decode(fixture(),context(ANCHOR.plusSeconds(5*86400L),5))));
+        assertEquals("NO_DATA",evaluatePricing(PRICING_RULE,decode(fixture(),context(ANCHOR.plusSeconds(5*86400L).plusNanos(1000),5))).verdict());
+        assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",positive.reasonCodes(),positive.missingSources(),List.of(new Ref(KIND,24)),1,0));
+    }
 }

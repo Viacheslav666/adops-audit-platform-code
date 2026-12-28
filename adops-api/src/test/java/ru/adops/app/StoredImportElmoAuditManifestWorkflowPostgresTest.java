@@ -319,6 +319,70 @@ class StoredImportElmoAuditManifestWorkflowPostgresTest {
         assertEquals(shared,service.launch(ws,p,OWNER,idem,launch(plan)));assertCode(409,"STORED_PLAN_STALE",()->service.launch(ws,p,OWNER,key(),launch(pending)));
         assertEquals(sharedResults,service.rules(ws,p,VIEWER,shared.runId()).items());assertEquals(sharedRows,service.evidence(ws,p,VIEWER,shared.runId()).items());assertEquals(plan,service.getPlan(ws,p,VIEWER,plan.planId()));
     }
+    @Test void actualV28PricingSharedUnionIndependentStatusAndFrozenReplay()throws Exception{
+        var service=new StoredImportService(new StoredImportRepository(db,json,tm));
+        List<String> single=List.of("N-26"),both=List.of("N-26","M-70"),narrow=List.of("N-26","M-63","M-56","M-70","N-10"),quad=List.of("N-26","M-63","M-56","M-70","N-10","S-01");
+        Instant anchor=db.queryForObject("SELECT clock_timestamp()",java.time.OffsetDateTime.class).toInstant().minusSeconds(120).truncatedTo(ChronoUnit.MILLIS);
+        UUID positive=manifestImport(manifestFixtureAt("positive",anchor)),stale=manifestImport(manifestFixtureAt("stale",anchor)),
+            zeroReach=manifestImport(manifestFixtureAt("zero-reach",anchor)),zeroRead=manifestImport(manifestFixtureAt("zero-read",anchor)),
+            zeroUnderstand=manifestImport(manifestFixtureAt("zero-understand",anchor)),unavailable=manifestImport(manifestFixtureAt("retimed-native-notchecked",anchor)),infoOnly=manifestImport(manifestFixtureAt("pricing-info-only-understand",anchor));
+        assertCode(409,"SOURCE_IMPORT_UNAVAILABLE",()->service.create(ws2,p,OWNER,manifestRequest(single,null,positive)));
+        assertCode(403,"WORKSPACE_ACCESS_DENIED",()->service.create(ws,p,VIEWER,manifestRequest(single,null,positive)));
+        var empty=assertThrows(PlanOnlyProblem.class,()->service.create(ws,p,OWNER,manifestRequest(single,null,null)));assertEquals(400,empty.status.value());assertEquals("INVALID_REQUEST",empty.code);
+        var pl=service.create(ws,p,OWNER,manifestRequest(single,null,positive));assertEquals(StoredImportEvaluator.REVISION_V28,pl.evaluatorRevision());
+        var run=service.launch(ws,p,OWNER,key(),launch(pl));var one=service.rules(ws,p,VIEWER,run.runId()).items().getFirst();var rows=service.evidence(ws,p,VIEWER,run.runId()).items();
+        assertEquals("PARTIAL",one.verdict());assertEquals("COMPLETED",one.status());assertFalse(one.complete());assertEquals(Boolean.FALSE,one.authorizesMetricPass());
+        assertEquals(List.of(ElmoAuditManifestStoredEvaluator.PRICING_POSITIVE),one.reasonCodes());assertEquals(1,one.matchedEvidenceCount());assertEquals(0,one.omittedEvidenceCount());
+        assertEquals(1,rows.size());var row=rows.getFirst();assertEquals(35,row.ordinal().intValue());assertEquals(positive,row.importId());
+        assertEquals(new ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Check(35,"pricing","understand","info"),row.elmoAuditManifestRow());assertEquals(8,json.valueToTree(row).size());assertEquals(List.of(row.evidenceId()),one.evidenceIds());
+        var bothPlan=service.create(ws,p,OWNER,manifestRequest(both,null,positive));var bothRun=service.launch(ws,p,OWNER,key(),launch(bothPlan));
+        assertEquals(List.of(24,35),service.evidence(ws,p,VIEWER,bothRun.runId()).items().stream().map(StoredImportService.EvidenceView::ordinal).toList());
+        var another=service.create(ws,p,OWNER,manifestRequest(List.of("N-26","N-10"),null,positive));var anotherRun=service.launch(ws,p,OWNER,key(),launch(another));
+        assertEquals(List.of(31,35),service.evidence(ws,p,VIEWER,anotherRun.runId()).items().stream().map(StoredImportService.EvidenceView::ordinal).toList());
+        var narrowPlan=service.create(ws,p,OWNER,manifestRequest(narrow,null,positive));var narrowRun=service.launch(ws,p,OWNER,key(),launch(narrowPlan));
+        assertEquals(List.of(6,24,28,31,35),service.evidence(ws,p,VIEWER,narrowRun.runId()).items().stream().map(StoredImportService.EvidenceView::ordinal).toList());
+        var plan=service.create(ws,p,OWNER,manifestRequest(quad,null,positive));assertEquals(StoredImportEvaluator.REVISION_V28,plan.evaluatorRevision());
+        String idem=key();var shared=service.launch(ws,p,OWNER,idem,launch(plan));var sharedResults=service.rules(ws,p,VIEWER,shared.runId()).items();var sharedRows=service.evidence(ws,p,VIEWER,shared.runId()).items();
+        var map=new HashMap<String,StoredImportRepository.RuleView>();sharedResults.forEach(r->map.put(r.ruleId(),r));assertEquals(39,sharedRows.size());
+        assertEquals(39,map.get("S-01").matchedEvidenceCount());assertEquals(1,map.get("M-70").matchedEvidenceCount());assertEquals(1,map.get("N-10").matchedEvidenceCount());assertEquals(1,map.get("M-56").matchedEvidenceCount());assertEquals(1,map.get("N-26").matchedEvidenceCount());assertEquals(1,map.get("M-63").matchedEvidenceCount());
+        for(var pair:Map.of("M-70",24,"N-10",31,"M-56",28,"M-63",6,"N-26",35).entrySet()){
+            var ordinal=sharedRows.stream().filter(r->r.ordinal().equals(pair.getValue())).findFirst().orElseThrow().evidenceId();
+            assertEquals(List.of(ordinal),map.get(pair.getKey()).evidenceIds());assertEquals(ordinal,map.get("S-01").evidenceIds().get(pair.getValue()-1));
+        }
+        for(UUID id:List.of(zeroReach,zeroRead,zeroUnderstand,unavailable,infoOnly,stale)){
+            var x=service.create(ws,p,OWNER,manifestRequest(quad,null,id));var rr=service.launch(ws,p,OWNER,key(),launch(x));var result=new HashMap<String,StoredImportRepository.RuleView>();service.rules(ws,p,VIEWER,rr.runId()).items().forEach(r->result.put(r.ruleId(),r));
+            assertNoData(result.get("S-01"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.NO_WITNESS);
+            boolean lm=id.equals(zeroReach)||id.equals(zeroUnderstand)||id.equals(unavailable)||id.equals(infoOnly),fresh=id.equals(zeroReach)||id.equals(zeroRead);
+            if(lm)assertEquals("PARTIAL",result.get("M-70").verdict());else assertNoData(result.get("M-70"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.LASTMOD_NO_WITNESS);
+            if(fresh)assertEquals("PARTIAL",result.get("N-10").verdict());else assertNoData(result.get("N-10"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.FRESHNESS_NO_WITNESS);
+            if(fresh)assertEquals("PARTIAL",result.get("M-56").verdict());else assertNoData(result.get("M-56"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.SAMEAS_NO_WITNESS);
+            boolean reach=id.equals(zeroRead)||id.equals(zeroUnderstand)||id.equals(unavailable)||id.equals(infoOnly);
+            if(reach)assertEquals("PARTIAL",result.get("M-63").verdict());else assertNoData(result.get("M-63"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.REACHABILITY_NO_WITNESS);
+            boolean pricing=fresh||id.equals(infoOnly);if(pricing)assertEquals("PARTIAL",result.get("N-26").verdict());else assertNoData(result.get("N-26"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.PRICING_NO_WITNESS);
+            var expected=new ArrayList<Integer>();if(reach)expected.add(6);if(lm)expected.add(24);if(fresh){expected.add(28);expected.add(31);}if(pricing)expected.add(35);
+            assertEquals(expected,service.evidence(ws,p,VIEWER,rr.runId()).items().stream().map(StoredImportService.EvidenceView::ordinal).toList());
+        }
+        UUID video=videoImport(videoFixture("positive"));var mixed=manifestRequest(List.of("N-26","M-68"),null,null);((com.fasterxml.jackson.databind.node.ArrayNode)mixed.get("sourceImports")).addObject().put("source",HarVideoResponseStoredEvaluator.SOURCE).put("importId",video.toString());
+        var missing=service.create(ws,p,OWNER,mixed);var missingRun=service.launch(ws,p,OWNER,key(),launch(missing));assertNoData(service.rules(ws,p,VIEWER,missingRun.runId()).items().stream().filter(r->r.ruleId().equals("N-26")).findFirst().orElseThrow(),ElmoAuditManifestStoredEvaluator.SOURCE_MISSING);
+        assertCode(400,"INVALID_STORED_PLAN",()->service.create(ws,p,OWNER,manifestRequest(List.of("N-26","M-68"),null,positive)));
+        var pending=service.create(ws,p,OWNER,manifestRequest(quad,null,positive));UUID next=UUID.randomUUID();
+        scoped(ws,()->{db.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws,p,next);db.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws,p);return true;});
+        assertEquals(shared,service.launch(ws,p,OWNER,idem,launch(plan)));assertCode(409,"STORED_PLAN_STALE",()->service.launch(ws,p,OWNER,key(),launch(pending)));
+        assertEquals(sharedResults,service.rules(ws,p,VIEWER,shared.runId()).items());assertEquals(sharedRows,service.evidence(ws,p,VIEWER,shared.runId()).items());assertEquals(plan,service.getPlan(ws,p,VIEWER,plan.planId()));
+    }
+    @Test void actualV28PricingRetainedStatusVariantsWithinIndependentProjectBudget()throws Exception{
+        var service=new StoredImportService(new StoredImportRepository(db,json,tm));
+        List<String> quad=List.of("N-26","M-63","M-56","M-70","N-10","S-01");
+        Instant anchor=db.queryForObject("SELECT clock_timestamp()",java.time.OffsetDateTime.class).toInstant().minusSeconds(120).truncatedTo(ChronoUnit.MILLIS);
+        int statusVariant=0;
+        for(String status:List.of("warn","pass","fail","not-checked")){
+            byte[] masked=manifestFixtureAt("pricing-"+status,anchor.plusMillis(++statusVariant));
+            // Explicit test-only mutated masked observation; the ordinary import path computes its exact receipt and proof.
+            var changed=manifestImport(masked);var q=service.create(ws,p,OWNER,manifestRequest(quad,null,changed));var qRun=service.launch(ws,p,OWNER,key(),launch(q));
+            var rs=new HashMap<String,StoredImportRepository.RuleView>();service.rules(ws,p,VIEWER,qRun.runId()).items().forEach(r->rs.put(r.ruleId(),r));
+            if("warn".equals(status)||"pass".equals(status)){assertEquals("PARTIAL",rs.get("N-26").verdict());assertEquals(List.of(ElmoAuditManifestStoredEvaluator.PRICING_POSITIVE),rs.get("N-26").reasonCodes());assertEquals(rs.get("S-01").evidenceIds().get(34),rs.get("N-26").evidenceIds().getFirst());var retained=service.evidence(ws,p,VIEWER,qRun.runId()).items().stream().filter(r->r.ordinal()==35).findFirst().orElseThrow();assertEquals(status,retained.elmoAuditManifestRow().reportedStatus());}else assertNoData(rs.get("N-26"),ElmoAuditManifestStoredEvaluator.PRICING_NO_WITNESS);assertEquals("PARTIAL",rs.get("M-56").verdict());assertEquals("PARTIAL",rs.get("N-10").verdict());assertEquals("PARTIAL",rs.get("S-01").verdict());assertEquals(39,service.evidence(ws,p,VIEWER,qRun.runId()).total());
+        }
+    }
     private UUID manifestImport(byte[] raw)throws Exception{
         var source=new ElmoAuditManifestImportRepository(db,json,tm);
         var receipt=ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.parse(new ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Binding(ws,p,cfg,CATALOG,ORIGIN),UUID.randomUUID(),Instant.now().truncatedTo(ChronoUnit.MICROS),raw);
