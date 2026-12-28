@@ -171,7 +171,7 @@ class StoredImportElmoAuditManifestWorkflowPostgresTest {
         assertEquals(1,rows.size());var row=rows.getFirst();assertEquals(31,row.ordinal().intValue());assertEquals(positive,row.importId());
         assertEquals(new ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Check(31,"content-freshness","understand","warn"),row.elmoAuditManifestRow());assertEquals(8,json.valueToTree(row).size());assertEquals(List.of(row.evidenceId()),one.evidenceIds());
         var bothPlan=service.create(ws,p,OWNER,manifestRequest(both,null,positive));var bothRun=service.launch(ws,p,OWNER,key(),launch(bothPlan));
-        assertEquals(List.of(24,31),service.evidence(ws,p,VIEWER,bothRun.runId()).items().stream().map(StoredImportRepository.Evidence::ordinal).toList());
+        assertEquals(List.of(24,31),service.evidence(ws,p,VIEWER,bothRun.runId()).items().stream().map(StoredImportService.EvidenceView::ordinal).toList());
         var plan=service.create(ws,p,OWNER,manifestRequest(triple,null,positive));assertEquals(StoredImportEvaluator.REVISION_V25,plan.evaluatorRevision());
         String idem=key();var shared=service.launch(ws,p,OWNER,idem,launch(plan));var sharedResults=service.rules(ws,p,VIEWER,shared.runId()).items();var sharedRows=service.evidence(ws,p,VIEWER,shared.runId()).items();
         var map=new HashMap<String,StoredImportRepository.RuleView>();sharedResults.forEach(r->map.put(r.ruleId(),r));assertEquals(39,sharedRows.size());
@@ -187,7 +187,7 @@ class StoredImportElmoAuditManifestWorkflowPostgresTest {
             if(lm)assertEquals("PARTIAL",result.get("M-70").verdict());else assertNoData(result.get("M-70"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.LASTMOD_NO_WITNESS);
             if(fresh)assertEquals("PARTIAL",result.get("N-10").verdict());else assertNoData(result.get("N-10"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.FRESHNESS_NO_WITNESS);
             var expected=new ArrayList<Integer>();if(lm)expected.add(24);if(fresh)expected.add(31);
-            assertEquals(expected,service.evidence(ws,p,VIEWER,rr.runId()).items().stream().map(StoredImportRepository.Evidence::ordinal).toList());
+            assertEquals(expected,service.evidence(ws,p,VIEWER,rr.runId()).items().stream().map(StoredImportService.EvidenceView::ordinal).toList());
         }
         int statusVariant=0;
         for(String status:List.of("pass","fail","info")){
