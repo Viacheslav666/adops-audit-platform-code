@@ -5478,7 +5478,7 @@ class StagingDatabaseRolesPostgresTest {
         v066DdlCase(25,"[\"N-10\",\"F-08\"]",0,true,false,null);
         v066DdlCase(25,"[\"M-70\"]",0,false,false,"s6ab_v25_required_rule");
         v066DdlCase(24,"[\"N-10\"]",0,false,false,"s6aa_v24_required_rule");
-        v066DdlCase(27,"[\"N-10\"]",0,false,false,"s6_stored_plan_evaluator_revision_check");
+        v066DdlCase(28,"[\"N-10\"]",0,false,false,"s6_stored_plan_evaluator_revision_check");
         v066DdlCase(25,"[\"N-10\"]",6,false,false,"s6_stored_plan_graph_policies_check");
         v066DdlCase(5,"[\"N-10\"]",4,false,false,"s6_stored_plan_graph_policies_check");
         v066DdlCase(4,"[\"N-10\"]",1,false,false,"s6_stored_plan_evaluator_revision_check");
@@ -6023,19 +6023,29 @@ class StagingDatabaseRolesPostgresTest {
         assertEquals(0,missingRule.matchedEvidenceCount());assertEquals(0,missingRule.omittedEvidenceCount());assertTrue(missingRule.evidenceIds().isEmpty());
         // Shared SOURCE_MISSING reason is not enough: a no-ref M-56 result shape must
         // not be substituted for the independent M-63 outcome.
+        var foreignMissingRule=repo.rules(ws1,project,principal,absentRun.runId()).stream().filter(r->r.ruleId().equals("M-56")).findFirst().orElseThrow();
+        assertEquals(missingRule.reasonCodes(),foreignMissingRule.reasonCodes());
+        assertEquals("NO_DATA",foreignMissingRule.verdict());
+        assertTrue(foreignMissingRule.evidenceIds().isEmpty());
+        assertNotEquals(missingRule.missingSources(),foreignMissingRule.missingSources());
         for(String forgery:List.of("FOREIGN_SHARED_REASON_SHAPE","FOREIGN_NON_EVALUATED_REASON")){
+            // A stored plan can be consumed only once. Use a fresh otherwise-identical
+            // plan so the raw run insertion does not reject before the forged result.
+            var forgedPlan=repo.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-63","M-56","N-10","M-70","S-02"),List.of(jsel),90,List.of());
+            assertNotEquals(absent.planId(),forgedPlan.planId());
+            assertEquals("stored-import-evaluator-v27",forgedPlan.evaluatorRevision());
+            String reasonJson=mapper.writeValueAsString("FOREIGN_NON_EVALUATED_REASON".equals(forgery)?List.of("NO_RETAINED_ELMO_JSON_LD_SAMEAS_ISSUE"):missingRule.reasonCodes());
+            String missingJson=mapper.writeValueAsString("FOREIGN_SHARED_REASON_SHAPE".equals(forgery)?foreignMissingRule.missingSources():missingRule.missingSources());
             UUID forgedRun=UUID.randomUUID();
             var failure=assertThrows(DataAccessException.class,()->in(ws1,()->{
-                runtime.update("INSERT INTO s6_stored_run(workspace_id,project_id,id,plan_id,created_by,plan_hash,idem_key,request_sha256,finished_at) VALUES(?,?,?,?,?,?,?,?,clock_timestamp())",ws1,project,forgedRun,absent.planId(),principal,absent.planHash(),UUID.randomUUID().toString(),HASH);
+                assertEquals(1,runtime.update("INSERT INTO s6_stored_run(workspace_id,project_id,id,plan_id,created_by,plan_hash,idem_key,request_sha256,finished_at) VALUES(?,?,?,?,?,?,?,?,clock_timestamp())",ws1,project,forgedRun,forgedPlan.planId(),principal,forgedPlan.planHash(),UUID.randomUUID().toString(),HASH));
                 runtime.update("""
                     INSERT INTO s6_stored_rule_result(workspace_id,project_id,run_id,rule_id,catalog_version,status,verdict,complete,reason_codes,missing_sources,evidence_ids,matched_evidence_count,omitted_evidence_count)
-                    SELECT ?,?,?,'M-63','2026-12-23-v1','COMPLETED','NO_DATA',false,
-                        CASE WHEN ?='FOREIGN_NON_EVALUATED_REASON' THEN '["NO_RETAINED_ELMO_JSON_LD_SAMEAS_ISSUE"]'::jsonb ELSE q->'reasonCodes' END,
-                        CASE WHEN ?='FOREIGN_SHARED_REASON_SHAPE' THEN s6ac_expected(p)->'missingSources' ELSE q->'missingSources' END,'[]',0,0
-                    FROM s6_stored_plan p CROSS JOIN LATERAL (SELECT s6ad_expected(p) AS q) x WHERE p.id=?
-                    """,ws1,project,forgedRun,forgery,forgery,absent.planId());return true;
+                    VALUES(?,?,?,'M-63','2026-12-23-v1','COMPLETED','NO_DATA',false,?::jsonb,?::jsonb,'[]',0,0)
+                    """,ws1,project,forgedRun,reasonJson,missingJson);return true;
             }),forgery);
-            assertTrue(failure.getMostSpecificCause().getMessage().contains("S6ad exact retained reported bot-reachability status"),forgery);
+            assertEquals("P0001",state(failure),()->forgery+": "+failure.getMostSpecificCause().getMessage());
+            assertTrue(failure.getMostSpecificCause().getMessage().contains("S6ad exact retained reported bot-reachability status"),()->forgery+": "+failure.getMostSpecificCause().getMessage());
         }
 
         var deep=repo.createPlan(ws1,project,principal,config,"2026-12-23-v1",List.of("M-63","M-56","N-10","M-70","S-02","S-01"),List.of(selected.getFirst(),jsel),90,List.of());

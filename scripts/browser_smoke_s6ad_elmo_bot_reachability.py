@@ -97,7 +97,7 @@ with sync_playwright() as pw:
         def read(endpoint):
             response=page.request.get(base+endpoint,headers={"Accept":"application/json","X-Workspace-Id":workspace},max_redirects=0,timeout=20000);assert response.status==200;return response.json()
         cfg=read(project_path)["configVersionId"];assert read(commit_path)=={"items":[],"total":0}
-        def upload(kind,age,variant):
+        def upload(kind,age,variant,expect_rate_limit=False):
             global raw
             raw=build_delivery(age,variant) if kind=="HAR Video Response" else build_traffic(age,variant)
             uploader=page.get_by_role("region",name="Существующий маскированный отчёт "+kind,exact=True)
@@ -109,7 +109,18 @@ with sync_playwright() as pw:
             prepare=uploader.get_by_role("button",name="Подготовить предпросмотр "+kind,exact=True);expect(prepare).to_be_disabled()
             for pattern in ("^Подтверждаю, что исходный","^Подтверждаю разрешённый текущий проект","^Подтверждаю отсутствие","^Подтверждаю, что происхождение"):uploader.get_by_role("checkbox",name=re.compile(pattern)).check()
             with page.expect_response(lambda r:r.url==base+pv_path and r.request.method=="POST",timeout=30000) as response:prepare.click()
-            assert response.value.status==201;preview=response.value.json()
+            status=response.value.status
+            code="UNAVAILABLE"
+            if status!=201:
+                try:value=response.value.json().get("code")
+                except (ValueError,TypeError,AttributeError):value=None
+                if isinstance(value,str) and re.fullmatch(r"[A-Z0-9_]{1,80}",value):code=value
+            if expect_rate_limit:
+                assert (kind,variant)==("Elmo Audit Manifest","bot-reachability-not-checked")
+                assert (status,code)==(429,"ELMO_AUDIT_MANIFEST_PREVIEW_RATE_LIMIT"),f"fixture {variant}: HTTP {status} {code}"
+                return None
+            assert status==201,f"fixture {variant}: HTTP {status} {code}"
+            preview=response.value.json()
             expect(uploader.get_by_role("region",name="Неизменяемый предпросмотр "+kind,exact=True)).to_be_visible(timeout=20000)
             submit=uploader.get_by_role("button",name="Сохранить импорт "+kind,exact=True);expect(submit).to_be_disabled()
             uploader.get_by_role("checkbox",name=re.compile("^Подтверждаю сохранение именно этого нормализованного отчёта "+re.escape(kind))).check()
@@ -358,7 +369,31 @@ with sync_playwright() as pw:
             (1,"bot-reachability-fail",bot_positive,positive,n10_positive,sameas_positive,"RETAINED_ELMO_AUDIT_STATUS_MANIFEST",39),
             (1,"bot-reachability-info",bot_no_status,positive,n10_positive,sameas_positive,"RETAINED_ELMO_AUDIT_STATUS_MANIFEST",39),
             (1,"bot-reachability-not-checked",bot_no_status,positive,n10_positive,sameas_positive,"RETAINED_ELMO_AUDIT_STATUS_MANIFEST",39)):
-            close_stored();other=upload("Elmo Audit Manifest",age,variant);open_stored()
+            close_stored()
+            second_project=variant=="bot-reachability-not-checked"
+            if second_project:
+                # The unchanged V061 guard is per project, 10 previews/hour.
+                # Two fresh receipts plus the first eight variants fill it.
+                assert read(traffic_commit)["total"]==10 and read(run_path)["total"]==25
+                assert uploads.count(traffic_preview)==commits.count(traffic_commit)==10
+                assert upload("Elmo Audit Manifest",age,variant,expect_rate_limit=True) is None
+                assert read(traffic_commit)["total"]==10 and read(run_path)["total"]==25
+                primary_paths=(p,project_path,preview_path,commit_path,traffic_preview,traffic_commit,plan_path,run_path,config_path)
+                second_name=project_name+"-quota-isolated"
+                selector.select_option(value="")
+                page.get_by_label("Название",exact=True).fill(second_name)
+                page.get_by_label("Адрес сайта",exact=True).fill("https://example.com/")
+                page.get_by_role("button",name="Создать проект",exact=True).click()
+                expect(page.get_by_role("heading",name=second_name,exact=True)).to_be_visible(timeout=20000)
+                option=selector.locator("option").filter(has_text=re.compile(rf"^{re.escape(second_name)} · версия 1$"));expect(option).to_have_count(1)
+                p=option.get_attribute("value");assert p and re.fullmatch(r"[a-f0-9-]{36}",p) and p!=primary_paths[0]
+                expect(selector).to_have_value(p)
+                project_path="/api/v1/projects/"+p;preview_path=project_path+"/har-video-response-import-previews";commit_path=project_path+"/har-video-response-imports";traffic_preview=project_path+"/elmo-audit-manifest-import-previews";traffic_commit=project_path+"/elmo-audit-manifest-imports";plan_path=project_path+"/stored-import-plans";run_path=project_path+"/stored-import-runs";config_path=project_path+"/config-versions"
+                second_preview,second_commit=traffic_preview,traffic_commit
+                assert read(traffic_commit)=={"items":[],"total":0} and read(run_path)["total"]==0
+                second_cfg=read(project_path)["configVersionId"];assert second_cfg!=new_cfg
+            other=upload("Elmo Audit Manifest",age,variant);open_stored()
+            assert other["configVersionId"]==(second_cfg if second_project else new_cfg)
             ids=[*narrow,"S-01"];reset_select(ids,other["importId"])
             stored.get_by_label("Максимальный возраст источника (дней)",exact=True).fill("90")
             plan=prepare_plan(ids,"stored-import-evaluator-v27");assert len(plan["sources"])==1
@@ -372,6 +407,13 @@ with sync_playwright() as pw:
             else:
                 assert set(ev)==set(inventory)
                 for rule,link in links.items():assert link==inventory[ordinals[rule]-1] if link is not None else (rule=="M-63" and m63_reason==bot_no_status)
+            if second_project:
+                assert read(traffic_commit)["total"]==1 and read(run_path)["total"]==1
+                close_stored()
+                p,project_path,preview_path,commit_path,traffic_preview,traffic_commit,plan_path,run_path,config_path=primary_paths
+                reselect();open_stored()
+                assert read(project_path)["configVersionId"]==new_cfg
+                assert read(traffic_commit)["total"]==10 and read(run_path)["total"]==25
         # V27 supports independently valid residual V21 with or without manifest.
         close_stored();current_delivery=upload("HAR Video Response",1,"fresh");open_stored()
         reset_select(["M-63","M-68"],current["importId"])
@@ -403,7 +445,11 @@ with sync_playwright() as pw:
         check_n10(*run_parts(rid),n10_positive,hs,traffic_receipt)
         check_m56(*run_parts(rid),sameas_positive,hs,traffic_receipt)
         check_m63(*run_parts(rid),bot_positive,hs,traffic_receipt)
-        assert len(uploads)==len(commits)==12 and len(plans)==28 and len(runs)==29 and runs[0]==runs[1] and read(run_path)["total"]==28 and not blocked and not leaks
+        assert len(uploads)==13 and len(commits)==12
+        assert uploads.count(traffic_preview)==11 and commits.count(traffic_commit)==10
+        assert uploads.count(second_preview)==commits.count(second_commit)==1
+        assert uploads.count(preview_path)==commits.count(commit_path)==1
+        assert len(plans)==28 and len(runs)==29 and runs[0]==runs[1] and read(run_path)["total"]==27 and not blocked and not leaks
         assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==100 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
-        print("Browser S6ad actual local API V27 retained original synthetic Elmo M63/M56/N10/M70/S01 shared union39 or {6,24,28,31}, 16 narrow subsets, explicit synthetic status/group derivatives and genuine sealed unavailable retime/stale/missing, frozen F5, prior revisions, masked UI8 export; mocked viewer UI only; no provider or target navigation.")
+        print("Browser S6ad actual local API V27 retained original synthetic Elmo M63/M56/N10/M70/S01 shared union39 or {6,24,28,31}, 16 narrow subsets, explicit synthetic status/group derivatives and genuine sealed unavailable retime/stale/missing, frozen F5, prior revisions, masked UI8 export, exact 429 preview quota boundary and isolated second project; mocked viewer UI only; no provider or target navigation.")
     finally:browser.close()
