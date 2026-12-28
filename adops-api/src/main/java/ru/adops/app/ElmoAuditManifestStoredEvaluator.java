@@ -12,6 +12,8 @@ import java.util.*;
 final class ElmoAuditManifestStoredEvaluator {
     static final String SOURCE=ElmoAuditManifestReportParser.SOURCE_KIND,KIND="ELMO_AUDIT_MANIFEST_ROW",RULE="S-01",AGE_BASIS="OWNER_DECLARED_REPORT_END";
     static final Set<String> SUPPORTED=Set.of(RULE);
+    static final String LASTMOD_RULE="M-70",LASTMOD_POSITIVE="RETAINED_ELMO_SITEMAP_LASTMOD_WARNING",LASTMOD_NO_WITNESS="NO_RETAINED_ELMO_SITEMAP_LASTMOD_WARNING";
+    private static final List<String> LASTMOD_MISSING=List.of("ACTUAL_SITEMAP_ENTRY_VERIFICATION","CMS_CONTENT_CHANGE_HISTORY","INDEPENDENT_NATIVE_REPORT_VERIFICATION","LASTMOD_DATE_ACCURACY","REPRESENTATIVE_SITEMAP_COVERAGE");
     static final String SOURCE_MISSING="FRESH_COMPATIBLE_ELMO_AUDIT_MANIFEST_REQUIRED",NO_WITNESS="REPORTED_ELMO_AUDIT_STATUS_GROUPS_INSUFFICIENT",POSITIVE="RETAINED_ELMO_AUDIT_STATUS_MANIFEST";
     private static final List<String> MISSING=List.of("ACTUAL_AUDIT_EXECUTION","CROSS_TOOL_CONCORDANCE","INDEPENDENT_NATIVE_REPORT_VERIFICATION","REPRESENTATIVE_AUDIT_COVERAGE");
     private ElmoAuditManifestStoredEvaluator(){}
@@ -23,6 +25,7 @@ final class ElmoAuditManifestStoredEvaluator {
             try{ElmoAuditManifestReportParser.timestamp(planAt);}catch(RuntimeException e){throw invalid();}
         }
         Instant threshold(){return planAt.minusSeconds(Math.min(maxAgeDays,30)*86400L);}
+        @Override public String toString(){return "ElmoAuditManifestStoredContext[redacted]";}
     }
     @JsonInclude(JsonInclude.Include.ALWAYS)
     record Snapshot(String source,UUID importId,UUID configVersionId,String sourceVersion,String normalizerRevision,String bindingRevision,
@@ -69,6 +72,14 @@ final class ElmoAuditManifestStoredEvaluator {
         if(!eligible(source)||ordinal<1||ordinal>39)throw invalid();
         return source.rows().get(ordinal-1);
     }
+    /** V24 retains exactly the declared warning label, independently of S01 group eligibility. */
+    static boolean lastmodEligible(Verified source){
+        return source!=null&&"FRESH".equals(source.snapshot().freshness())&&"warn".equals(source.rows().get(23).reportedStatus());
+    }
+    static Check lastmodEvidence(Verified source,int ordinal){
+        if(ordinal!=24||!lastmodEligible(source))throw invalid();
+        return source.rows().get(23);
+    }
     static Check parseRow(JsonNode n){
         try{
             if(n==null||!n.isObject()||n.size()!=4||!n.has("ordinal")||!n.has("checkId")||!n.has("group")||!n.has("reportedStatus"))throw invalid();
@@ -78,7 +89,13 @@ final class ElmoAuditManifestStoredEvaluator {
     record Outcome(String verdict,List<String> reasonCodes,List<String> missingSources,List<Ref> evidence,int matchedEvidenceCount,int omittedEvidenceCount){
         Outcome{
             reasonCodes=List.copyOf(reasonCodes);missingSources=List.copyOf(missingSources);evidence=List.copyOf(evidence);
-            if("PARTIAL".equals(verdict)){
+            if(lastmodShape(reasonCodes,missingSources)){
+                if("PARTIAL".equals(verdict)){
+                    if(!reasonCodes.equals(List.of(LASTMOD_POSITIVE))||!missingSources.equals(LASTMOD_MISSING)||matchedEvidenceCount!=1||omittedEvidenceCount!=0||!evidence.equals(List.of(new Ref(KIND,24))))throw invalid();
+                }else if(!"NO_DATA".equals(verdict)||!evidence.isEmpty()||matchedEvidenceCount!=0||omittedEvidenceCount!=0||
+                    !(reasonCodes.equals(List.of(SOURCE_MISSING))&&missingSources.equals(lastmodMissing("FRESH_COMPATIBLE_IMPORT"))||
+                      reasonCodes.equals(List.of(LASTMOD_NO_WITNESS))&&missingSources.equals(lastmodMissing("RETAINED_REPORTED_SITEMAP_LASTMOD_WARNING"))))throw invalid();
+            }else if("PARTIAL".equals(verdict)){
                 if(!reasonCodes.equals(List.of(POSITIVE))||!missingSources.equals(MISSING)||matchedEvidenceCount!=39||
                     evidence.size()!=matchedEvidenceCount||omittedEvidenceCount!=0||
                     !evidence.equals(java.util.stream.IntStream.rangeClosed(1,39).mapToObj(i->new Ref(KIND,i)).toList()))throw invalid();
@@ -86,6 +103,7 @@ final class ElmoAuditManifestStoredEvaluator {
                 !(reasonCodes.equals(List.of(SOURCE_MISSING))&&missingSources.equals(missing("FRESH_COMPATIBLE_IMPORT"))||
                   reasonCodes.equals(List.of(NO_WITNESS))&&missingSources.equals(missing("REPORTED_EVALUATED_STATUS_EACH_GROUP"))))throw invalid();
         }
+        boolean lastmod(){return lastmodShape(reasonCodes,missingSources);}
         String status(){return "COMPLETED";}boolean complete(){return false;}boolean authorizesMetricPass(){return false;}
     }
     static Outcome evaluate(String ruleId,Verified source){
@@ -96,6 +114,16 @@ final class ElmoAuditManifestStoredEvaluator {
         var refs=source.rows().stream().map(r->new Ref(KIND,r.ordinal())).toList();
         return new Outcome("PARTIAL",List.of(POSITIVE),MISSING,refs,39,0);
     }
+    static Outcome evaluateLastmod(String ruleId,Verified source){
+        if(!LASTMOD_RULE.equals(ruleId))throw invalid();
+        if(source==null||"STALE".equals(source.snapshot().freshness()))return lastmodNoData(SOURCE_MISSING,"FRESH_COMPATIBLE_IMPORT");
+        if(!"FRESH".equals(source.snapshot().freshness()))throw invalid();
+        if(!lastmodEligible(source))return lastmodNoData(LASTMOD_NO_WITNESS,"RETAINED_REPORTED_SITEMAP_LASTMOD_WARNING");
+        return new Outcome("PARTIAL",List.of(LASTMOD_POSITIVE),LASTMOD_MISSING,List.of(new Ref(KIND,24)),1,0);
+    }
+    private static Outcome lastmodNoData(String reason,String extra){return new Outcome("NO_DATA",List.of(reason),lastmodMissing(extra),List.of(),0,0);}
+    private static List<String> lastmodMissing(String extra){var keys=new TreeSet<>(LASTMOD_MISSING);keys.add(extra);return List.copyOf(keys);}
+    private static boolean lastmodShape(List<String> reason,List<String> missing){return reason.equals(List.of(LASTMOD_POSITIVE))||reason.equals(List.of(LASTMOD_NO_WITNESS))||reason.equals(List.of(SOURCE_MISSING))&&missing.equals(lastmodMissing("FRESH_COMPATIBLE_IMPORT"));}
     private static Outcome noData(String reason,String extra){return new Outcome("NO_DATA",List.of(reason),missing(extra),List.of(),0,0);}
     private static List<String> missing(String extra){var keys=new TreeSet<>(MISSING);keys.add(extra);return List.copyOf(keys);}
     private static String text(JsonNode n,String k){var v=n.get(k);if(v==null||!v.isTextual())throw invalid();return v.textValue();}

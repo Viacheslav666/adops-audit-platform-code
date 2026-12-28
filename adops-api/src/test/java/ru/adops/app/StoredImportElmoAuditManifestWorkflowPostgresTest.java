@@ -121,6 +121,39 @@ class StoredImportElmoAuditManifestWorkflowPostgresTest {
         assertEquals(priorResults,service.rules(ws,p,VIEWER,priorRun.runId()).items());assertEquals(priorRows,service.evidence(ws,p,VIEWER,priorRun.runId()).items());
         assertEquals(mixedResults,service.rules(ws,p,VIEWER,mixedRun.runId()).items());assertEquals(mixedRows,service.evidence(ws,p,VIEWER,mixedRun.runId()).items());
     }
+
+    @Test void actualV24LastmodSharedEvidenceIndependentEligibilityAndFrozenReplay()throws Exception{
+        var service=new StoredImportService(new StoredImportRepository(db,json,tm));
+        List<String> single=List.of("M-70"),both=List.of("M-70","S-01");
+        UUID positive=manifestImport(manifestFixture("positive")),stale=manifestImport(manifestFixture("stale")),zeroReach=manifestImport(manifestFixture("zero-reach")),zeroRead=manifestImport(manifestFixture("zero-read"));
+        assertCode(409,"SOURCE_IMPORT_UNAVAILABLE",()->service.create(ws2,p,OWNER,manifestRequest(single,null,positive)));
+        assertCode(403,"WORKSPACE_ACCESS_DENIED",()->service.create(ws,p,VIEWER,manifestRequest(single,null,positive)));
+        assertCode(400,"INVALID_STORED_PLAN",()->service.create(ws,p,OWNER,manifestRequest(single,null,null)));
+        var pl=service.create(ws,p,OWNER,manifestRequest(single,null,positive));assertEquals(StoredImportEvaluator.REVISION_V24,pl.evaluatorRevision());
+        var run=service.launch(ws,p,OWNER,key(),launch(pl));var one=service.rules(ws,p,VIEWER,run.runId()).items().getFirst();var rows=service.evidence(ws,p,VIEWER,run.runId()).items();
+        assertEquals("PARTIAL",one.verdict());assertEquals("COMPLETED",one.status());assertFalse(one.complete());assertEquals(Boolean.FALSE,one.authorizesMetricPass());
+        assertEquals(List.of(ElmoAuditManifestStoredEvaluator.LASTMOD_POSITIVE),one.reasonCodes());assertEquals(1,one.matchedEvidenceCount());assertEquals(0,one.omittedEvidenceCount());
+        assertEquals(1,rows.size());var row=rows.getFirst();assertEquals(24,row.ordinal().intValue());assertEquals(positive,row.importId());
+        assertEquals(new ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Check(24,"sitemap-lastmod","read","warn"),row.elmoAuditManifestRow());assertEquals(8,json.valueToTree(row).size());assertEquals(List.of(row.evidenceId()),one.evidenceIds());
+        var plan=service.create(ws,p,OWNER,manifestRequest(both,null,positive));assertEquals(StoredImportEvaluator.REVISION_V24,plan.evaluatorRevision());
+        String idem=key();var shared=service.launch(ws,p,OWNER,idem,launch(plan));var sharedResults=service.rules(ws,p,VIEWER,shared.runId()).items();var sharedRows=service.evidence(ws,p,VIEWER,shared.runId()).items();
+        var map=new HashMap<String,StoredImportRepository.RuleView>();sharedResults.forEach(r->map.put(r.ruleId(),r));assertEquals(39,sharedRows.size());
+        assertEquals(39,map.get("S-01").matchedEvidenceCount());assertEquals(1,map.get("M-70").matchedEvidenceCount());
+        var ordinal24=sharedRows.stream().filter(r->r.ordinal()==24).findFirst().orElseThrow().evidenceId();
+        assertEquals(List.of(ordinal24),map.get("M-70").evidenceIds());assertEquals(ordinal24,map.get("S-01").evidenceIds().get(23));
+        for(UUID id:List.of(zeroReach,zeroRead,stale)){
+            var x=service.create(ws,p,OWNER,manifestRequest(both,null,id));var rr=service.launch(ws,p,OWNER,key(),launch(x));var result=new HashMap<String,StoredImportRepository.RuleView>();service.rules(ws,p,VIEWER,rr.runId()).items().forEach(r->result.put(r.ruleId(),r));
+            assertNoData(result.get("S-01"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.NO_WITNESS);
+            if(id.equals(zeroReach)){assertEquals("PARTIAL",result.get("M-70").verdict());assertEquals(1,service.evidence(ws,p,VIEWER,rr.runId()).total());}
+            else{assertNoData(result.get("M-70"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.LASTMOD_NO_WITNESS);assertEquals(0,service.evidence(ws,p,VIEWER,rr.runId()).total());}
+        }
+        UUID video=videoImport(videoFixture("positive"));var mixed=manifestRequest(List.of("M-70","M-68"),null,null);((com.fasterxml.jackson.databind.node.ArrayNode)mixed.get("sourceImports")).addObject().put("source",HarVideoResponseStoredEvaluator.SOURCE).put("importId",video.toString());
+        var missing=service.create(ws,p,OWNER,mixed);var missingRun=service.launch(ws,p,OWNER,key(),launch(missing));assertNoData(service.rules(ws,p,VIEWER,missingRun.runId()).items().stream().filter(r->r.ruleId().equals("M-70")).findFirst().orElseThrow(),ElmoAuditManifestStoredEvaluator.SOURCE_MISSING);
+        var pending=service.create(ws,p,OWNER,manifestRequest(both,null,positive));UUID next=UUID.randomUUID();
+        scoped(ws,()->{db.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws,p,next);db.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws,p);return true;});
+        assertEquals(shared,service.launch(ws,p,OWNER,idem,launch(plan)));assertCode(409,"STORED_PLAN_STALE",()->service.launch(ws,p,OWNER,key(),launch(pending)));
+        assertEquals(sharedResults,service.rules(ws,p,VIEWER,shared.runId()).items());assertEquals(sharedRows,service.evidence(ws,p,VIEWER,shared.runId()).items());assertEquals(plan,service.getPlan(ws,p,VIEWER,plan.planId()));
+    }
     private UUID manifestImport(byte[] raw)throws Exception{
         var source=new ElmoAuditManifestImportRepository(db,json,tm);
         var receipt=ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.parse(new ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Binding(ws,p,cfg,CATALOG,ORIGIN),UUID.randomUUID(),Instant.now().truncatedTo(ChronoUnit.MICROS),raw);

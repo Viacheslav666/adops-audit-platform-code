@@ -110,4 +110,31 @@ class ElmoAuditManifestStoredEvaluatorTest {
         a.put("ordinal",1).put("reportedStatus","PASS");assertThrows(IllegalArgumentException.class,()->parseRow(a));
     }
 
+
+    @Test void lastmodIndependentExactWarningAndOldGroupGate()throws Exception{
+        var v=decode(fixture(),context(FRESH,30));var positive=evaluateLastmod(LASTMOD_RULE,v);
+        assertEquals("PARTIAL",positive.verdict());assertEquals(List.of(LASTMOD_POSITIVE),positive.reasonCodes());
+        assertEquals(List.of("ACTUAL_SITEMAP_ENTRY_VERIFICATION","CMS_CONTENT_CHANGE_HISTORY","INDEPENDENT_NATIVE_REPORT_VERIFICATION","LASTMOD_DATE_ACCURACY","REPRESENTATIVE_SITEMAP_COVERAGE"),positive.missingSources());
+        assertEquals(List.of(new Ref(KIND,24)),positive.evidence());assertEquals(1,positive.matchedEvidenceCount());assertEquals(0,positive.omittedEvidenceCount());assertFalse(positive.authorizesMetricPass());assertTrue(positive.lastmod());
+        assertEquals(lastmodEvidence(v,24),evidence(v,24));assertEquals(new ElmoAuditManifestReportParser.Check(24,"sitemap-lastmod","read","warn"),lastmodEvidence(v,24));assertThrows(IllegalArgumentException.class,()->lastmodEvidence(v,23));
+        assertEquals(39,evaluate(RULE,v).evidence().size());assertFalse(evaluate(RULE,v).lastmod());
+        for(String group:List.of("reach","understand")){
+            var n=masked();for(var row:n.get("checks"))if(group.equals(row.get("group").asText()))((ObjectNode)row).put("reportedStatus","not_checked");
+            var partial=decode(modified(n,PARSED),context(FRESH,30));assertFalse(eligible(partial));assertEquals("NO_DATA",evaluate(RULE,partial).verdict());assertThrows(IllegalArgumentException.class,()->evidence(partial,24));
+            assertEquals(positive,evaluateLastmod(LASTMOD_RULE,partial));assertEquals("warn",lastmodEvidence(partial,24).reportedStatus());
+        }
+        for(String status:List.of("pass","fail","not_checked","info")){
+            var n=masked();((ObjectNode)n.get("checks").get(23)).put("reportedStatus",status);
+            var nonwarn=decode(modified(n,PARSED),context(FRESH,30));var o=evaluateLastmod(LASTMOD_RULE,nonwarn);
+            assertEquals("NO_DATA",o.verdict());assertEquals(List.of(LASTMOD_NO_WITNESS),o.reasonCodes());assertTrue(o.missingSources().contains("RETAINED_REPORTED_SITEMAP_LASTMOD_WARNING"));assertTrue(o.evidence().isEmpty());assertThrows(IllegalArgumentException.class,()->lastmodEvidence(nonwarn,24));
+            assertEquals("NO_DATA",evaluateLastmod(LASTMOD_RULE,decode(modified(n,PARSED),context(FRESH.plusNanos(1000),30))).verdict());
+            assertEquals(List.of(SOURCE_MISSING),evaluateLastmod(LASTMOD_RULE,decode(modified(n,PARSED),context(FRESH.plusNanos(1000),30))).reasonCodes());
+        }
+        var stale=decode(fixture(),context(FRESH.plusNanos(1000),30));assertEquals(evaluateLastmod(LASTMOD_RULE,null),evaluateLastmod(LASTMOD_RULE,stale));
+        assertTrue(evaluateLastmod(LASTMOD_RULE,null).lastmod());assertThrows(IllegalArgumentException.class,()->evaluateLastmod(RULE,v));assertThrows(IllegalArgumentException.class,()->evaluate(LASTMOD_RULE,v));
+        assertEquals("PARTIAL",evaluateLastmod(LASTMOD_RULE,decode(fixture(),context(ANCHOR.plusSeconds(5*86400L),5))).verdict());
+        var past=decode(fixture(),context(ANCHOR.plusSeconds(5*86400L).plusNanos(1000),5));assertEquals("NO_DATA",evaluateLastmod(LASTMOD_RULE,past).verdict());
+        assertEquals("ElmoAuditManifestStoredContext[redacted]",v.context().toString());
+        assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",positive.reasonCodes(),positive.missingSources(),List.of(new Ref(KIND,23)),1,0));
+    }
 }

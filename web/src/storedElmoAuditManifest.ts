@@ -42,3 +42,17 @@ export function parseManifestEvidence(v:unknown,source:ManifestSourceSnapshot):M
  if(o.importId!==source.importId||o.normalizedSha256!==source.normalizedSha256||ordinal!==elmoAuditManifestRow.ordinal||source.freshness!=='FRESH')throw invalid();return {evidenceId:uuid(o.evidenceId),source:exact(o.source,manifestSource),importId:source.importId,normalizedSha256:source.normalizedSha256,kind:exact(o.kind,manifestKind),ordinal,sourceTrust:exact(o.sourceTrust,'OWNER_UPLOADED_UNVERIFIED'),elmoAuditManifestRow}
 }
 export function matchesManifestEvidence(e:ManifestEvidence,rows:ManifestRow[]){return rows.some(r=>r.ordinal===e.ordinal&&eq(r,e.elmoAuditManifestRow))}
+
+export const sitemapLastmodRuleId='M-70' as const;
+export const isSitemapLastmodRule=(id:string)=>id===sitemapLastmodRuleId;
+export const usesManifestRule=(id:string)=>isManifestRule(id)||isSitemapLastmodRule(id);
+export const sitemapLastmodPositive='RETAINED_ELMO_SITEMAP_LASTMOD_WARNING',sitemapLastmodUnavailable=manifestUnavailable,sitemapLastmodNoWarning='NO_RETAINED_ELMO_SITEMAP_LASTMOD_WARNING';
+const sitemapLastmodBaseMissing=['ACTUAL_SITEMAP_ENTRY_VERIFICATION','CMS_CONTENT_CHANGE_HISTORY','INDEPENDENT_NATIVE_REPORT_VERIFICATION','LASTMOD_DATE_ACCURACY','REPRESENTATIVE_SITEMAP_COVERAGE'];
+export const sitemapLastmodMissingFor=(reason:string)=>[...sitemapLastmodBaseMissing,...(reason===sitemapLastmodUnavailable?['FRESH_COMPATIBLE_IMPORT']:reason===sitemapLastmodNoWarning?['RETAINED_REPORTED_SITEMAP_LASTMOD_WARNING']:[])].sort();
+export function deriveSitemapLastmod(source:ManifestSourceSnapshot|undefined,rows:ManifestRow[]){
+ if(!source&&rows.length||source&&rows.length!==39)throw invalid();
+ const exactRows=rows.map((r,i)=>parseCheck(r,i+1)),row=exactRows[23];
+ const reason=source?.freshness!=='FRESH'?sitemapLastmodUnavailable:row?.checkId==='sitemap-lastmod'&&row.group==='read'&&row.reportedStatus==='warn'?sitemapLastmodPositive:sitemapLastmodNoWarning;
+ const refs=reason===sitemapLastmodPositive?[24]:[];
+ return {verdict:refs.length?'PARTIAL' as const:'NO_DATA' as const,reasonCodes:[reason],missingSources:sitemapLastmodMissingFor(reason),refs,matchedEvidenceCount:refs.length,omittedEvidenceCount:0}
+}

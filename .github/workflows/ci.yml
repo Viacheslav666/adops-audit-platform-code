@@ -425,6 +425,10 @@ jobs:
         env:
           ADOPS_CANONRY_AGENT_JOURNEY_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6z_canonry_agent_journey.py
+      - name: S6aa retained Elmo sitemap warning through local API (synthetic fixture only)
+        env:
+          ADOPS_ELMO_SITEMAP_LASTMOD_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6aa_elmo_sitemap_lastmod.py
       - name: S5e guided stored rule preset through local UI (synthetic fixture only)
         env:
           ADOPS_STORED_RULE_PRESET_UI_SMOKE: fixture

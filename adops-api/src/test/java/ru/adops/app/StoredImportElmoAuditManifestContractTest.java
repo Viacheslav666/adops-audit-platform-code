@@ -96,4 +96,39 @@ class StoredImportElmoAuditManifestContractTest {
             .put("bindingSha256",A).put("requestSha256",C).put("createdAt",MICRO.format(START.minusSeconds(1))).put("startedAt",MICRO.format(START)).put("recordedAt",MICRO.format(END.plusSeconds(1))).put("finishedAt",MICRO.format(END.plusSeconds(2))).put("attempt",1);
         return CanonryPageFindingStoredReceiptDecoder.decode(new CanonryPageFindingStoredEvaluator.Context(WS,PROJECT,CFG,IMPORT,PLAN,90,DOMAIN),env);
     }
+
+    @Test void v24SharesManifestOnlyWhenS01RemainsAndRejectsUnrelatedSelections(){
+        var manifest=select(ElmoAuditManifestStoredEvaluator.SOURCE);var journey=select(CanonryAgentJourneyStoredEvaluator.SOURCE);var video=select(HarVideoResponseStoredEvaluator.SOURCE);var passages=select(ElmoArticlePassagesStoredEvaluator.SOURCE);var readiness=select(ElmoAgentReadinessStoredEvaluator.SOURCE);var traffic=select(CanonryTrafficEventsStoredEvaluator.SOURCE);var har=select(HarImageResponseStoredEvaluator.SOURCE);var delivery=select(LighthouseDeliveryStoredEvaluator.SOURCE);
+        assertTrue(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70"),List.of(manifest)));
+        assertFalse(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70"),List.of()));
+        assertFalse(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70"),List.of(journey)));
+        assertTrue(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","S-01"),List.of(manifest)));
+        assertFalse(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","S-01"),List.of(manifest,journey)));
+        assertTrue(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","S-02"),List.of(journey)));
+        assertTrue(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","S-02"),List.of(manifest,journey)));
+        assertFalse(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","S-02"),List.of(manifest)));
+        assertTrue(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","S-01","S-02"),List.of(manifest,journey)));
+        assertEquals(StoredImportEvaluator.REVISION_V23,StoredImportEvaluator.lastmodPriorRevision(List.of("M-70","S-01","S-02"),List.of()));
+        assertEquals(StoredImportEvaluator.REVISION_V22,StoredImportEvaluator.lastmodPriorRevision(List.of("M-70","S-01"),List.of()));
+        assertTrue(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","M-68"),List.of(video)));
+        assertTrue(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","M-68"),List.of(manifest,video)));
+        assertFalse(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","M-68"),List.of(manifest)));
+        assertTrue(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","S-02","S-01","M-68","F-06","M-66","M-65","M-07","M-X8"),List.of(manifest,journey,video,passages,readiness,traffic,har,delivery)));
+        assertFalse(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","S-01"),List.of(manifest,new SourceSelection(ElmoAuditManifestStoredEvaluator.SOURCE,UUID.randomUUID()))));
+        assertFalse(StoredImportEvaluator.lastmodSelectionsAllowed(List.of("M-70","S-02"),List.of(manifest,new SourceSelection(CanonryAgentJourneyStoredEvaluator.SOURCE,manifest.importId()))));
+        assertFalse(StoredImportEvaluator.journeySelectionsAllowed(List.of("S-02"),List.of(manifest,journey)));
+        assertFalse(SUPPORTED_V23.contains("M-70"));assertTrue(SUPPORTED_V24.contains("M-70"));assertFalse(StoredImportEvaluator.lastmodRule(StoredImportEvaluator.REVISION_V23,"M-70"));
+    }
+    @Test void archivedV23M70UnsupportedVersusV24AbsentSourceAndPriorResidual()throws Exception{
+        var verified=fixture();var source=canonryFindingSnapshot(verified.snapshot());var raw=J.<JsonNode>valueToTree(verified.receipt());
+        var data=new SourceData(source,raw,WS,null,null,null,null,verified);
+        var rules=List.of("M-76","M-68","F-06","M-66","M-65","M-07","M-X8","S-01","S-02","M-70");
+        var evaluator=new StoredImportEvaluator();
+        var historical=plan(StoredImportEvaluator.REVISION_V23,rules,source,StoredImportEvaluator.journeyPlanSupported(rules,List.of(source)));
+        var before=evaluator.evaluate(historical,List.of(data));
+        assertEquals("PARTIAL",before.getFirst().verdict());assertEquals("SKIPPED",before.getLast().status());assertNull(before.getLast().manifestOutcome());assertEquals(List.of("RULE_UNSUPPORTED"),before.getLast().reasonCodes());
+        var current=plan(StoredImportEvaluator.REVISION_V24,rules,source,StoredImportEvaluator.lastmodPlanSupported(rules,List.of(source)));
+        var after=evaluator.evaluate(current,List.of(data));assertEquals(before.subList(0,9),after.subList(0,9));
+        assertEquals("NO_DATA",after.getLast().verdict());assertTrue(after.getLast().manifestOutcome().lastmod());assertTrue(after.getLast().evidence().isEmpty());
+    }
 }

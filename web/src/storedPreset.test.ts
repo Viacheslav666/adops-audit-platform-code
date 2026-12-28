@@ -3,14 +3,14 @@ import {catalogFixture} from './test-fixture';
 import {parseCatalog,type Catalog} from './model';
 import {parseEvaluationPathsV2} from './evaluationPathsV2';
 import {v6RuleIds} from './liveAiRobotsPolicy';
-import {supportedStoredRulesV23,planRequest,evaluatorForPlan,supportedForPlan,type SourceSelection} from './storedImport';
+import {supportedStoredRulesV24,planRequest,evaluatorForPlan,supportedForPlan,type SourceSelection} from './storedImport';
 import {buildStoredPreset,currentStoredPaths,presetSections,presetAdvisory,presetCommitment,F17_BLOCKER,CANONRY_BLOCKER,type PresetCapability,type PresetSelector,type PresetTransitions} from './storedPreset';
-const stored:string[]=[...supportedStoredRulesV23].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1','N-49'].sort();
+const stored:string[]=[...supportedStoredRulesV24].sort(),live=[...v6RuleIds].sort(),union=[...live,...stored,'M-V1','N-49'].sort();
 const known=[...union,...Array.from({length:184-union.length},(_,i)=>'X-'+(1000+i))];
 // All test sections/titles synthetic, not a catalog export. Literal ALL is a distinct section.
 const catalog=parseCatalog({...catalogFixture,rules:catalogFixture.rules.map((r,i)=>({...r,id:known[i]!,section:i%3===0?'ALL':i%3===1?'Synthetic alpha':'Synthetic beta',title:'Synthetic '+(i+1)}))});
 const value=parseEvaluationPathsV2({catalogVersionId:catalog.version,totalRules:184,supportedEvaluationPaths:union,supportedEvaluationPathCount:union.length,
- liveHttp:{revision:'live-http-audit-v6',ruleIds:live,requiresExplicitEnablement:true},storedImport:{revision:'stored-import-evaluator-v23',ruleIds:stored,requiresStoredEvidence:true},fullRuleCompletionAssumed:false,contractRevision:'evaluation-paths-v2',
+ liveHttp:{revision:'live-http-audit-v6',ruleIds:live,requiresExplicitEnablement:true},storedImport:{revision:'stored-import-evaluator-v24',ruleIds:stored,requiresStoredEvidence:true},fullRuleCompletionAssumed:false,contractRevision:'evaluation-paths-v2',
  storedGeoSample:{revision:'elmo-local-observed-sample-v2',ruleIds:['M-V1','N-49'],requiresStoredEvidence:true,authorizesMetricPass:false}},catalog);
 const paths:PresetCapability={kind:'ready',value,catalog,generation:1};
 const empty:PresetTransitions={elmoChoice:'',elmoManual:'',leaderHashes:'',canonryChoice:'',canonryManual:''};
