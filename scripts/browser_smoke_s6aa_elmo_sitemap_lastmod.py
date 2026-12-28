@@ -293,6 +293,6 @@ with sync_playwright() as pw:
         stored.get_by_role("button",name=re.compile(re.escape(rid)+"$")).click();expect(result.get_by_role("heading",name="Доказательства (39)",exact=True)).to_be_visible(timeout=20000)
         check_m70(*run_parts(rid),positive,hs,traffic_receipt)
         assert len(uploads)==len(commits)==7 and len(plans)==8 and len(runs)==9 and runs[0]==runs[1] and read(run_path)["total"]==8 and not blocked and not leaks
-        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==98 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
+        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==99 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
         print("Browser S6aa actual local API V24 retained original synthetic Elmo status, M70 and S01 shared 39, independent zero-group and stale/missing cases, frozen F5, old V22, masked UI8 export; mocked viewer UI only; no provider or target navigation.")
     finally:browser.close()

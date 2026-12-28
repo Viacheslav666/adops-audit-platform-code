@@ -94,6 +94,20 @@ def zero_group_native(group,anchor):
         if row["group"]==group:row["status"]="not_checked"
     s["summary"]=_summary(s["checks"])
     return json.dumps(result,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode("ascii")
+def sameas_status_native(status,anchor):
+    if status not in ("warn","pass","info"):raise ValueError("Invalid sameAs synthetic status")
+    # Explicit non-producer status-only mutation of a retimed sealed synthetic
+    # native fixture. Underlying JSON-LD/hosts/prose are untouched and ignored.
+    shifted=shifted_native(anchor);before=json.loads(shifted);after=json.loads(shifted)
+    checks=after["sites"][0]["checks"]
+    if len(checks)!=39 or checks[27]["id"]!="json-ld-sameas" or checks[27]["group"]!="understand" or checks[27]["status"]!="fail":
+        raise ValueError("Unexpected sealed sameAs fixture")
+    checks[27]["status"]=status;after["sites"][0]["summary"]=_summary(checks)
+    expected=json.loads(shifted)
+    expected["sites"][0]["checks"][27]["status"]=status
+    expected["sites"][0]["summary"]=_summary(expected["sites"][0]["checks"])
+    if after!=expected:raise ValueError("Unexpected unrelated sameAs mutation")
+    return json.dumps(after,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode("ascii")
 def masked_fixture(variant,anchor=None):
     if variant=="stale":
         if anchor is not None:raise ValueError("Sealed stale fixture must not be shifted")
@@ -101,6 +115,7 @@ def masked_fixture(variant,anchor=None):
     elif variant=="positive":native=shifted_native(anchor)
     elif variant=="retimed-native-notchecked":native=retimed_native_notchecked(anchor)
     elif type(variant) is str and variant.startswith("zero-") and variant[5:] in GROUPS:native=zero_group_native(variant[5:],anchor)
+    elif variant in ("sameas-warn","sameas-pass","sameas-info"):native=sameas_status_native(variant[7:],anchor)
     else:raise ValueError("Invalid synthetic fixture variant")
     masked=normalize(native,ORIGIN,"v0.8.2")
     old=sealed_mask(NOTCHECKED if variant=="retimed-native-notchecked" else WARN)
@@ -112,6 +127,9 @@ def masked_fixture(variant,anchor=None):
     if variant.startswith("zero-"):
         for row in expected["checks"]:
             if row["group"]==variant[5:]:row["reportedStatus"]="not_checked"
+    if variant in ("sameas-warn","sameas-pass","sameas-info"):
+        if expected["checks"][27]!={"ordinal":28,"checkId":"json-ld-sameas","group":"understand","reportedStatus":"fail"}:raise ValueError("Unexpected original sameAs mask")
+        expected["checks"][27]["reportedStatus"]=variant[7:]
     if json.loads(masked)!=expected:raise ValueError("Unexpected synthetic mask projection")
     return masked
 
@@ -120,7 +138,7 @@ if __name__=="__main__":
     import sys
     p=argparse.ArgumentParser(description="Emit only a verified masked synthetic audit manifest fixture")
     p.add_argument("--synthetic-test-only",required=True,action="store_true")
-    p.add_argument("--variant",choices=("stale","positive","zero-reach","zero-read","zero-understand","retimed-native-notchecked"),required=True)
+    p.add_argument("--variant",choices=("stale","positive","zero-reach","zero-read","zero-understand","retimed-native-notchecked","sameas-warn","sameas-pass","sameas-info"),required=True)
     p.add_argument("--anchor",help="explicit report completion YYYY-MM-DDTHH:mm:ss.SSSZ")
     args=p.parse_args()
     try:

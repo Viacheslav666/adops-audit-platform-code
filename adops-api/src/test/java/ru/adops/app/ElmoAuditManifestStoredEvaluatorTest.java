@@ -167,4 +167,38 @@ class ElmoAuditManifestStoredEvaluatorTest {
         assertEquals("ElmoAuditManifestStoredContext[redacted]",v.context().toString());
         assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",positive.reasonCodes(),positive.missingSources(),List.of(new Ref(KIND,30)),1,0));
     }
+    @Test void sameasIndependentExactIssueAndOldGroupGate()throws Exception{
+        var v=decode(fixture(),context(FRESH,30));var positive=evaluateSameas(SAMEAS_RULE,v);
+        assertEquals("PARTIAL",positive.verdict());assertEquals(List.of(SAMEAS_POSITIVE),positive.reasonCodes());
+        assertEquals(List.of("ACTUAL_VISIBLE_SOCIAL_LINK_VERIFICATION","INDEPENDENT_NATIVE_REPORT_VERIFICATION","OWNER_SOCIAL_PROFILE_REGISTRY","PROFILE_OWNERSHIP_CONFIRMATION","PROFILE_STATUS_VERIFICATION","REPRESENTATIVE_MARKET_LANGUAGE_COVERAGE","SOCIAL_PROFILE_URL_CONCORDANCE"),positive.missingSources());
+        assertEquals(List.of(new Ref(KIND,28)),positive.evidence());assertEquals(1,positive.matchedEvidenceCount());assertEquals(0,positive.omittedEvidenceCount());assertFalse(positive.authorizesMetricPass());assertTrue(positive.sameas());
+        assertEquals(sameasEvidence(v,28),evidence(v,28));assertEquals(new ElmoAuditManifestReportParser.Check(28,"json-ld-sameas","understand","fail"),sameasEvidence(v,28));assertThrows(IllegalArgumentException.class,()->sameasEvidence(v,27));
+        assertEquals(39,evaluate(RULE,v).evidence().size());assertEquals(24,lastmodEvidence(v,24).ordinal());assertFalse(evaluate(RULE,v).sameas());
+        for(String group:List.of("reach","read")){
+            var n=masked();for(var row:n.get("checks"))if(group.equals(row.get("group").asText()))((ObjectNode)row).put("reportedStatus","not_checked");
+            var partial=decode(modified(n,PARSED),context(FRESH,30));assertFalse(eligible(partial));assertEquals("NO_DATA",evaluate(RULE,partial).verdict());assertThrows(IllegalArgumentException.class,()->evidence(partial,28));
+            assertEquals(positive,evaluateSameas(SAMEAS_RULE,partial));assertEquals("fail",sameasEvidence(partial,28).reportedStatus());
+        }
+        var warn=masked();((ObjectNode)warn.get("checks").get(27)).put("reportedStatus","warn");
+        assertEquals(positive,evaluateSameas(SAMEAS_RULE,decode(modified(warn,PARSED),context(FRESH,30))));
+        var bad=masked();((ObjectNode)bad.get("checks").get(27)).put("reportedStatus","WARN");
+        assertThrows(IllegalArgumentException.class,()->decode(modified(bad,PARSED),context(FRESH,30)));
+        for(String status:List.of("pass","not_checked","info")){
+            var n=masked();((ObjectNode)n.get("checks").get(27)).put("reportedStatus",status);
+            var nonwarn=decode(modified(n,PARSED),context(FRESH,30));var o=evaluateSameas(SAMEAS_RULE,nonwarn);
+            assertEquals("NO_DATA",o.verdict());assertEquals(List.of(SAMEAS_NO_WITNESS),o.reasonCodes());assertTrue(o.missingSources().contains("RETAINED_REPORTED_JSON_LD_SAMEAS_ISSUE"));assertTrue(o.evidence().isEmpty());assertThrows(IllegalArgumentException.class,()->sameasEvidence(nonwarn,28));
+            assertEquals("NO_DATA",evaluateSameas(SAMEAS_RULE,decode(modified(n,PARSED),context(FRESH.plusNanos(1000),30))).verdict());
+            assertEquals(List.of(SOURCE_MISSING),evaluateSameas(SAMEAS_RULE,decode(modified(n,PARSED),context(FRESH.plusNanos(1000),30))).reasonCodes());
+        }
+        try(var in=getClass().getResourceAsStream("/elmo-v0.8.2/synthetic-agent-readiness-not_checked.audit-manifest.masked.json")){
+            assertNotNull(in);byte[] unavailable=in.readAllBytes();assertEquals("0b41eed59bb74d6236e84dd87252a1d7cd03d31623472200eb084d90e09c0758",java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(unavailable)));
+            var vUn=decode(modified((ObjectNode)JSON.readTree(unavailable),PARSED),context(FRESH,30));assertEquals("not_checked",vUn.rows().get(27).reportedStatus());assertEquals("NO_DATA",evaluateSameas(SAMEAS_RULE,vUn).verdict());assertEquals("PARTIAL",evaluateLastmod(LASTMOD_RULE,vUn).verdict());
+        }
+        var stale=decode(fixture(),context(FRESH.plusNanos(1000),30));assertEquals(evaluateSameas(SAMEAS_RULE,null),evaluateSameas(SAMEAS_RULE,stale));
+        assertTrue(evaluateSameas(SAMEAS_RULE,null).sameas());assertThrows(IllegalArgumentException.class,()->evaluateSameas(RULE,v));assertThrows(IllegalArgumentException.class,()->evaluate(SAMEAS_RULE,v));
+        assertEquals("PARTIAL",evaluateSameas(SAMEAS_RULE,decode(fixture(),context(ANCHOR.plusSeconds(5*86400L),5))).verdict());
+        var past=decode(fixture(),context(ANCHOR.plusSeconds(5*86400L).plusNanos(1000),5));assertEquals("NO_DATA",evaluateSameas(SAMEAS_RULE,past).verdict());
+        assertEquals("ElmoAuditManifestStoredContext[redacted]",v.context().toString());
+        assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",positive.reasonCodes(),positive.missingSources(),List.of(new Ref(KIND,27)),1,0));
+    }
 }

@@ -145,6 +145,35 @@ class StoredImportElmoAuditManifestContractTest {
         assertFalse(StoredImportEvaluator.journeySelectionsAllowed(List.of("S-02"),List.of(manifest,journey)));
         assertFalse(SUPPORTED_V24.contains("N-10"));assertTrue(SUPPORTED_V25.contains("N-10"));assertFalse(StoredImportEvaluator.freshnessRule(StoredImportEvaluator.REVISION_V24,"N-10"));
     }
+    @Test void v26SharesManifestWhenAnyPriorManifestRuleRemainsAndRejectsUnrelatedSelections(){
+        var manifest=select(ElmoAuditManifestStoredEvaluator.SOURCE);var journey=select(CanonryAgentJourneyStoredEvaluator.SOURCE);var video=select(HarVideoResponseStoredEvaluator.SOURCE);var passages=select(ElmoArticlePassagesStoredEvaluator.SOURCE);var readiness=select(ElmoAgentReadinessStoredEvaluator.SOURCE);var traffic=select(CanonryTrafficEventsStoredEvaluator.SOURCE);var har=select(HarImageResponseStoredEvaluator.SOURCE);var delivery=select(LighthouseDeliveryStoredEvaluator.SOURCE);
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56"),List.of(manifest)));
+        assertFalse(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56"),List.of()));
+        assertFalse(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56"),List.of(journey)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","S-01"),List.of(manifest)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","N-10"),List.of(manifest)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","N-10","M-70","S-01"),List.of(manifest)));
+        assertEquals(StoredImportEvaluator.REVISION_V25,StoredImportEvaluator.sameasPriorRevision(List.of("M-56","N-10","M-70","S-01","S-02"),List.of()));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-70","M-56"),List.of(manifest)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-70","M-56","S-01"),List.of(manifest)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-70","M-56","S-02"),List.of(journey)));
+        assertEquals(StoredImportEvaluator.REVISION_V24,StoredImportEvaluator.sameasPriorRevision(List.of("M-70","M-56","S-01","S-02"),List.of()));
+        assertFalse(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","S-01"),List.of(manifest,journey)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","S-02"),List.of(journey)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","S-02"),List.of(manifest,journey)));
+        assertFalse(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","S-02"),List.of(manifest)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","S-01","S-02"),List.of(manifest,journey)));
+        assertEquals(StoredImportEvaluator.REVISION_V23,StoredImportEvaluator.sameasPriorRevision(List.of("M-56","S-01","S-02"),List.of()));
+        assertEquals(StoredImportEvaluator.REVISION_V22,StoredImportEvaluator.sameasPriorRevision(List.of("M-56","S-01"),List.of()));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","M-68"),List.of(video)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","M-68"),List.of(manifest,video)));
+        assertFalse(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","M-68"),List.of(manifest)));
+        assertTrue(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","S-02","S-01","M-68","F-06","M-66","M-65","M-07","M-X8"),List.of(manifest,journey,video,passages,readiness,traffic,har,delivery)));
+        assertFalse(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","S-01"),List.of(manifest,new SourceSelection(ElmoAuditManifestStoredEvaluator.SOURCE,UUID.randomUUID()))));
+        assertFalse(StoredImportEvaluator.sameasSelectionsAllowed(List.of("M-56","S-02"),List.of(manifest,new SourceSelection(CanonryAgentJourneyStoredEvaluator.SOURCE,manifest.importId()))));
+        assertFalse(StoredImportEvaluator.journeySelectionsAllowed(List.of("S-02"),List.of(manifest,journey)));
+        assertFalse(SUPPORTED_V25.contains("M-56"));assertTrue(SUPPORTED_V26.contains("M-56"));assertFalse(StoredImportEvaluator.sameasRule(StoredImportEvaluator.REVISION_V25,"M-56"));
+    }
     @Test void archivedV23M70UnsupportedVersusV24AbsentSourceAndPriorResidual()throws Exception{
         var verified=fixture();var source=canonryFindingSnapshot(verified.snapshot());var raw=J.<JsonNode>valueToTree(verified.receipt());
         var data=new SourceData(source,raw,WS,null,null,null,null,verified);
@@ -169,32 +198,47 @@ class StoredImportElmoAuditManifestContractTest {
         var after=evaluator.evaluate(current,List.of(data));assertEquals(before.subList(0,10),after.subList(0,10));
         assertEquals("NO_DATA",after.getLast().verdict());assertTrue(after.getLast().manifestOutcome().freshness());assertTrue(after.getLast().evidence().isEmpty());
     }
+    @Test void archivedV25M56UnsupportedVersusV26AbsentSourceAndPriorResidual()throws Exception{
+        var verified=fixture();var source=canonryFindingSnapshot(verified.snapshot());var raw=J.<JsonNode>valueToTree(verified.receipt());
+        var data=new SourceData(source,raw,WS,null,null,null,null,verified);
+        var rules=List.of("M-76","M-68","F-06","M-66","M-65","M-07","M-X8","S-01","S-02","M-70","N-10","M-56");
+        var evaluator=new StoredImportEvaluator();
+        var historical=plan(StoredImportEvaluator.REVISION_V25,rules,source,StoredImportEvaluator.freshnessPlanSupported(rules,List.of(source)));
+        var before=evaluator.evaluate(historical,List.of(data));
+        assertEquals("PARTIAL",before.getFirst().verdict());assertEquals("SKIPPED",before.getLast().status());assertNull(before.getLast().manifestOutcome());assertEquals(List.of("RULE_UNSUPPORTED"),before.getLast().reasonCodes());
+        var current=plan(StoredImportEvaluator.REVISION_V26,rules,source,StoredImportEvaluator.sameasPlanSupported(rules,List.of(source)));
+        var after=evaluator.evaluate(current,List.of(data));assertEquals(before.subList(0,11),after.subList(0,11));
+        assertEquals("NO_DATA",after.getLast().verdict());assertTrue(after.getLast().manifestOutcome().sameas());assertTrue(after.getLast().evidence().isEmpty());
+    }
     @Test void narrowNoDataShapesCannotMasqueradeAsOtherManifestRules(){
         var verified=fixture();var source=canonryFindingSnapshot(verified.snapshot());var raw=J.<JsonNode>valueToTree(verified.receipt());
         var data=new SourceData(source,raw,WS,null,null,null,null,verified);var evaluator=new StoredImportEvaluator();
         var lastmod=ElmoAuditManifestStoredEvaluator.evaluateLastmod("M-70",null);
         var freshness=ElmoAuditManifestStoredEvaluator.evaluateFreshness("N-10",null);
         var inventory=ElmoAuditManifestStoredEvaluator.evaluate("S-01",null);
+        var sameas=ElmoAuditManifestStoredEvaluator.evaluateSameas("M-56",null);
         // All three zero-evidence verdicts share the same missing-source reason, not the same rule-specific missing set.
         assertEquals(lastmod.reasonCodes(),freshness.reasonCodes());assertEquals(inventory.reasonCodes(),freshness.reasonCodes());
         assertNotEquals(lastmod.missingSources(),freshness.missingSources());assertNotEquals(inventory.missingSources(),freshness.missingSources());
-        for(var revision:List.of(StoredImportEvaluator.REVISION_V22,StoredImportEvaluator.REVISION_V24,StoredImportEvaluator.REVISION_V25)){
+        for(var revision:List.of(StoredImportEvaluator.REVISION_V22,StoredImportEvaluator.REVISION_V24,StoredImportEvaluator.REVISION_V25,StoredImportEvaluator.REVISION_V26)){
             var rules=switch(revision){
                 case StoredImportEvaluator.REVISION_V22 -> List.of("M-76","S-01");
                 case StoredImportEvaluator.REVISION_V24 -> List.of("M-76","S-01","M-70");
-                default -> List.of("M-76","S-01","M-70","N-10");
+                case StoredImportEvaluator.REVISION_V25 -> List.of("M-76","S-01","M-70","N-10");
+                default -> List.of("M-76","S-01","M-70","N-10","M-56");
             };
             var admitted=switch(revision){
                 case StoredImportEvaluator.REVISION_V22 -> StoredImportEvaluator.manifestPlanSupported(rules,List.of(source));
                 case StoredImportEvaluator.REVISION_V24 -> StoredImportEvaluator.lastmodPlanSupported(rules,List.of(source));
-                default -> StoredImportEvaluator.freshnessPlanSupported(rules,List.of(source));
+                case StoredImportEvaluator.REVISION_V25 -> StoredImportEvaluator.freshnessPlanSupported(rules,List.of(source));
+                default -> StoredImportEvaluator.sameasPlanSupported(rules,List.of(source));
             };
             var pl=plan(revision,rules,source,admitted);var results=evaluator.evaluate(pl,List.of(data));
             StoredImportEvaluator.validateV11Partition(pl,results);
             for(String rule:rules){
                 if("M-76".equals(rule))continue;
-                for(var foreign:List.of(inventory,lastmod,freshness)){
-                    if(("S-01".equals(rule)&&foreign==inventory)||("M-70".equals(rule)&&foreign==lastmod)||("N-10".equals(rule)&&foreign==freshness))continue;
+                for(var foreign:List.of(inventory,lastmod,freshness,sameas)){
+                    if(("S-01".equals(rule)&&foreign==inventory)||("M-70".equals(rule)&&foreign==lastmod)||("N-10".equals(rule)&&foreign==freshness)||("M-56".equals(rule)&&foreign==sameas))continue;
                     var wrong=new Outcome(rule,"COMPLETED",foreign.verdict(),false,foreign.reasonCodes(),foreign.missingSources(),List.of(),0,0,
                         null,null,null,null,null,null,null,null,null,null,null,foreign);
                     var forged=new ArrayList<>(results);forged.set(rules.indexOf(rule),wrong);
@@ -215,15 +259,19 @@ class StoredImportElmoAuditManifestContractTest {
         var freshness=new ElmoAuditManifestStoredEvaluator.Outcome("PARTIAL",List.of(ElmoAuditManifestStoredEvaluator.FRESHNESS_POSITIVE),
             List.of("ACTUAL_CONTENT_FACT_VALIDITY","ACTUAL_PAGE_DATE_VERIFICATION","GSC_PAGE_TRAFFIC_PRIORITY","INDEPENDENT_NATIVE_REPORT_VERIFICATION","OWNER_CONTENT_VALIDITY_REGISTRY","REPRESENTATIVE_CONTENT_COVERAGE"),
             List.of(new ElmoAuditManifestStoredEvaluator.Ref(ElmoAuditManifestStoredEvaluator.KIND,31)),1,0);
-        for(var revision:List.of(StoredImportEvaluator.REVISION_V22,StoredImportEvaluator.REVISION_V24,StoredImportEvaluator.REVISION_V25)){
+        var sameas=new ElmoAuditManifestStoredEvaluator.Outcome("PARTIAL",List.of(ElmoAuditManifestStoredEvaluator.SAMEAS_POSITIVE),
+            List.of("ACTUAL_VISIBLE_SOCIAL_LINK_VERIFICATION","INDEPENDENT_NATIVE_REPORT_VERIFICATION","OWNER_SOCIAL_PROFILE_REGISTRY","PROFILE_OWNERSHIP_CONFIRMATION","PROFILE_STATUS_VERIFICATION","REPRESENTATIVE_MARKET_LANGUAGE_COVERAGE","SOCIAL_PROFILE_URL_CONCORDANCE"),
+            List.of(new ElmoAuditManifestStoredEvaluator.Ref(ElmoAuditManifestStoredEvaluator.KIND,28)),1,0);
+        for(var revision:List.of(StoredImportEvaluator.REVISION_V22,StoredImportEvaluator.REVISION_V24,StoredImportEvaluator.REVISION_V25,StoredImportEvaluator.REVISION_V26)){
             String rule=switch(revision){
                 case StoredImportEvaluator.REVISION_V22 -> "S-01";
                 case StoredImportEvaluator.REVISION_V24 -> "M-70";
-                default -> "N-10";
+                case StoredImportEvaluator.REVISION_V25 -> "N-10";
+                default -> "M-56";
             };
             var pl=plan(revision,List.of(rule),source,Set.of(rule));
-            var own="S-01".equals(rule)?inventory:"M-70".equals(rule)?lastmod:freshness;
-            for(var candidate:List.of(inventory,lastmod,freshness)){
+            var own="S-01".equals(rule)?inventory:"M-70".equals(rule)?lastmod:"N-10".equals(rule)?freshness:sameas;
+            for(var candidate:List.of(inventory,lastmod,freshness,sameas)){
                 var refs=candidate.evidence().stream().map(r->new EvidenceRef(source.source(),source.importId(),r.kind(),r.ordinal())).toList();
                 var result=new Outcome(rule,"COMPLETED",candidate.verdict(),false,candidate.reasonCodes(),candidate.missingSources(),refs,candidate.matchedEvidenceCount(),0,
                     null,null,null,null,null,null,null,null,null,null,null,candidate);

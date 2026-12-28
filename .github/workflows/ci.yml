@@ -433,6 +433,10 @@ jobs:
         env:
           ADOPS_ELMO_CONTENT_FRESHNESS_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6ab_elmo_content_freshness.py
+      - name: S6ac retained Elmo JSON-LD sameAs issue through local API (synthetic fixture only)
+        env:
+          ADOPS_ELMO_JSON_LD_SAMEAS_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6ac_elmo_json_ld_sameas.py
       - name: S5e guided stored rule preset through local UI (synthetic fixture only)
         env:
           ADOPS_STORED_RULE_PRESET_UI_SMOKE: fixture
