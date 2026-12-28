@@ -45,7 +45,7 @@ export function matchesManifestEvidence(e:ManifestEvidence,rows:ManifestRow[]){r
 
 export const sitemapLastmodRuleId='M-70' as const;
 export const isSitemapLastmodRule=(id:string)=>id===sitemapLastmodRuleId;
-export const usesManifestRule=(id:string)=>isManifestRule(id)||isSitemapLastmodRule(id)||isContentFreshnessRule(id)||isSameAsIssueRule(id);
+export const usesManifestRule=(id:string)=>isManifestRule(id)||isSitemapLastmodRule(id)||isContentFreshnessRule(id)||isSameAsIssueRule(id)||isBotReachabilityRule(id);
 export const sitemapLastmodPositive='RETAINED_ELMO_SITEMAP_LASTMOD_WARNING',sitemapLastmodUnavailable=manifestUnavailable,sitemapLastmodNoWarning='NO_RETAINED_ELMO_SITEMAP_LASTMOD_WARNING';
 const sitemapLastmodBaseMissing=['ACTUAL_SITEMAP_ENTRY_VERIFICATION','CMS_CONTENT_CHANGE_HISTORY','INDEPENDENT_NATIVE_REPORT_VERIFICATION','LASTMOD_DATE_ACCURACY','REPRESENTATIVE_SITEMAP_COVERAGE'];
 export const sitemapLastmodMissingFor=(reason:string)=>[...sitemapLastmodBaseMissing,...(reason===sitemapLastmodUnavailable?['FRESH_COMPATIBLE_IMPORT']:reason===sitemapLastmodNoWarning?['RETAINED_REPORTED_SITEMAP_LASTMOD_WARNING']:[])].sort();
@@ -81,4 +81,17 @@ export function deriveSameAsIssue(source:ManifestSourceSnapshot|undefined,rows:M
  const reason=source?.freshness!=='FRESH'?sameAsIssueUnavailable:row?.checkId==='json-ld-sameas'&&row.group==='understand'&&(row.reportedStatus==='warn'||row.reportedStatus==='fail')?sameAsIssuePositive:sameAsIssueNoWitness;
  const refs=reason===sameAsIssuePositive?[28]:[];
  return {verdict:refs.length?'PARTIAL' as const:'NO_DATA' as const,reasonCodes:[reason],missingSources:sameAsIssueMissingFor(reason),refs,matchedEvidenceCount:refs.length,omittedEvidenceCount:0}
+}
+
+export const botReachabilityRuleId='M-63' as const;
+export const isBotReachabilityRule=(id:string)=>id===botReachabilityRuleId;
+export const botReachabilityPositive='RETAINED_ELMO_BOT_REACHABILITY_STATUS',botReachabilityUnavailable=manifestUnavailable,botReachabilityNoWitness='NO_RETAINED_ELMO_BOT_REACHABILITY_STATUS';
+const botReachabilityBaseMissing=['ACTUAL_AI_BOT_UA_RESPONSE_DETAILS','CURRENT_SITE_RESPONSE_VERIFICATION','INDEPENDENT_NATIVE_REPORT_VERIFICATION','PROBE_SCOPE_AND_COVERAGE_VERIFICATION','VERIFIED_REAL_BOT_AVAILABILITY'];
+export const botReachabilityMissingFor=(reason:string)=>[...botReachabilityBaseMissing,...(reason===botReachabilityUnavailable?['FRESH_COMPATIBLE_IMPORT']:reason===botReachabilityNoWitness?['RETAINED_REPORTED_BOT_REACHABILITY_STATUS']:[])].sort();
+export function deriveBotReachability(source:ManifestSourceSnapshot|undefined,rows:ManifestRow[]){
+ if(!source&&rows.length||source&&rows.length!==39)throw invalid();
+ const exactRows=rows.map((r,i)=>parseCheck(r,i+1)),row=exactRows[5];
+ const reason=source?.freshness!=='FRESH'?botReachabilityUnavailable:row?.checkId==='bot-reachability'&&row.group==='reach'&&['pass','warn','fail'].includes(row.reportedStatus)?botReachabilityPositive:botReachabilityNoWitness;
+ const refs=reason===botReachabilityPositive?[6]:[];
+ return {verdict:refs.length?'PARTIAL' as const:'NO_DATA' as const,reasonCodes:[reason],missingSources:botReachabilityMissingFor(reason),refs,matchedEvidenceCount:refs.length,omittedEvidenceCount:0}
 }

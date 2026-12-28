@@ -437,6 +437,10 @@ jobs:
         env:
           ADOPS_ELMO_JSON_LD_SAMEAS_STORED_EVAL_UI_SMOKE: fixture
         run: python scripts/browser_smoke_s6ac_elmo_json_ld_sameas.py
+      - name: S6ad retained Elmo bot-reachability status through local API (synthetic fixture only)
+        env:
+          ADOPS_ELMO_BOT_REACHABILITY_STORED_EVAL_UI_SMOKE: fixture
+        run: python scripts/browser_smoke_s6ad_elmo_bot_reachability.py
       - name: S5e guided stored rule preset through local UI (synthetic fixture only)
         env:
           ADOPS_STORED_RULE_PRESET_UI_SMOKE: fixture

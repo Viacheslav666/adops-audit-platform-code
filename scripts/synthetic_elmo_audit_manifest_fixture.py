@@ -108,6 +108,25 @@ def sameas_status_native(status,anchor):
     expected["sites"][0]["summary"]=_summary(expected["sites"][0]["checks"])
     if after!=expected:raise ValueError("Unexpected unrelated sameAs mutation")
     return json.dumps(after,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode("ascii")
+def bot_reachability_status_native(status,anchor):
+    if status not in ("warn","fail","info","not_checked"):raise ValueError("Invalid bot-reachability synthetic status")
+    # Explicit non-producer status-only mutation of a retimed sealed synthetic
+    # native fixture. HTTP/probe details and prose are untouched and ignored.
+    shifted=shifted_native(anchor);before=json.loads(shifted);after=json.loads(shifted)
+    checks=after["sites"][0]["checks"]
+    if len(checks)!=39 or checks[5]["id"]!="bot-reachability" or checks[5]["group"]!="reach" or checks[5]["status"]!="pass":
+        raise ValueError("Unexpected sealed bot-reachability fixture")
+    checks[5]["status"]=status;after["sites"][0]["summary"]=_summary(checks)
+    # Revert exactly the permitted row status and summary to compare all fields.
+    reversed_value=json.loads(json.dumps(after,ensure_ascii=True,allow_nan=False))
+    reversed_value["sites"][0]["checks"][5]["status"]="pass"
+    reversed_value["sites"][0]["summary"]=before["sites"][0]["summary"]
+    if reversed_value!=before:raise ValueError("Unexpected unrelated bot-reachability mutation")
+    return json.dumps(after,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode("ascii")
+BOT_VARIANTS=("bot-reachability-warn","bot-reachability-fail","bot-reachability-info","bot-reachability-not-checked")
+def _bot_status(variant):
+    if variant not in BOT_VARIANTS:raise ValueError("Invalid synthetic bot-reachability variant")
+    return variant.removeprefix("bot-reachability-").replace("-","_")
 def masked_fixture(variant,anchor=None):
     if variant=="stale":
         if anchor is not None:raise ValueError("Sealed stale fixture must not be shifted")
@@ -116,6 +135,7 @@ def masked_fixture(variant,anchor=None):
     elif variant=="retimed-native-notchecked":native=retimed_native_notchecked(anchor)
     elif type(variant) is str and variant.startswith("zero-") and variant[5:] in GROUPS:native=zero_group_native(variant[5:],anchor)
     elif variant in ("sameas-warn","sameas-pass","sameas-info"):native=sameas_status_native(variant[7:],anchor)
+    elif variant in BOT_VARIANTS:native=bot_reachability_status_native(_bot_status(variant),anchor)
     else:raise ValueError("Invalid synthetic fixture variant")
     masked=normalize(native,ORIGIN,"v0.8.2")
     old=sealed_mask(NOTCHECKED if variant=="retimed-native-notchecked" else WARN)
@@ -130,6 +150,9 @@ def masked_fixture(variant,anchor=None):
     if variant in ("sameas-warn","sameas-pass","sameas-info"):
         if expected["checks"][27]!={"ordinal":28,"checkId":"json-ld-sameas","group":"understand","reportedStatus":"fail"}:raise ValueError("Unexpected original sameAs mask")
         expected["checks"][27]["reportedStatus"]=variant[7:]
+    if variant in BOT_VARIANTS:
+        if expected["checks"][5]!={"ordinal":6,"checkId":"bot-reachability","group":"reach","reportedStatus":"pass"}:raise ValueError("Unexpected original bot-reachability mask")
+        expected["checks"][5]["reportedStatus"]=_bot_status(variant)
     if json.loads(masked)!=expected:raise ValueError("Unexpected synthetic mask projection")
     return masked
 
@@ -138,7 +161,7 @@ if __name__=="__main__":
     import sys
     p=argparse.ArgumentParser(description="Emit only a verified masked synthetic audit manifest fixture")
     p.add_argument("--synthetic-test-only",required=True,action="store_true")
-    p.add_argument("--variant",choices=("stale","positive","zero-reach","zero-read","zero-understand","retimed-native-notchecked","sameas-warn","sameas-pass","sameas-info"),required=True)
+    p.add_argument("--variant",choices=("stale","positive","zero-reach","zero-read","zero-understand","retimed-native-notchecked","sameas-warn","sameas-pass","sameas-info")+BOT_VARIANTS,required=True)
     p.add_argument("--anchor",help="explicit report completion YYYY-MM-DDTHH:mm:ss.SSSZ")
     args=p.parse_args()
     try:

@@ -18,6 +18,8 @@ final class ElmoAuditManifestStoredEvaluator {
     private static final List<String> FRESHNESS_MISSING=List.of("ACTUAL_CONTENT_FACT_VALIDITY","ACTUAL_PAGE_DATE_VERIFICATION","GSC_PAGE_TRAFFIC_PRIORITY","INDEPENDENT_NATIVE_REPORT_VERIFICATION","OWNER_CONTENT_VALIDITY_REGISTRY","REPRESENTATIVE_CONTENT_COVERAGE");
     static final String SAMEAS_RULE="M-56",SAMEAS_POSITIVE="RETAINED_ELMO_JSON_LD_SAMEAS_ISSUE",SAMEAS_NO_WITNESS="NO_RETAINED_ELMO_JSON_LD_SAMEAS_ISSUE";
     private static final List<String> SAMEAS_MISSING=List.of("ACTUAL_VISIBLE_SOCIAL_LINK_VERIFICATION","INDEPENDENT_NATIVE_REPORT_VERIFICATION","OWNER_SOCIAL_PROFILE_REGISTRY","PROFILE_OWNERSHIP_CONFIRMATION","PROFILE_STATUS_VERIFICATION","REPRESENTATIVE_MARKET_LANGUAGE_COVERAGE","SOCIAL_PROFILE_URL_CONCORDANCE");
+    static final String REACHABILITY_RULE="M-63",REACHABILITY_POSITIVE="RETAINED_ELMO_BOT_REACHABILITY_STATUS",REACHABILITY_NO_WITNESS="NO_RETAINED_ELMO_BOT_REACHABILITY_STATUS";
+    private static final List<String> REACHABILITY_MISSING=List.of("ACTUAL_AI_BOT_UA_RESPONSE_DETAILS","CURRENT_SITE_RESPONSE_VERIFICATION","INDEPENDENT_NATIVE_REPORT_VERIFICATION","PROBE_SCOPE_AND_COVERAGE_VERIFICATION","VERIFIED_REAL_BOT_AVAILABILITY");
     static final String SOURCE_MISSING="FRESH_COMPATIBLE_ELMO_AUDIT_MANIFEST_REQUIRED",NO_WITNESS="REPORTED_ELMO_AUDIT_STATUS_GROUPS_INSUFFICIENT",POSITIVE="RETAINED_ELMO_AUDIT_STATUS_MANIFEST";
     private static final List<String> MISSING=List.of("ACTUAL_AUDIT_EXECUTION","CROSS_TOOL_CONCORDANCE","INDEPENDENT_NATIVE_REPORT_VERIFICATION","REPRESENTATIVE_AUDIT_COVERAGE");
     private ElmoAuditManifestStoredEvaluator(){}
@@ -100,6 +102,14 @@ final class ElmoAuditManifestStoredEvaluator {
         if(ordinal!=28||!sameasEligible(source))throw invalid();
         return source.rows().get(27);
     }
+    /** V27 retains only the original evaluated reachability label, not real bot availability. */
+    static boolean reachabilityEligible(Verified source){
+        return source!=null&&"FRESH".equals(source.snapshot().freshness())&&REPORTED_EVALUATED.contains(source.rows().get(5).reportedStatus());
+    }
+    static Check reachabilityEvidence(Verified source,int ordinal){
+        if(ordinal!=6||!reachabilityEligible(source))throw invalid();
+        return source.rows().get(5);
+    }
     static Check parseRow(JsonNode n){
         try{
             if(n==null||!n.isObject()||n.size()!=4||!n.has("ordinal")||!n.has("checkId")||!n.has("group")||!n.has("reportedStatus"))throw invalid();
@@ -109,7 +119,13 @@ final class ElmoAuditManifestStoredEvaluator {
     record Outcome(String verdict,List<String> reasonCodes,List<String> missingSources,List<Ref> evidence,int matchedEvidenceCount,int omittedEvidenceCount){
         Outcome{
             reasonCodes=List.copyOf(reasonCodes);missingSources=List.copyOf(missingSources);evidence=List.copyOf(evidence);
-            if(sameasShape(reasonCodes,missingSources)){
+            if(reachabilityShape(reasonCodes,missingSources)){
+                if("PARTIAL".equals(verdict)){
+                    if(!reasonCodes.equals(List.of(REACHABILITY_POSITIVE))||!missingSources.equals(REACHABILITY_MISSING)||matchedEvidenceCount!=1||omittedEvidenceCount!=0||!evidence.equals(List.of(new Ref(KIND,6))))throw invalid();
+                }else if(!"NO_DATA".equals(verdict)||!evidence.isEmpty()||matchedEvidenceCount!=0||omittedEvidenceCount!=0||
+                    !(reasonCodes.equals(List.of(SOURCE_MISSING))&&missingSources.equals(reachabilityMissing("FRESH_COMPATIBLE_IMPORT"))||
+                      reasonCodes.equals(List.of(REACHABILITY_NO_WITNESS))&&missingSources.equals(reachabilityMissing("RETAINED_REPORTED_BOT_REACHABILITY_STATUS"))))throw invalid();
+            }else if(sameasShape(reasonCodes,missingSources)){
                 if("PARTIAL".equals(verdict)){
                     if(!reasonCodes.equals(List.of(SAMEAS_POSITIVE))||!missingSources.equals(SAMEAS_MISSING)||matchedEvidenceCount!=1||omittedEvidenceCount!=0||!evidence.equals(List.of(new Ref(KIND,28))))throw invalid();
                 }else if(!"NO_DATA".equals(verdict)||!evidence.isEmpty()||matchedEvidenceCount!=0||omittedEvidenceCount!=0||
@@ -135,6 +151,7 @@ final class ElmoAuditManifestStoredEvaluator {
                 !(reasonCodes.equals(List.of(SOURCE_MISSING))&&missingSources.equals(missing("FRESH_COMPATIBLE_IMPORT"))||
                   reasonCodes.equals(List.of(NO_WITNESS))&&missingSources.equals(missing("REPORTED_EVALUATED_STATUS_EACH_GROUP"))))throw invalid();
         }
+        boolean reachability(){return reachabilityShape(reasonCodes,missingSources);}
         boolean sameas(){return sameasShape(reasonCodes,missingSources);}
         boolean freshness(){return freshnessShape(reasonCodes,missingSources);}
         boolean lastmod(){return lastmodShape(reasonCodes,missingSources);}
@@ -178,6 +195,16 @@ final class ElmoAuditManifestStoredEvaluator {
     private static Outcome sameasNoData(String reason,String extra){return new Outcome("NO_DATA",List.of(reason),sameasMissing(extra),List.of(),0,0);}
     private static List<String> sameasMissing(String extra){var keys=new TreeSet<>(SAMEAS_MISSING);keys.add(extra);return List.copyOf(keys);}
     private static boolean sameasShape(List<String> reason,List<String> missing){return reason.equals(List.of(SAMEAS_POSITIVE))||reason.equals(List.of(SAMEAS_NO_WITNESS))||reason.equals(List.of(SOURCE_MISSING))&&missing.equals(sameasMissing("FRESH_COMPATIBLE_IMPORT"));}
+    static Outcome evaluateReachability(String ruleId,Verified source){
+        if(!REACHABILITY_RULE.equals(ruleId))throw invalid();
+        if(source==null||"STALE".equals(source.snapshot().freshness()))return reachabilityNoData(SOURCE_MISSING,"FRESH_COMPATIBLE_IMPORT");
+        if(!"FRESH".equals(source.snapshot().freshness()))throw invalid();
+        if(!reachabilityEligible(source))return reachabilityNoData(REACHABILITY_NO_WITNESS,"RETAINED_REPORTED_BOT_REACHABILITY_STATUS");
+        return new Outcome("PARTIAL",List.of(REACHABILITY_POSITIVE),REACHABILITY_MISSING,List.of(new Ref(KIND,6)),1,0);
+    }
+    private static Outcome reachabilityNoData(String reason,String extra){return new Outcome("NO_DATA",List.of(reason),reachabilityMissing(extra),List.of(),0,0);}
+    private static List<String> reachabilityMissing(String extra){var keys=new TreeSet<>(REACHABILITY_MISSING);keys.add(extra);return List.copyOf(keys);}
+    private static boolean reachabilityShape(List<String> reason,List<String> missing){return reason.equals(List.of(REACHABILITY_POSITIVE))||reason.equals(List.of(REACHABILITY_NO_WITNESS))||reason.equals(List.of(SOURCE_MISSING))&&missing.equals(reachabilityMissing("FRESH_COMPATIBLE_IMPORT"));}
     private static Outcome noData(String reason,String extra){return new Outcome("NO_DATA",List.of(reason),missing(extra),List.of(),0,0);}
     private static List<String> missing(String extra){var keys=new TreeSet<>(MISSING);keys.add(extra);return List.copyOf(keys);}
     private static String text(JsonNode n,String k){var v=n.get(k);if(v==null||!v.isTextual())throw invalid();return v.textValue();}

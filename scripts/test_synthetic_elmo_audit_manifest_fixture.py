@@ -138,6 +138,36 @@ class SyntheticAuditManifestTest(unittest.TestCase):
                 self.assertTrue(eligible(projected["checks"]))
         for bad in ("fail","not_checked","WARN","../../warn",None):
             with self.assertRaises(ValueError):h.sameas_status_native(bad,ANCHOR)
+    def test_explicit_bot_reachability_status_only_synthetic_derivatives(self):
+        digests={h.sha(h.shifted_native(ANCHOR))}
+        for i,(variant,status) in enumerate(zip(h.BOT_VARIANTS,("warn","fail","info","not_checked"),strict=True)):
+            with self.subTest(status=status):
+                anchor=ANCHOR+dt.timedelta(milliseconds=i+1)
+                shifted=h.shifted_native(anchor);old=json.loads(shifted)
+                self.assertEqual(shifted.replace(h._time(anchor).encode(),h.ORIGINAL.encode(),1),h.sealed_native())
+                native=h.bot_reachability_status_native(status,anchor);actual=json.loads(native)
+                self.assertEqual(old["sites"][0]["checks"][5]["status"],"pass")
+                self.assertEqual(actual["sites"][0]["checks"][5]["status"],status)
+                statuses=[c["status"] for c in actual["sites"][0]["checks"]]
+                self.assertEqual(actual["sites"][0]["summary"],{"pass":statuses.count("pass"),"warn":statuses.count("warn"),"fail":statuses.count("fail"),"notChecked":statuses.count("not_checked")})
+                actual["sites"][0]["checks"][5]["status"]="pass"
+                actual["sites"][0]["summary"]=old["sites"][0]["summary"]
+                self.assertEqual(old,actual)
+                mask=h.masked_fixture(variant,anchor)
+                self.assertEqual(mask,normalize(native,h.ORIGIN,"v0.8.2"))
+                projected=json.loads(mask);expected=json.loads(h.sealed_mask())
+                self.assertEqual(projected["checks"][5],{"ordinal":6,"checkId":"bot-reachability","group":"reach","reportedStatus":status})
+                self.assertEqual((projected["nativeFileSha256"],projected["nativeFileBytes"]),(h.sha(native),len(native)))
+                self.assertNotIn(h.sha(native),digests);digests.add(h.sha(native))
+                expected["checks"][5]["reportedStatus"]=status
+                for key in ("auditedAt","nativeFileBytes","nativeFileSha256"):expected.pop(key);projected.pop(key)
+                self.assertEqual(expected,projected)
+                self.assertTrue(eligible(projected["checks"]))
+        self.assertEqual(len(digests),5)
+        for status in ("pass","error","WARN","../../warn",None):
+            with self.assertRaises(ValueError):h.bot_reachability_status_native(status,ANCHOR)
+        for variant in ("bot-reachability-pass","bot-reachability-not_checked","bot-reachability-error","../bot-reachability-warn"):
+            with self.assertRaises(ValueError):h.masked_fixture(variant,ANCHOR)
     def test_exact_elapsed_cutoff(self):
         sample=json.loads(h.masked_fixture("positive",ANCHOR))
         audited=dt.datetime.fromisoformat(sample["auditedAt"].replace("Z","+00:00"))

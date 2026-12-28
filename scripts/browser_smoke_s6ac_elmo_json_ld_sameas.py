@@ -374,6 +374,6 @@ with sync_playwright() as pw:
         check_n10(*run_parts(rid),n10_positive,hs,traffic_receipt)
         check_m56(*run_parts(rid),sameas_positive,hs,traffic_receipt)
         assert len(uploads)==len(commits)==11 and len(plans)==14 and len(runs)==15 and runs[0]==runs[1] and read(run_path)["total"]==14 and not blocked and not leaks
-        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==99 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
+        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==100 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
         print("Browser S6ac actual local API V26 retained original synthetic Elmo M56/N10/M70/S01 shared union39 or {24,28,31}, independent zero-group, genuine sealed unavailable retime and stale/missing cases, frozen F5, prior V25, masked UI8 export; mocked viewer UI only; no provider or target navigation.")
     finally:browser.close()

@@ -329,6 +329,6 @@ with sync_playwright() as pw:
         check_m70(*run_parts(rid),positive,hs,traffic_receipt)
         check_n10(*run_parts(rid),n10_positive,hs,traffic_receipt)
         assert len(uploads)==len(commits)==8 and len(plans)==10 and len(runs)==11 and runs[0]==runs[1] and read(run_path)["total"]==10 and not blocked and not leaks
-        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==99 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
+        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==100 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
         print("Browser S6ab actual local API V25 retained original synthetic Elmo N10/M70/S01 shared union39 or {24,31}, independent zero-group, genuine sealed unavailable retime and stale/missing cases, frozen F5, prior V24, masked UI8 export; mocked viewer UI only; no provider or target navigation.")
     finally:browser.close()

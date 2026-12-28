@@ -201,4 +201,38 @@ class ElmoAuditManifestStoredEvaluatorTest {
         assertEquals("ElmoAuditManifestStoredContext[redacted]",v.context().toString());
         assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",positive.reasonCodes(),positive.missingSources(),List.of(new Ref(KIND,27)),1,0));
     }
+
+    @Test void reachabilityRetainsEvaluatedLabelOnlyAndIndependentOfInventory()throws Exception{
+        var v=decode(fixture(),context(FRESH,90));var positive=evaluateReachability(REACHABILITY_RULE,v);
+        assertEquals("PARTIAL",positive.verdict());assertEquals("COMPLETED",positive.status());assertFalse(positive.complete());assertFalse(positive.authorizesMetricPass());
+        assertEquals(List.of(REACHABILITY_POSITIVE),positive.reasonCodes());assertEquals(List.of("ACTUAL_AI_BOT_UA_RESPONSE_DETAILS","CURRENT_SITE_RESPONSE_VERIFICATION","INDEPENDENT_NATIVE_REPORT_VERIFICATION","PROBE_SCOPE_AND_COVERAGE_VERIFICATION","VERIFIED_REAL_BOT_AVAILABILITY"),positive.missingSources());
+        assertEquals(List.of(new Ref(KIND,6)),positive.evidence());assertEquals(1,positive.matchedEvidenceCount());assertEquals(0,positive.omittedEvidenceCount());assertTrue(positive.reachability());
+        assertEquals(new ElmoAuditManifestReportParser.Check(6,"bot-reachability","reach","pass"),reachabilityEvidence(v,6));assertEquals(evidence(v,6),reachabilityEvidence(v,6));
+        for(int ordinal:List.of(5,24,28,31))assertThrows(IllegalArgumentException.class,()->reachabilityEvidence(v,ordinal));
+        for(String status:List.of("warn","fail")){
+            var n=masked();((ObjectNode)n.get("checks").get(5)).put("reportedStatus",status);
+            var evaluated=decode(modified(n,PARSED),context(FRESH,30));assertEquals(positive,evaluateReachability(REACHABILITY_RULE,evaluated));assertEquals(status,reachabilityEvidence(evaluated,6).reportedStatus());
+        }
+        for(String status:List.of("not_checked","info")){
+            var n=masked();((ObjectNode)n.get("checks").get(5)).put("reportedStatus",status);
+            var un=decode(modified(n,PARSED),context(FRESH,30));var no=evaluateReachability(REACHABILITY_RULE,un);
+            assertEquals("NO_DATA",no.verdict());assertEquals(List.of(REACHABILITY_NO_WITNESS),no.reasonCodes());assertTrue(no.missingSources().contains("RETAINED_REPORTED_BOT_REACHABILITY_STATUS"));assertTrue(no.evidence().isEmpty());assertEquals(0,no.matchedEvidenceCount());assertEquals(0,no.omittedEvidenceCount());
+            assertEquals(39,evaluate(RULE,un).matchedEvidenceCount());assertThrows(IllegalArgumentException.class,()->reachabilityEvidence(un,6));assertEquals(List.of(SOURCE_MISSING),evaluateReachability(REACHABILITY_RULE,decode(modified(n,PARSED),context(FRESH.plusNanos(1000),30))).reasonCodes());
+        }
+        var bad=masked();((ObjectNode)bad.get("checks").get(5)).put("reportedStatus","PASS");assertThrows(IllegalArgumentException.class,()->decode(modified(bad,PARSED),context(FRESH,30)));
+        for(String group:List.of("reach","read","understand")){
+            var n=masked();for(var row:n.get("checks"))if(group.equals(row.get("group").asText()))((ObjectNode)row).put("reportedStatus","not_checked");
+            var partial=decode(modified(n,PARSED),context(FRESH,30));assertFalse(eligible(partial));assertEquals("NO_DATA",evaluate(RULE,partial).verdict());
+            if(group.equals("reach"))assertEquals("NO_DATA",evaluateReachability(REACHABILITY_RULE,partial).verdict());else assertEquals(positive,evaluateReachability(REACHABILITY_RULE,partial));
+        }
+        try(var in=getClass().getResourceAsStream("/elmo-v0.8.2/synthetic-agent-readiness-not_checked.audit-manifest.masked.json")){
+            assertNotNull(in);byte[] unavailable=in.readAllBytes();assertEquals("0b41eed59bb74d6236e84dd87252a1d7cd03d31623472200eb084d90e09c0758",java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(unavailable)));
+            var vUn=decode(modified((ObjectNode)JSON.readTree(unavailable),PARSED),context(FRESH,30));assertEquals("pass",vUn.rows().get(5).reportedStatus());assertEquals(positive,evaluateReachability(REACHABILITY_RULE,vUn));assertEquals("NO_DATA",evaluate(RULE,vUn).verdict());
+        }
+        assertEquals(evaluateReachability(REACHABILITY_RULE,null),evaluateReachability(REACHABILITY_RULE,decode(fixture(),context(FRESH.plusNanos(1000),30))));
+        assertTrue(evaluateReachability(REACHABILITY_RULE,null).reachability());assertThrows(IllegalArgumentException.class,()->evaluateReachability(RULE,v));assertThrows(IllegalArgumentException.class,()->evaluate(REACHABILITY_RULE,v));
+        assertEquals(positive,evaluateReachability(REACHABILITY_RULE,decode(fixture(),context(ANCHOR.plusSeconds(5*86400L),5))));
+        assertEquals("NO_DATA",evaluateReachability(REACHABILITY_RULE,decode(fixture(),context(ANCHOR.plusSeconds(5*86400L).plusNanos(1000),5))).verdict());
+        assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",positive.reasonCodes(),positive.missingSources(),List.of(new Ref(KIND,24)),1,0));
+    }
 }

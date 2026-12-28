@@ -203,7 +203,7 @@ with sync_playwright() as pw:
         reopen();expect(heading).to_have_count(0);panel.get_by_role("button",name=re.compile("^Открыть импорт Elmo Audit Manifest "+re.escape(iid))).click();expect(heading).to_be_visible(timeout=20000)
         assert all(term not in panel.inner_text() for term in (target,filename,native_id,third,"/synthetic-technical"))
         forbidden=page.request.get(base+commit_path+'/'+iid,headers={'Accept':'application/json','X-Workspace-Id':str(uuid.uuid4())},max_redirects=0,timeout=20000);assert forbidden.status in (403,404)
-        assert read('/api/v1/catalog/versions/current/evaluation-paths/v2')['supportedEvaluationPathCount']==99 and read('/api/v1/catalog/versions/current/evaluation-paths')['supportedEvaluationPathCount']==62
+        assert read('/api/v1/catalog/versions/current/evaluation-paths/v2')['supportedEvaluationPathCount']==100 and read('/api/v1/catalog/versions/current/evaluation-paths')['supportedEvaluationPathCount']==62
         # Synthetic malformed future timestamp in otherwise canonical masked bytes: no import can result.
         future=json.loads(raw);anchor=(datetime.now(timezone.utc)+timedelta(days=2)).replace(microsecond=0)
         fixed=lambda dt:dt.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
