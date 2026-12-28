@@ -154,6 +154,57 @@ class StoredImportElmoAuditManifestWorkflowPostgresTest {
         assertEquals(shared,service.launch(ws,p,OWNER,idem,launch(plan)));assertCode(409,"STORED_PLAN_STALE",()->service.launch(ws,p,OWNER,key(),launch(pending)));
         assertEquals(sharedResults,service.rules(ws,p,VIEWER,shared.runId()).items());assertEquals(sharedRows,service.evidence(ws,p,VIEWER,shared.runId()).items());assertEquals(plan,service.getPlan(ws,p,VIEWER,plan.planId()));
     }
+    @Test void actualV25ContentFreshnessSharedUnionIndependentWarningsAndFrozenReplay()throws Exception{
+        var service=new StoredImportService(new StoredImportRepository(db,json,tm));
+        List<String> single=List.of("N-10"),both=List.of("M-70","N-10"),triple=List.of("M-70","N-10","S-01");
+        Instant anchor=db.queryForObject("SELECT clock_timestamp()",java.time.OffsetDateTime.class).toInstant().minusSeconds(120).truncatedTo(ChronoUnit.MILLIS);
+        UUID positive=manifestImport(manifestFixtureAt("positive",anchor)),stale=manifestImport(manifestFixtureAt("stale",anchor)),
+            zeroReach=manifestImport(manifestFixtureAt("zero-reach",anchor)),zeroRead=manifestImport(manifestFixtureAt("zero-read",anchor)),
+            zeroUnderstand=manifestImport(manifestFixtureAt("zero-understand",anchor)),unavailable=manifestImport(manifestFixtureAt("retimed-native-notchecked",anchor));
+        assertCode(409,"SOURCE_IMPORT_UNAVAILABLE",()->service.create(ws2,p,OWNER,manifestRequest(single,null,positive)));
+        assertCode(403,"WORKSPACE_ACCESS_DENIED",()->service.create(ws,p,VIEWER,manifestRequest(single,null,positive)));
+        var empty=assertThrows(PlanOnlyProblem.class,()->service.create(ws,p,OWNER,manifestRequest(single,null,null)));assertEquals(400,empty.status.value());assertEquals("INVALID_REQUEST",empty.code);
+        var pl=service.create(ws,p,OWNER,manifestRequest(single,null,positive));assertEquals(StoredImportEvaluator.REVISION_V25,pl.evaluatorRevision());
+        var run=service.launch(ws,p,OWNER,key(),launch(pl));var one=service.rules(ws,p,VIEWER,run.runId()).items().getFirst();var rows=service.evidence(ws,p,VIEWER,run.runId()).items();
+        assertEquals("PARTIAL",one.verdict());assertEquals("COMPLETED",one.status());assertFalse(one.complete());assertEquals(Boolean.FALSE,one.authorizesMetricPass());
+        assertEquals(List.of(ElmoAuditManifestStoredEvaluator.FRESHNESS_POSITIVE),one.reasonCodes());assertEquals(1,one.matchedEvidenceCount());assertEquals(0,one.omittedEvidenceCount());
+        assertEquals(1,rows.size());var row=rows.getFirst();assertEquals(31,row.ordinal().intValue());assertEquals(positive,row.importId());
+        assertEquals(new ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Check(31,"content-freshness","understand","warn"),row.elmoAuditManifestRow());assertEquals(8,json.valueToTree(row).size());assertEquals(List.of(row.evidenceId()),one.evidenceIds());
+        var bothPlan=service.create(ws,p,OWNER,manifestRequest(both,null,positive));var bothRun=service.launch(ws,p,OWNER,key(),launch(bothPlan));
+        assertEquals(List.of(24,31),service.evidence(ws,p,VIEWER,bothRun.runId()).items().stream().map(StoredImportRepository.Evidence::ordinal).toList());
+        var plan=service.create(ws,p,OWNER,manifestRequest(triple,null,positive));assertEquals(StoredImportEvaluator.REVISION_V25,plan.evaluatorRevision());
+        String idem=key();var shared=service.launch(ws,p,OWNER,idem,launch(plan));var sharedResults=service.rules(ws,p,VIEWER,shared.runId()).items();var sharedRows=service.evidence(ws,p,VIEWER,shared.runId()).items();
+        var map=new HashMap<String,StoredImportRepository.RuleView>();sharedResults.forEach(r->map.put(r.ruleId(),r));assertEquals(39,sharedRows.size());
+        assertEquals(39,map.get("S-01").matchedEvidenceCount());assertEquals(1,map.get("M-70").matchedEvidenceCount());assertEquals(1,map.get("N-10").matchedEvidenceCount());
+        for(var pair:Map.of("M-70",24,"N-10",31).entrySet()){
+            var ordinal=sharedRows.stream().filter(r->r.ordinal().equals(pair.getValue())).findFirst().orElseThrow().evidenceId();
+            assertEquals(List.of(ordinal),map.get(pair.getKey()).evidenceIds());assertEquals(ordinal,map.get("S-01").evidenceIds().get(pair.getValue()-1));
+        }
+        for(UUID id:List.of(zeroReach,zeroRead,zeroUnderstand,unavailable,stale)){
+            var x=service.create(ws,p,OWNER,manifestRequest(triple,null,id));var rr=service.launch(ws,p,OWNER,key(),launch(x));var result=new HashMap<String,StoredImportRepository.RuleView>();service.rules(ws,p,VIEWER,rr.runId()).items().forEach(r->result.put(r.ruleId(),r));
+            assertNoData(result.get("S-01"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.NO_WITNESS);
+            boolean lm=id.equals(zeroReach)||id.equals(zeroUnderstand)||id.equals(unavailable),fresh=id.equals(zeroReach)||id.equals(zeroRead);
+            if(lm)assertEquals("PARTIAL",result.get("M-70").verdict());else assertNoData(result.get("M-70"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.LASTMOD_NO_WITNESS);
+            if(fresh)assertEquals("PARTIAL",result.get("N-10").verdict());else assertNoData(result.get("N-10"),id.equals(stale)?ElmoAuditManifestStoredEvaluator.SOURCE_MISSING:ElmoAuditManifestStoredEvaluator.FRESHNESS_NO_WITNESS);
+            var expected=new ArrayList<Integer>();if(lm)expected.add(24);if(fresh)expected.add(31);
+            assertEquals(expected,service.evidence(ws,p,VIEWER,rr.runId()).items().stream().map(StoredImportRepository.Evidence::ordinal).toList());
+        }
+        int statusVariant=0;
+        for(String status:List.of("pass","fail","info")){
+            var masked=(ObjectNode)json.readTree(manifestFixtureAt("positive",anchor.plusMillis(++statusVariant)));((ObjectNode)masked.get("checks").get(30)).put("reportedStatus",status);
+            // Explicit test-only mutated masked observation; the ordinary import path computes its exact receipt and proof.
+            var changed=manifestImport(json.writeValueAsBytes(masked));var q=service.create(ws,p,OWNER,manifestRequest(triple,null,changed));var qRun=service.launch(ws,p,OWNER,key(),launch(q));
+            var rs=new HashMap<String,StoredImportRepository.RuleView>();service.rules(ws,p,VIEWER,qRun.runId()).items().forEach(r->rs.put(r.ruleId(),r));
+            assertNoData(rs.get("N-10"),ElmoAuditManifestStoredEvaluator.FRESHNESS_NO_WITNESS);assertEquals("PARTIAL",rs.get("S-01").verdict());assertEquals(39,service.evidence(ws,p,VIEWER,qRun.runId()).total());
+        }
+        UUID video=videoImport(videoFixture("positive"));var mixed=manifestRequest(List.of("N-10","M-68"),null,null);((com.fasterxml.jackson.databind.node.ArrayNode)mixed.get("sourceImports")).addObject().put("source",HarVideoResponseStoredEvaluator.SOURCE).put("importId",video.toString());
+        var missing=service.create(ws,p,OWNER,mixed);var missingRun=service.launch(ws,p,OWNER,key(),launch(missing));assertNoData(service.rules(ws,p,VIEWER,missingRun.runId()).items().stream().filter(r->r.ruleId().equals("N-10")).findFirst().orElseThrow(),ElmoAuditManifestStoredEvaluator.SOURCE_MISSING);
+        assertCode(400,"INVALID_STORED_PLAN",()->service.create(ws,p,OWNER,manifestRequest(List.of("N-10","M-68"),null,positive)));
+        var pending=service.create(ws,p,OWNER,manifestRequest(triple,null,positive));UUID next=UUID.randomUUID();
+        scoped(ws,()->{db.update("INSERT INTO s1_config(workspace_id,project_id,id,version,payload) VALUES(?,?,?,2,'{\"siteUrl\":\"https://other.example.com/\"}')",ws,p,next);db.update("UPDATE s1_project SET current_config_id=? WHERE workspace_id=? AND id=?",next,ws,p);return true;});
+        assertEquals(shared,service.launch(ws,p,OWNER,idem,launch(plan)));assertCode(409,"STORED_PLAN_STALE",()->service.launch(ws,p,OWNER,key(),launch(pending)));
+        assertEquals(sharedResults,service.rules(ws,p,VIEWER,shared.runId()).items());assertEquals(sharedRows,service.evidence(ws,p,VIEWER,shared.runId()).items());assertEquals(plan,service.getPlan(ws,p,VIEWER,plan.planId()));
+    }
     private UUID manifestImport(byte[] raw)throws Exception{
         var source=new ElmoAuditManifestImportRepository(db,json,tm);
         var receipt=ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.parse(new ru.adops.app.connector.elmo.ElmoAuditManifestReportParser.Binding(ws,p,cfg,CATALOG,ORIGIN),UUID.randomUUID(),Instant.now().truncatedTo(ChronoUnit.MICROS),raw);
@@ -162,6 +213,13 @@ class StoredImportElmoAuditManifestWorkflowPostgresTest {
     private byte[] manifestFixture(String variant)throws Exception{
         var args=new ArrayList<>(List.of("python3",Path.of("..","scripts","synthetic_elmo_audit_manifest_fixture.py").toAbsolutePath().normalize().toString(),"--synthetic-test-only","--variant",variant));
         if(!"stale".equals(variant)){args.add("--anchor");args.add(new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter().format(Instant.now().minusSeconds(120).truncatedTo(ChronoUnit.MILLIS)));}
+        var proc=new ProcessBuilder(args).start();assertTrue(proc.waitFor(30,TimeUnit.SECONDS),"Offline synthetic normalization timed out");byte[] raw=proc.getInputStream().readAllBytes();assertEquals(0,proc.exitValue());assertTrue(raw.length>0&&raw.length<=65536);
+        if("stale".equals(variant))assertEquals("d2dd74033ffa60e00d34290e0c1f008bf5c1d1f55c10ef7605d7dd29b8bccea1",sha(raw));
+        return raw;
+    }
+    private byte[] manifestFixtureAt(String variant,Instant anchor)throws Exception{
+        var args=new ArrayList<>(List.of("python3",Path.of("..","scripts","synthetic_elmo_audit_manifest_fixture.py").toAbsolutePath().normalize().toString(),"--synthetic-test-only","--variant",variant));
+        if(!"stale".equals(variant)){args.add("--anchor");args.add(new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter().format(anchor));}
         var proc=new ProcessBuilder(args).start();assertTrue(proc.waitFor(30,TimeUnit.SECONDS),"Offline synthetic normalization timed out");byte[] raw=proc.getInputStream().readAllBytes();assertEquals(0,proc.exitValue());assertTrue(raw.length>0&&raw.length<=65536);
         if("stale".equals(variant))assertEquals("d2dd74033ffa60e00d34290e0c1f008bf5c1d1f55c10ef7605d7dd29b8bccea1",sha(raw));
         return raw;

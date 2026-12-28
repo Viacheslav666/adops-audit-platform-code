@@ -88,6 +88,32 @@ class SyntheticAuditManifestTest(unittest.TestCase):
         with patch.object(h,"ROOT") as root:
             root.__truediv__.return_value.read_bytes.return_value=corrupt
             with self.assertRaises(ValueError):h.shifted_native(ANCHOR)
+    def test_explicit_retimed_native_unavailable_exact_reverse(self):
+        raw=h.sealed_native(h.NOTCHECKED);original=h.sealed_mask(h.NOTCHECKED)
+        native=h.retimed_native_notchecked(ANCHOR);masked=h.masked_fixture("retimed-native-notchecked",ANCHOR)
+        self.assertEqual(native.replace(NEW.encode(),h.ORIGINAL.encode(),1),raw)
+        self.assertEqual(raw.count(h.ORIGINAL.encode()),1)
+        a,b=json.loads(raw),json.loads(native)
+        self.assertEqual(a.pop("auditedAt"),h.ORIGINAL);self.assertEqual(b.pop("auditedAt"),NEW);self.assertEqual(a,b)
+        self.assertEqual((len(native),h.sha(native),len(masked),h.sha(masked)),
+            (11858,"f05a393740c1387320c05f0f887a8e4ab87b9b527d7100bb8486e9da8e9f4e2f",4144,"92773dc0ecac70a7d69ff325f7d88aa41678028ba9e9c4c71352ebbb2c6c24d5"))
+        self.assertEqual(normalize(native,h.ORIGIN,"v0.8.2"),masked)
+        a,b=json.loads(original),json.loads(masked)
+        self.assertEqual(b["auditedAt"],FIXED6)
+        self.assertEqual((b["nativeFileSha256"],b["nativeFileBytes"]),(h.sha(native),len(native)))
+        for key in ("auditedAt","nativeFileBytes","nativeFileSha256"):a.pop(key);b.pop(key)
+        self.assertEqual(a,b)
+        self.assertFalse(eligible(b["checks"]))
+        self.assertEqual(b["checks"][23],{"ordinal":24,"checkId":"sitemap-lastmod","group":"read","reportedStatus":"warn"})
+        self.assertEqual(b["checks"][30],{"ordinal":31,"checkId":"content-freshness","group":"understand","reportedStatus":"not_checked"})
+        self.assertEqual(sum(r["group"]=="understand" for r in b["checks"]),13)
+        self.assertTrue(all(r["reportedStatus"]=="not_checked" for r in b["checks"] if r["group"]=="understand"))
+        for bad in (None,"2026-12-24",ANCHOR.replace(tzinfo=None),ANCHOR.replace(microsecond=123001)):
+            with self.assertRaises(ValueError):h.masked_fixture("retimed-native-notchecked",bad)
+        with self.assertRaises(ValueError):h._shift_sealed_native("synthetic-agent-readiness-pass",ANCHOR)
+        with patch.object(h,"ROOT") as root:
+            root.__truediv__.return_value.read_bytes.return_value=raw+b" "
+            with self.assertRaises(ValueError):h.retimed_native_notchecked(ANCHOR)
     def test_exact_elapsed_cutoff(self):
         sample=json.loads(h.masked_fixture("positive",ANCHOR))
         audited=dt.datetime.fromisoformat(sample["auditedAt"].replace("Z","+00:00"))

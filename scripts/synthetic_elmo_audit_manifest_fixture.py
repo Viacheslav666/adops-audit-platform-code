@@ -15,6 +15,7 @@ ROOT=Path(__file__).resolve().parents[1]/"adops-api"/"src"/"test"/"resources"/"e
 ORIGIN="https://example.com"
 ORIGINAL="2026-01-02T11:00:00.000Z"
 WARN="synthetic-agent-readiness-warn"
+NOTCHECKED="synthetic-agent-readiness-not_checked"
 SEALED={
     "synthetic-agent-readiness-fail":(14109,"cce980e925e8cf0a0cf8556a341b49f9b97e2bc9d2668299dc0bd2b90de742f7",4053,"33d6612cf1366e2bdde85ba62eb52e2a8902bda0175d7f40e90fcb1a938b0f86"),
     "synthetic-agent-readiness-not_checked":(11858,"c862658a97c902b5c53f94ca1aff7e536fb01fd870dff1147cbf9529213a8752",4144,"0b41eed59bb74d6236e84dd87252a1d7cd03d31623472200eb084d90e09c0758"),
@@ -47,14 +48,23 @@ def _anchor(anchor):
         raise ValueError("Synthetic fixture anchor must be explicit UTC milliseconds")
     return anchor.astimezone(dt.timezone.utc)
 def _time(anchor,micros=False):return _anchor(anchor).isoformat(timespec="microseconds" if micros else "milliseconds").replace("+00:00","Z")
-def shifted_native(anchor):
-    raw=sealed_native();before=ORIGINAL.encode("ascii");after=_time(anchor).encode("ascii")
+def _shift_sealed_native(stem,anchor):
+    if stem not in (WARN,NOTCHECKED):raise ValueError("Invalid fixed retimed synthetic fixture")
+    raw=sealed_native(stem);before=ORIGINAL.encode("ascii");after=_time(anchor).encode("ascii")
     if raw.count(before)!=1:raise ValueError("Unexpected sealed auditedAt occurrence")
     shifted=raw.replace(before,after,1)
     if len(shifted)!=len(raw) or shifted.replace(after,before,1)!=raw:raise ValueError("Unexpected synthetic timestamp shift")
     old,new=json.loads(raw),json.loads(shifted)
     if old.pop("auditedAt")!=ORIGINAL or new.pop("auditedAt")!=_time(anchor) or old!=new:
         raise ValueError("Unexpected synthetic native structure change")
+    return shifted
+def shifted_native(anchor):return _shift_sealed_native(WARN,anchor)
+def retimed_native_notchecked(anchor):
+    # Fixed previously sealed unavailable synthetic report; timestamp-only derivative, never new producer output.
+    shifted=_shift_sealed_native(NOTCHECKED,anchor)
+    old=json.loads(sealed_mask(NOTCHECKED))["checks"]
+    if len(old)!=39 or old[23]!={"ordinal":24,"checkId":"sitemap-lastmod","group":"read","reportedStatus":"warn"} or old[30]!={"ordinal":31,"checkId":"content-freshness","group":"understand","reportedStatus":"not_checked"} or any(r["reportedStatus"]!="not_checked" for r in old if r["group"]=="understand"):
+        raise ValueError("Unexpected sealed unavailable observation")
     return shifted
 def _summary(checks):
     return {key:sum(c["status"]==status for c in checks) for key,status in
@@ -89,10 +99,11 @@ def masked_fixture(variant,anchor=None):
         if anchor is not None:raise ValueError("Sealed stale fixture must not be shifted")
         native=sealed_native()
     elif variant=="positive":native=shifted_native(anchor)
+    elif variant=="retimed-native-notchecked":native=retimed_native_notchecked(anchor)
     elif type(variant) is str and variant.startswith("zero-") and variant[5:] in GROUPS:native=zero_group_native(variant[5:],anchor)
     else:raise ValueError("Invalid synthetic fixture variant")
     masked=normalize(native,ORIGIN,"v0.8.2")
-    old=sealed_mask()
+    old=sealed_mask(NOTCHECKED if variant=="retimed-native-notchecked" else WARN)
     if variant=="stale":
         if masked!=old:raise ValueError("Unexpected sealed mask")
         return masked
@@ -109,7 +120,7 @@ if __name__=="__main__":
     import sys
     p=argparse.ArgumentParser(description="Emit only a verified masked synthetic audit manifest fixture")
     p.add_argument("--synthetic-test-only",required=True,action="store_true")
-    p.add_argument("--variant",choices=("stale","positive","zero-reach","zero-read","zero-understand"),required=True)
+    p.add_argument("--variant",choices=("stale","positive","zero-reach","zero-read","zero-understand","retimed-native-notchecked"),required=True)
     p.add_argument("--anchor",help="explicit report completion YYYY-MM-DDTHH:mm:ss.SSSZ")
     args=p.parse_args()
     try:

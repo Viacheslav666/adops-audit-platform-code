@@ -243,7 +243,7 @@ with sync_playwright() as pw:
         assert read(prefix+"/geo-samples")==history
         assert not blocked and len(comparisons)==7 and mutations==["/login","/api/v1/projects",cfg_path]
         cap=read("/api/v1/catalog/versions/current/evaluation-paths/v2")
-        assert cap["supportedEvaluationPathCount"]==97 and cap["storedGeoSample"]["ruleIds"]==["M-V1","N-49"] and cap["storedGeoSample"]["revision"]=="elmo-local-observed-sample-v2"
+        assert cap["supportedEvaluationPathCount"]==98 and cap["storedGeoSample"]["ruleIds"]==["M-V1","N-49"] and cap["storedGeoSample"]["revision"]=="elmo-local-observed-sample-v2"
         assert read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
         print("Browser S6u actual local frozen saved GEO comparison, positive unequal reported labels and genuine NO_DATA, historical config rollover, masked old UI9 export; viewer projection mocked only; no provider/model/target acquisition.")
     finally:browser.close()

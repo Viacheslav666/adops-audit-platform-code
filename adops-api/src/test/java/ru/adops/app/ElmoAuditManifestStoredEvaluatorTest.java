@@ -137,4 +137,34 @@ class ElmoAuditManifestStoredEvaluatorTest {
         assertEquals("ElmoAuditManifestStoredContext[redacted]",v.context().toString());
         assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",positive.reasonCodes(),positive.missingSources(),List.of(new Ref(KIND,23)),1,0));
     }
+    @Test void freshnessIndependentExactWarningAndOldGroupGate()throws Exception{
+        var v=decode(fixture(),context(FRESH,30));var positive=evaluateFreshness(FRESHNESS_RULE,v);
+        assertEquals("PARTIAL",positive.verdict());assertEquals(List.of(FRESHNESS_POSITIVE),positive.reasonCodes());
+        assertEquals(List.of("ACTUAL_CONTENT_FACT_VALIDITY","ACTUAL_PAGE_DATE_VERIFICATION","GSC_PAGE_TRAFFIC_PRIORITY","INDEPENDENT_NATIVE_REPORT_VERIFICATION","OWNER_CONTENT_VALIDITY_REGISTRY","REPRESENTATIVE_CONTENT_COVERAGE"),positive.missingSources());
+        assertEquals(List.of(new Ref(KIND,31)),positive.evidence());assertEquals(1,positive.matchedEvidenceCount());assertEquals(0,positive.omittedEvidenceCount());assertFalse(positive.authorizesMetricPass());assertTrue(positive.freshness());
+        assertEquals(freshnessEvidence(v,31),evidence(v,31));assertEquals(new ElmoAuditManifestReportParser.Check(31,"content-freshness","understand","warn"),freshnessEvidence(v,31));assertThrows(IllegalArgumentException.class,()->freshnessEvidence(v,30));
+        assertEquals(39,evaluate(RULE,v).evidence().size());assertEquals(24,lastmodEvidence(v,24).ordinal());assertFalse(evaluate(RULE,v).freshness());
+        for(String group:List.of("reach","read")){
+            var n=masked();for(var row:n.get("checks"))if(group.equals(row.get("group").asText()))((ObjectNode)row).put("reportedStatus","not_checked");
+            var partial=decode(modified(n,PARSED),context(FRESH,30));assertFalse(eligible(partial));assertEquals("NO_DATA",evaluate(RULE,partial).verdict());assertThrows(IllegalArgumentException.class,()->evidence(partial,31));
+            assertEquals(positive,evaluateFreshness(FRESHNESS_RULE,partial));assertEquals("warn",freshnessEvidence(partial,31).reportedStatus());
+        }
+        for(String status:List.of("pass","fail","not_checked","info")){
+            var n=masked();((ObjectNode)n.get("checks").get(30)).put("reportedStatus",status);
+            var nonwarn=decode(modified(n,PARSED),context(FRESH,30));var o=evaluateFreshness(FRESHNESS_RULE,nonwarn);
+            assertEquals("NO_DATA",o.verdict());assertEquals(List.of(FRESHNESS_NO_WITNESS),o.reasonCodes());assertTrue(o.missingSources().contains("RETAINED_REPORTED_CONTENT_FRESHNESS_WARNING"));assertTrue(o.evidence().isEmpty());assertThrows(IllegalArgumentException.class,()->freshnessEvidence(nonwarn,31));
+            assertEquals("NO_DATA",evaluateFreshness(FRESHNESS_RULE,decode(modified(n,PARSED),context(FRESH.plusNanos(1000),30))).verdict());
+            assertEquals(List.of(SOURCE_MISSING),evaluateFreshness(FRESHNESS_RULE,decode(modified(n,PARSED),context(FRESH.plusNanos(1000),30))).reasonCodes());
+        }
+        try(var in=getClass().getResourceAsStream("/elmo-v0.8.2/synthetic-agent-readiness-not_checked.audit-manifest.masked.json")){
+            assertNotNull(in);byte[] unavailable=in.readAllBytes();assertEquals("0b41eed59bb74d6236e84dd87252a1d7cd03d31623472200eb084d90e09c0758",java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(unavailable)));
+            var vUn=decode(modified((ObjectNode)JSON.readTree(unavailable),PARSED),context(FRESH,30));assertEquals("not_checked",vUn.rows().get(30).reportedStatus());assertEquals("NO_DATA",evaluateFreshness(FRESHNESS_RULE,vUn).verdict());assertEquals("PARTIAL",evaluateLastmod(LASTMOD_RULE,vUn).verdict());
+        }
+        var stale=decode(fixture(),context(FRESH.plusNanos(1000),30));assertEquals(evaluateFreshness(FRESHNESS_RULE,null),evaluateFreshness(FRESHNESS_RULE,stale));
+        assertTrue(evaluateFreshness(FRESHNESS_RULE,null).freshness());assertThrows(IllegalArgumentException.class,()->evaluateFreshness(RULE,v));assertThrows(IllegalArgumentException.class,()->evaluate(FRESHNESS_RULE,v));
+        assertEquals("PARTIAL",evaluateFreshness(FRESHNESS_RULE,decode(fixture(),context(ANCHOR.plusSeconds(5*86400L),5))).verdict());
+        var past=decode(fixture(),context(ANCHOR.plusSeconds(5*86400L).plusNanos(1000),5));assertEquals("NO_DATA",evaluateFreshness(FRESHNESS_RULE,past).verdict());
+        assertEquals("ElmoAuditManifestStoredContext[redacted]",v.context().toString());
+        assertThrows(IllegalArgumentException.class,()->new Outcome("PARTIAL",positive.reasonCodes(),positive.missingSources(),List.of(new Ref(KIND,30)),1,0));
+    }
 }

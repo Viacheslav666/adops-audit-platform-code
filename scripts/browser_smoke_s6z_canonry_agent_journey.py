@@ -228,6 +228,6 @@ with sync_playwright() as pw:
         stored.get_by_role("button",name=re.compile(re.escape(rid)+"$")).click();expect(result.get_by_role("heading",name="Доказательства (43)",exact=True)).to_be_visible(timeout=20000)
         expect(result.get_by_label("Сохранённая последовательность Canonry Agent Journey S-02",exact=True).get_by_text("Первая заявленная HTTP-ошибка в сохранённой последовательности: строка №2.",exact=True)).to_be_visible()
         assert len(uploads)==len(commits)==6 and len(plans)==5 and len(runs)==6 and runs[0]==runs[1] and read(run_path)["total"]==5 and not blocked and not leaks
-        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==97 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
+        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==98 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
         print("Browser S6z actual local API V23 synthetic retimed Canonry Agent Journey all four rows and first reported error ordinal two, V22 manifest residual, exact sealed stale and ordinary/mixed/absent cases, frozen F5, masked UI8 export; mocked viewer UI only; no provider or target navigation.")
     finally:browser.close()

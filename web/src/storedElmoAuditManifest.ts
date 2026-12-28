@@ -45,7 +45,7 @@ export function matchesManifestEvidence(e:ManifestEvidence,rows:ManifestRow[]){r
 
 export const sitemapLastmodRuleId='M-70' as const;
 export const isSitemapLastmodRule=(id:string)=>id===sitemapLastmodRuleId;
-export const usesManifestRule=(id:string)=>isManifestRule(id)||isSitemapLastmodRule(id);
+export const usesManifestRule=(id:string)=>isManifestRule(id)||isSitemapLastmodRule(id)||isContentFreshnessRule(id);
 export const sitemapLastmodPositive='RETAINED_ELMO_SITEMAP_LASTMOD_WARNING',sitemapLastmodUnavailable=manifestUnavailable,sitemapLastmodNoWarning='NO_RETAINED_ELMO_SITEMAP_LASTMOD_WARNING';
 const sitemapLastmodBaseMissing=['ACTUAL_SITEMAP_ENTRY_VERIFICATION','CMS_CONTENT_CHANGE_HISTORY','INDEPENDENT_NATIVE_REPORT_VERIFICATION','LASTMOD_DATE_ACCURACY','REPRESENTATIVE_SITEMAP_COVERAGE'];
 export const sitemapLastmodMissingFor=(reason:string)=>[...sitemapLastmodBaseMissing,...(reason===sitemapLastmodUnavailable?['FRESH_COMPATIBLE_IMPORT']:reason===sitemapLastmodNoWarning?['RETAINED_REPORTED_SITEMAP_LASTMOD_WARNING']:[])].sort();
@@ -55,4 +55,17 @@ export function deriveSitemapLastmod(source:ManifestSourceSnapshot|undefined,row
  const reason=source?.freshness!=='FRESH'?sitemapLastmodUnavailable:row?.checkId==='sitemap-lastmod'&&row.group==='read'&&row.reportedStatus==='warn'?sitemapLastmodPositive:sitemapLastmodNoWarning;
  const refs=reason===sitemapLastmodPositive?[24]:[];
  return {verdict:refs.length?'PARTIAL' as const:'NO_DATA' as const,reasonCodes:[reason],missingSources:sitemapLastmodMissingFor(reason),refs,matchedEvidenceCount:refs.length,omittedEvidenceCount:0}
+}
+
+export const contentFreshnessRuleId='N-10' as const;
+export const isContentFreshnessRule=(id:string)=>id===contentFreshnessRuleId;
+export const contentFreshnessPositive='RETAINED_ELMO_CONTENT_FRESHNESS_WARNING',contentFreshnessUnavailable=manifestUnavailable,contentFreshnessNoWarning='NO_RETAINED_ELMO_CONTENT_FRESHNESS_WARNING';
+const contentFreshnessBaseMissing=['ACTUAL_CONTENT_FACT_VALIDITY','ACTUAL_PAGE_DATE_VERIFICATION','GSC_PAGE_TRAFFIC_PRIORITY','INDEPENDENT_NATIVE_REPORT_VERIFICATION','OWNER_CONTENT_VALIDITY_REGISTRY','REPRESENTATIVE_CONTENT_COVERAGE'];
+export const contentFreshnessMissingFor=(reason:string)=>[...contentFreshnessBaseMissing,...(reason===contentFreshnessUnavailable?['FRESH_COMPATIBLE_IMPORT']:reason===contentFreshnessNoWarning?['RETAINED_REPORTED_CONTENT_FRESHNESS_WARNING']:[])].sort();
+export function deriveContentFreshness(source:ManifestSourceSnapshot|undefined,rows:ManifestRow[]){
+ if(!source&&rows.length||source&&rows.length!==39)throw invalid();
+ const exactRows=rows.map((r,i)=>parseCheck(r,i+1)),row=exactRows[30];
+ const reason=source?.freshness!=='FRESH'?contentFreshnessUnavailable:row?.checkId==='content-freshness'&&row.group==='understand'&&row.reportedStatus==='warn'?contentFreshnessPositive:contentFreshnessNoWarning;
+ const refs=reason===contentFreshnessPositive?[31]:[];
+ return {verdict:refs.length?'PARTIAL' as const:'NO_DATA' as const,reasonCodes:[reason],missingSources:contentFreshnessMissingFor(reason),refs,matchedEvidenceCount:refs.length,omittedEvidenceCount:0}
 }

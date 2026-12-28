@@ -204,6 +204,6 @@ with sync_playwright() as pw:
         viewer=True;reselect();open_stored();expect(stored.get_by_text("Режим чтения: локальные планы и запуски создаёт только владелец.",exact=True)).to_be_visible(timeout=20000);expect(chooser).to_have_count(0);expect(prepare).to_have_count(0)
         stored.get_by_role("button",name=re.compile(re.escape(rid)+"$")).click();expect(result.get_by_role("heading",name="Доказательства (4)",exact=True)).to_be_visible(timeout=20000)
         assert len(uploads)==len(commits)==6 and len(plans)==5 and len(runs)==6 and runs[0]==runs[1] and read(run_path)["total"]==5 and not blocked and not leaks
-        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==97 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
+        assert read("/api/v1/catalog/versions/current/evaluation-paths/v2")["supportedEvaluationPathCount"]==98 and read("/api/v1/catalog/versions/current/evaluation-paths")["supportedEvaluationPathCount"]==62
         print("Browser S6w actual local API V20 synthetic retimed Elmo editorial passages derivative + V19 readiness, exact sealed stale source, pass/not_checked/missing, frozen F5, masked UI8 export; mocked viewer UI only; no provider or target navigation.")
     finally:browser.close()
